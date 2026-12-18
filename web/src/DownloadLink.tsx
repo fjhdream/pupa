@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { DownloadIcon } from "./icons.tsx";
 
 export function DownloadLink({
@@ -17,11 +18,14 @@ export function DownloadLink({
 			href={href}
 			download={name}
 			aria-label={
-				version === undefined ? `下载 ${name}` : `下载 ${name} v${version}`
+				t("下载", "Download") +
+				" " +
+				name +
+				(version === undefined ? "" : ` v${version}`)
 			}
 		>
 			<DownloadIcon />
-			下载
+			{t("下载", "Download")}
 		</a>
 	);
 }

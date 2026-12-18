@@ -5,6 +5,7 @@ import type { Delivery } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useState } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
+import { t } from "../../i18n.ts";
 
 export const NewDeliveryDialog = ({
 	orgId,
@@ -37,10 +38,10 @@ export const NewDeliveryDialog = ({
 	};
 
 	return (
-		<Dialog title="新建交付" onClose={onClose}>
+		<Dialog title={t("新建交付", "New delivery")} onClose={onClose}>
 			<form className="form" onSubmit={submit}>
 				<label className="field">
-					<span className="field-label">标题</span>
+					<span className="field-label">{t("标题", "Title")}</span>
 					<input
 						className="input"
 						value={title}
@@ -51,14 +52,15 @@ export const NewDeliveryDialog = ({
 				</label>
 				<label className="field">
 					<span className="field-label">
-						交付说明 <span className="field-optional">可选</span>
+						{t("交付说明", "Delivery brief")}{" "}
+						<span className="field-optional">{t("可选", "Optional")}</span>
 					</span>
 					<textarea
 						className="input"
 						rows={3}
 						value={brief}
 						maxLength={4000}
-						placeholder="Agent 每次运行前都会读到"
+						placeholder={t("Agent 每次运行前都会读到", "Agents read this")}
 						onChange={(event) => setBrief(event.target.value)}
 					/>
 				</label>
@@ -69,20 +71,24 @@ export const NewDeliveryDialog = ({
 				)}
 				{step !== "" && (
 					<p className="opening-focus" aria-live="polite">
-						<span className="context-kicker">眼前这一步</span>
+						<span className="context-kicker">
+							{t("眼前这一步", "Current focus")}
+						</span>
 						<span className="opening-focus-text">{step}</span>
 					</p>
 				)}
 				<div className="dialog-actions">
 					<button type="button" className="button" onClick={onClose}>
-						取消
+						{t("取消", "Cancel")}
 					</button>
 					<button
 						type="submit"
 						className="button button-primary"
 						disabled={titleBlank || pending}
 					>
-						{pending ? "正在创建…" : "创建交付"}
+						{pending
+							? t("正在创建…", "Creating…")
+							: t("创建交付", "Create delivery")}
 					</button>
 				</div>
 			</form>

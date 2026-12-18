@@ -39,7 +39,12 @@ export const useBlockedAgents = (deliveryId: DeliveryId) => {
 			return new Map(
 				entries.map((entry) => [
 					entry.memberId,
-					{ state: entry.state, hint: blockedText(entry) },
+					{
+						...entry,
+						get hint() {
+							return blockedText(entry);
+						},
+					},
 				]),
 			);
 		});

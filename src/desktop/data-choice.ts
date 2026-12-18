@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
+import { t } from "./language.ts";
 import { parseServerUrl } from "./server-url.ts";
 
 // Keep legacy "this-computer" and "database" values readable as tombstones so
@@ -62,7 +63,7 @@ export const rememberChoice = (file: string, choice: OpenChoice) => {
 	}
 	const serverUrl = originOf(choice.serverUrl);
 	if (serverUrl === undefined) {
-		throw new Error("填写 Pupa 的地址。");
+		throw new Error(t("填写 Pupa 的地址。", "Enter the Pupa server address."));
 	}
 	writeFileSync(file, `${JSON.stringify({ data: "server", serverUrl })}\n`);
 };

@@ -9,6 +9,7 @@ import type { RoomCheck, Run } from "@pupa/contract/room.ts";
 import { useState } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { duration } from "../../format.ts";
+import { t } from "../../i18n.ts";
 import { Time } from "../../Time.tsx";
 import { FormError } from "../accounts/index.ts";
 
@@ -33,21 +34,30 @@ function CheckResult({
 	);
 	const afterRepair = runs.get(last.runId)?.repair === true;
 	const note = repairing
-		? " · 不影响交付，Agent 正在再修一次"
+		? t(
+				" · 不影响交付，Agent 正在再修一次",
+				" · Delivery can continue. The agent is trying one repair.",
+			)
 		: afterRepair
-			? " · 不影响交付，这次没修好"
-			: " · 不影响交付";
+			? t(
+					" · 不影响交付，这次没修好",
+					" · The repair failed. Delivery can continue.",
+				)
+			: t(" · 不影响交付", " · Delivery can continue");
 	return (
 		<div className={passed ? "check-result" : "check-result check-result-red"}>
 			<p className="check-result-line">
 				{passed
-					? `上次运行通过 · ${took}`
-					: `上次运行没通过，退出码 ${String(last.exitCode ?? "无")} · ${took}`}
+					? t(`上次运行通过 · ${took}`, `Last check passed · ${took}`)
+					: t(
+							`上次运行没通过，退出码 ${String(last.exitCode ?? "无")} · ${took}`,
+							`Last check failed · Exit code ${last.exitCode ?? "N/A"} · ${took}`,
+						)}
 				{passed ? null : note}
 			</p>
 			{last.excerpt === "" ? null : (
 				<details>
-					<summary>命令输出</summary>
+					<summary>{t("命令输出", "Command output")}</summary>
 					<pre className="check-output">{last.excerpt}</pre>
 				</details>
 			)}
@@ -75,7 +85,9 @@ export function CheckProposalRow({
 	const [failure, setFailure] = useState<ClientError | null>(null);
 	const first = checks[0];
 	if (first === undefined) return null;
-	const who = memberById.get(first.proposedBy)?.displayName ?? "未知成员";
+	const who =
+		memberById.get(first.proposedBy)?.displayName ??
+		t("未知成员", "Unknown member");
 	async function decide(checkId: CheckId, agreed: boolean) {
 		setPending(checkId);
 		setFailure(null);
@@ -88,11 +100,17 @@ export function CheckProposalRow({
 		if (!result.ok) setFailure(result.error);
 	}
 	return (
-		<section className="check-proposal" aria-label="验收标准">
+		<section
+			className="check-proposal"
+			aria-label={t("验收标准", "Acceptance checks")}
+		>
 			<p className="join">
 				<span>
-					<bdi>{who}</bdi> 提出 {checks.length}{" "}
-					条验收标准，采用后这次交付按它们判断
+					<bdi>{who}</bdi>{" "}
+					{t(
+						`提出 ${checks.length} 条验收标准，采用后这次交付按它们判断`,
+						`proposed ${checks.length} ${checks.length === 1 ? "check" : "checks"} for this delivery`,
+					)}
 				</span>
 				<Time at={at} />
 			</p>
@@ -102,56 +120,79 @@ export function CheckProposalRow({
 					const decider =
 						decision === undefined
 							? ""
-							: (memberById.get(decision.by)?.displayName ?? "未知成员");
+							: (memberById.get(decision.by)?.displayName ??
+								t("未知成员", "Unknown member"));
 					return (
 						<li key={check.id}>
 							<p className="check-title">{check.title}</p>
 							<p className="check-command">{check.command}</p>
 							{decision === undefined ? (
 								<>
-									<p className="check-note">
-										采用后每轮都在服务器上跑这条命令。
+									<p className="check-note" data-copy="permission">
+										{t(
+											"采用后每轮都在服务器上跑这条命令。",
+											"Accepting this check runs the command on the server after every turn.",
+										)}
 									</p>
-									<p className="check-note">失败不挡交付，只多给一次修复。</p>
+									<p className="check-note" data-copy="permission">
+										{t(
+											"失败不挡交付，只多给一次修复。",
+											"A failed check allows one repair attempt and never blocks delivery.",
+										)}
+									</p>
 									<div className="check-actions">
 										<button
 											type="button"
 											className="button button-small"
-											aria-label={`采用验收标准：${check.title}`}
+											aria-label={t(
+												`采用验收标准：${check.title}`,
+												`Accept check · ${check.title}`,
+											)}
 											data-check-id={check.id}
 											disabled={pending === check.id}
 											onClick={() => void decide(check.id, true)}
 										>
-											采用
+											{t("采用", "Accept")}
 										</button>
 										<button
 											type="button"
 											className="button button-small"
-											aria-label={`不采用验收标准：${check.title}`}
+											aria-label={t(
+												`不采用验收标准：${check.title}`,
+												`Decline check · ${check.title}`,
+											)}
 											disabled={pending === check.id}
 											onClick={() => void decide(check.id, false)}
 										>
-											不采用
+											{t("不采用", "Decline")}
 										</button>
 									</div>
 								</>
 							) : (
 								<>
 									<p className="check-state">
-										{decision.agreed ? "已采用" : "未采用"} · 由{" "}
-										<bdi>{decider}</bdi> 决定
+										{decision.agreed
+											? t("已采用 · 由", "Accepted by ")
+											: t("未采用 · 由", "Declined by ")}
+										<bdi>{decider}</bdi>
+										{t(" 决定", "")}
 									</p>
 									{decision.agreed && decision.authorizesRun !== true ? (
 										<div className="check-actions">
-											<p className="check-note">这条还不会自动运行。</p>
+											<p className="check-note">
+												{t("这条还不会自动运行。", "Automatic checks are off.")}
+											</p>
 											<button
 												type="button"
 												className="button button-small"
-												aria-label={`允许在服务器上运行：${check.title}`}
+												aria-label={t(
+													`允许在服务器上运行：${check.title}`,
+													`Allow the server to run · ${check.title}`,
+												)}
 												disabled={pending === check.id}
 												onClick={() => void decide(check.id, true)}
 											>
-												允许运行
+												{t("允许运行", "Allow execution")}
 											</button>
 										</div>
 									) : null}

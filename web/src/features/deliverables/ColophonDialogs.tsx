@@ -7,6 +7,7 @@ import {
 	useRef,
 } from "react";
 import { Dialog, openModal } from "../../Dialog.tsx";
+import { t } from "../../i18n.ts";
 import { Spinner } from "../../icons.tsx";
 
 export interface ConfirmFinalizeSnapshot {
@@ -124,7 +125,13 @@ export function FinalizeEditionDialog({
 	const nextEdition = snapshot.expectedEditionNumber + 1;
 	const rep = snapshot.replaceArtifact;
 	return (
-		<Dialog title={`定稿第 ${nextEdition} 版？`} onClose={onClose}>
+		<Dialog
+			title={t(
+				`定稿第 ${nextEdition} 版？`,
+				`Sign off on Edition ${nextEdition}?`,
+			)}
+			onClose={onClose}
+		>
 			<div className="proof-change">
 				<bdi>
 					{rep !== undefined && rep.name !== deliveryTitle
@@ -133,50 +140,75 @@ export function FinalizeEditionDialog({
 				</bdi>
 				{snapshot.previousEditionNumber !== undefined && (
 					<p className="proof-change-row">
-						<span>交付印本</span>
+						<span>{t("交付印本", "Delivery edition")}</span>
 						<strong>
-							<span className="sr-only">当前版次 </span>第{" "}
-							{snapshot.previousEditionNumber} 版
+							<span className="sr-only">
+								{t("当前版次", "Current edition")}{" "}
+							</span>
+							{t(
+								`第 ${snapshot.previousEditionNumber} 版`,
+								`Edition ${snapshot.previousEditionNumber}`,
+							)}
 						</strong>
 						<span aria-hidden="true">→</span>
 						<strong>
-							<span className="sr-only">新版次 </span>第 {nextEdition} 版
+							<span className="sr-only">{t("新版次", "New edition")} </span>
+							{t(`第 ${nextEdition} 版`, `Edition ${nextEdition}`)}
 						</strong>
 					</p>
 				)}
 				{rep !== undefined && (
 					<p className="proof-change-row">
-						<span>文件终稿</span>
+						<span>{t("文件终稿", "Final file version")}</span>
 						<strong>
-							<span className="sr-only">当前终稿 </span>
+							<span className="sr-only">
+								{t("当前终稿", "Current final version")}{" "}
+							</span>
 							{rep.previousVersion !== undefined
 								? `v${rep.previousVersion}`
-								: "原版本"}
+								: t("原版本", "Previous")}
 						</strong>
 						<span aria-hidden="true">→</span>
 						<strong>
-							<span className="sr-only">新终稿 </span>v{rep.nextVersion}
+							<span className="sr-only">
+								{t("新终稿", "New final version")}{" "}
+							</span>
+							v{rep.nextVersion}
 						</strong>
 					</p>
 				)}
-				<p>
+				<p data-copy="recovery">
 					{snapshot.artifactIds.length === 0
-						? "无文件直接定稿，保留讨论与贡献。"
-						: `将锁定 ${snapshot.artifactIds.length} 项交付物快照。`}
+						? t(
+								"无文件直接定稿，保留讨论与贡献。",
+								"Sign off without files and keep the discussion and contributions.",
+							)
+						: t(
+								`将锁定 ${snapshot.artifactIds.length} 项交付物快照。`,
+								`This locks a snapshot of ${snapshot.artifactIds.length} ${snapshot.artifactIds.length === 1 ? "deliverable" : "deliverables"}.`,
+							)}
 				</p>
 				{snapshot.previousEditionNumber !== undefined ? (
 					<p>
 						{rep === undefined
-							? "历史版次印本仍可随时回看。"
-							: "历史印本和原文件版本均可回看。"}
+							? t(
+									"历史版次印本仍可随时回看。",
+									"Past editions remain available.",
+								)
+							: t(
+									"历史印本和原文件版本均可回看。",
+									"Keeps old editions and file versions.",
+								)}
 					</p>
 				) : (
-					rep !== undefined && <p>原版本仍可回看。</p>
+					rep !== undefined && (
+						<p>{t("原版本仍可回看。", "The prior version stays available.")}</p>
+					)
 				)}
 			</div>
 			<form method="dialog" className="dialog-actions">
 				<button type="submit" className="button">
-					取消
+					{t("取消", "Cancel")}
 				</button>
 				<button
 					type="button"
@@ -187,7 +219,7 @@ export function FinalizeEditionDialog({
 						onConfirm(snapshot);
 					}}
 				>
-					定稿第 {nextEdition} 版
+					{t(`定稿第 ${nextEdition} 版`, `Sign off on Edition ${nextEdition}`)}
 				</button>
 			</form>
 		</Dialog>
@@ -216,18 +248,28 @@ export function ReopenDeliveryDialog({
 	onConfirm,
 }: ReopenDeliveryDialogProps) {
 	return (
-		<Dialog title="发起新一轮修订？" onClose={onClose}>
+		<Dialog
+			title={t("发起新一轮修订？", "Start a revision?")}
+			onClose={onClose}
+		>
 			<div className="proof-change">
-				<p>第 {editionNumber} 版印本将永久保留。</p>
+				<p>
+					{t(
+						`第 ${editionNumber} 版印本将永久保留。`,
+						`Edition ${editionNumber} will be kept permanently.`,
+					)}
+				</p>
 				<label className="field">
-					<span className="field-label">修订说明（可选）</span>
+					<span className="field-label">
+						{t("修订说明（可选）", "Revision note (optional)")}
+					</span>
 					<input
 						type="text"
 						className="input"
 						maxLength={400}
 						value={reason}
 						disabled={busy}
-						placeholder="一句修订原因"
+						placeholder={t("一句修订原因", "Why revise?")}
 						onChange={(event) => onReasonChange(event.target.value)}
 					/>
 				</label>
@@ -239,7 +281,7 @@ export function ReopenDeliveryDialog({
 			</div>
 			<form method="dialog" className="dialog-actions">
 				<button type="submit" className="button" disabled={busy}>
-					取消
+					{t("取消", "Cancel")}
 				</button>
 				<button
 					type="button"
@@ -248,7 +290,7 @@ export function ReopenDeliveryDialog({
 					onClick={onConfirm}
 				>
 					{reopening && <Spinner />}
-					确认发起修订
+					{t("确认发起修订", "Start a revision")}
 				</button>
 			</form>
 		</Dialog>

@@ -11,6 +11,7 @@ import { memo, useEffect, useId, useState } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { duration } from "../../format.ts";
+import { t, useLocale } from "../../i18n.ts";
 import {
 	CheckIcon,
 	ChevronIcon,
@@ -28,6 +29,7 @@ import { MessageRow } from "./MessageRow.tsx";
 import { useStepPage } from "./message-pages.ts";
 import {
 	conclusionPlacement,
+	failedStepCount,
 	followUpRun,
 	type GroupedRun,
 	groupAppearance,
@@ -42,6 +44,7 @@ import {
 	type RunState,
 	runConclusion,
 	runState,
+	stepCount,
 	stepsToShow,
 	stopLabel,
 	type WatchLine,
@@ -65,10 +68,18 @@ const useNow = (ticking: boolean) => {
 };
 
 const toolStateLabel = {
-	running: "进行中",
-	succeeded: "成功",
-	failed: "失败",
-	interrupted: "未完成",
+	get running() {
+		return t("进行中", "In progress");
+	},
+	get succeeded() {
+		return t("成功", "Succeeded");
+	},
+	get failed() {
+		return t("失败", "Failed");
+	},
+	get interrupted() {
+		return t("未完成", "Incomplete");
+	},
 } satisfies Record<ToolState, string>;
 
 const ToolStateIcon = ({ state }: { state: ToolState }) => {
@@ -134,7 +145,7 @@ const PagedStep = ({
 	if (value === undefined)
 		return (
 			<li className="step">
-				<span role="status">正在加载步骤…</span>
+				<span role="status">{t("正在加载步骤…", "Loading steps…")}</span>
 			</li>
 		);
 	if (value?.runId === run.id) {
@@ -154,7 +165,7 @@ const PagedStep = ({
 	return (
 		<li className="step">
 			<button type="button" className="link-button" onClick={retry}>
-				步骤加载失败，重试
+				{t("步骤加载失败，重试", "Retry loading steps")}
 			</button>
 		</li>
 	);
@@ -366,10 +377,16 @@ const RecoveryActions = ({
 	};
 	const retryHint = revoked
 		? failureSentence(failure)
-		: (blockedHint ?? retryWarning);
+		: (blockedHint ?? retryWarning());
 	const notes =
 		!revoked && !owns
-			? ["只有这台电脑的主人能重试连接。", retryHint]
+			? [
+					t(
+						"只有这台电脑的主人能重试连接。",
+						"Only the machine owner can reconnect.",
+					),
+					retryHint,
+				]
 			: [retryHint];
 	return (
 		<div className="run-recovery">
@@ -386,11 +403,18 @@ const RecoveryActions = ({
 				<button
 					type="button"
 					className="button button-small"
-					title={owns ? undefined : "只有这台电脑的主人能重试连接。"}
+					title={
+						owns
+							? undefined
+							: t(
+									"只有这台电脑的主人能重试连接。",
+									"Only the machine owner can reconnect.",
+								)
+					}
 					disabled={!owns}
 					onClick={() => void reconnect()}
 				>
-					重连机器
+					{t("重连机器", "Reconnect machine")}
 				</button>
 			)}
 			<button
@@ -400,7 +424,7 @@ const RecoveryActions = ({
 				disabled={revoked || blockedHint !== null}
 				onClick={() => void retry()}
 			>
-				重新发起这条任务
+				{t("重新发起这条任务", "Retry this task")}
 			</button>
 			{notes.map((note) => (
 				<p key={note} className="run-recovery-note">
@@ -508,6 +532,7 @@ const RunRow = memo(
 		blockedHint: string | null;
 		followedUp: boolean;
 	}) => {
+		useLocale();
 		const { run, reply } = row;
 		const stepsId = useId();
 		const state = runState(run.status);
@@ -519,11 +544,11 @@ const RunRow = memo(
 		const startedAt =
 			run.status.kind === "queued" ? null : run.status.startedAt;
 		const meta = [
-			steps.length > 0 ? `${steps.length} 步` : null,
+			steps.length > 0 ? stepCount(steps.length) : null,
 			startedAt === null ? null : duration(elapsedMs(run, now)),
 		].filter((part) => part !== null);
 		const failed = failedToolCount(steps);
-		const warning = over && failed > 0 ? `${failed} 步失败` : null;
+		const warning = over && failed > 0 ? failedStepCount(failed) : null;
 		const summary = [`${agentName} ${headline[state]}`, ...meta, warning]
 			.filter((part) => part !== null)
 			.join(" · ");
@@ -553,7 +578,10 @@ const RunRow = memo(
 				className="run-agent"
 				data-state={state}
 				data-expanded={stepsExpanded}
-				aria-label={`${agentName} 的运行：${headline[state]}`}
+				aria-label={t(
+					`${agentName} 的运行：${headline[state]}`,
+					`${agentName} run · ${headline[state]}`,
+				)}
 			>
 				<div className="run-header">
 					{canToggle ? (
@@ -700,6 +728,7 @@ export const RunGroup = memo(
 		ownsMachine: (machineId: MachineId) => boolean;
 		blocked: ReadonlyMap<MemberId, { hint: string }>;
 	}) => {
+		useLocale();
 		const plain = runs.map((row) => row.run);
 		const active = groupIsActive(plain);
 		const [override, setOverride] = useState<boolean | null>(null);
@@ -711,7 +740,7 @@ export const RunGroup = memo(
 			runs.length === 1 && !hasFailedSteps && appearance.state === "succeeded";
 		const title = compact
 			? expanded
-				? "收起执行记录"
+				? t("收起执行记录", "Collapse run history")
 				: groupSummary(plain, true)
 			: summary;
 		const outside = conclusionPlacement(active) === "before-summary";
@@ -749,7 +778,11 @@ export const RunGroup = memo(
 						<button
 							type="button"
 							className="run-toggle"
-							aria-label={compact ? `1 个 Agent · ${title}` : summary}
+							aria-label={
+								compact
+									? t(`1 个 Agent · ${title}`, `1 agent · ${title}`)
+									: summary
+							}
 							aria-expanded={expanded}
 							aria-controls={rowsId}
 							onClick={() => setOverride(!expanded)}

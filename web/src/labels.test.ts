@@ -1,15 +1,51 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MountName } from "@pupa/contract/workspaces.ts";
+import { applyLanguage } from "./i18n.ts";
 import {
+	agentBlockLabels,
 	blockedText,
 	failureSentence,
 	modelLabel,
+	orgRoleLabels,
 	problemText,
 	programFactMarks,
 	programProblemText,
+	retryWarning,
 	workspaceBackingLabel,
 } from "./labels.ts";
+
+test("switching languages preserves machine names and fallback hints while translating labels and recovery steps", (context) => {
+	context.after(() => applyLanguage("zh-CN", []));
+	const block = {
+		machineName: "服务器",
+		runner: "cursor",
+		state: "not-ready",
+		hint: "旧版提示",
+	} as const;
+	applyLanguage("en", []);
+	assert.equal(orgRoleLabels.owner, "Owner");
+	assert.equal(agentBlockLabels["not-ready"], "Not ready");
+	assert.equal(modelLabel("claude-code", "opus"), "Opus (CLI version)");
+	assert.equal(blockedText(block), "旧版提示");
+	assert.equal(
+		blockedText({ ...block, problem: "logged-out" }),
+		"Grok CLI isn’t ready on “服务器”. You’re signed out of Grok CLI. Run grok login on this machine, then reconnect.",
+	);
+	assert.match(
+		programProblemText("cursor", {
+			problem: "timeout",
+			installed: true,
+			hint: "检查 Grok CLI 超时了。grok models 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+		}),
+		/Run grok models directly/,
+	);
+	assert.equal(retryWarning(), "Retrying may repeat past changes.");
+	applyLanguage("zh-CN", []);
+	assert.equal(orgRoleLabels.owner, "所有者");
+	assert.equal(agentBlockLabels["not-ready"], "还不能用");
+	assert.equal(retryWarning(), "重新发起可能重复上次的修改。");
+});
 
 test("the page words a blocked agent from the facts the server sends", () => {
 	const laptop = { machineName: "笔记本", runner: "codex" } as const;

@@ -1,4 +1,5 @@
 import type { OpenChoice } from "./data-choice.ts";
+import { t } from "./language.ts";
 import { parseServerUrl } from "./server-url.ts";
 
 export type DesktopSession = {
@@ -18,7 +19,12 @@ export const openDesktopData = async (
 ): Promise<DesktopSession> => {
 	if (choice.data === "tailnet") {
 		if (options?.startTailnet === undefined) {
-			throw new Error("未配置 Tailscale 联机节点启动器。");
+			throw new Error(
+				t(
+					"未配置 Tailscale 联机节点启动器。",
+					"The Tailscale node launcher has not been configured.",
+				),
+			);
 		}
 		const started = await options.startTailnet();
 		return {

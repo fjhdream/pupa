@@ -8,10 +8,11 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { api, errorText } from "../../api.ts";
+import { api, type ClientError, errorText } from "../../api.ts";
 import { openModal } from "../../Dialog.tsx";
 import { DownloadLink } from "../../DownloadLink.tsx";
 import { formatBytes } from "../../format.ts";
+import { t } from "../../i18n.ts";
 import { ChevronIcon, CrossIcon } from "../../icons.tsx";
 import { modalityBadge, partitionAttachments } from "./attachments.ts";
 
@@ -33,7 +34,7 @@ const cycleTab = (event: KeyboardEvent<HTMLDialogElement>) => {
 type PromoteState =
 	| { kind: "busy" }
 	| { kind: "done"; version: number }
-	| { kind: "error"; message: string };
+	| { kind: "error"; error: ClientError };
 
 export const MessageImages = ({
 	deliveryId,
@@ -78,7 +79,7 @@ export const MessageImages = ({
 				item.id,
 				result.ok
 					? { kind: "done", version: result.value.artifact.version }
-					: { kind: "error", message: errorText(result.error) },
+					: { kind: "error", error: result.error },
 			);
 			return next;
 		});
@@ -93,28 +94,31 @@ export const MessageImages = ({
 					<button
 						type="button"
 						className="msg-file-btn"
-						title={`再次引用 ${item.name}`}
+						title={t(`再次引用 ${item.name}`, `Reuse ${item.name}`)}
 						onClick={() => onCiteAttachment(item)}
 					>
-						再次引用
+						{t("再次引用", "Reuse")}
 					</button>
 				)}
 				<button
 					type="button"
 					className="msg-file-btn"
-					title={`将 ${item.name} 收录为交付文件`}
+					title={t(
+						`将 ${item.name} 收录为交付文件`,
+						`Add ${item.name} to deliverables`,
+					)}
 					disabled={busy}
 					onClick={() => void promote(item)}
 				>
 					{busy
-						? "收录中…"
+						? t("收录中…", "Adding…")
 						: state?.kind === "done"
-							? `已收录 v${state.version}`
-							: "收录为交付文件"}
+							? t(`已收录 v${state.version}`, `Added v${state.version}`)
+							: t("收录为交付文件", "Add to deliverables")}
 				</button>
 				{state?.kind === "error" && (
 					<span className="msg-file-promote-err" role="alert">
-						{state.message}
+						{errorText(state.error)}
 					</span>
 				)}
 			</div>
@@ -230,7 +234,10 @@ export const MessageImages = ({
 									href={url}
 									target="_blank"
 									rel="noreferrer"
-									aria-label={`打开 ${item.name}（新窗口）`}
+									aria-label={t(
+										`打开 ${item.name}（新窗口）`,
+										`Open ${item.name} in a new window`,
+									)}
 								>
 									<span className="file-badge">
 										{modalityBadge(item.mediaType)}
@@ -270,8 +277,8 @@ export const MessageImages = ({
 						<button
 							type="button"
 							className="icon-button lightbox-close"
-							aria-label="关闭"
-							title="关闭"
+							aria-label={t("关闭", "Close")}
+							title={t("关闭", "Close")}
 							onClick={closeImage}
 						>
 							<CrossIcon />
@@ -281,8 +288,8 @@ export const MessageImages = ({
 								<button
 									type="button"
 									className="icon-button lightbox-prev"
-									aria-label="上一张"
-									title="上一张"
+									aria-label={t("上一张", "Previous image")}
+									title={t("上一张", "Previous image")}
 									onClick={() =>
 										setOpen((open + photos.length - 1) % photos.length)
 									}
@@ -292,8 +299,8 @@ export const MessageImages = ({
 								<button
 									type="button"
 									className="icon-button lightbox-next"
-									aria-label="下一张"
-									title="下一张"
+									aria-label={t("下一张", "Next image")}
+									title={t("下一张", "Next image")}
 									onClick={() => setOpen((open + 1) % photos.length)}
 								>
 									<ChevronIcon />

@@ -1,101 +1,91 @@
-# Pupa
+<h1 align="center">
+	<picture>
+		<source media="(prefers-color-scheme: dark)" srcset="docs/design/wordmark-dark.png">
+		<img src="docs/design/wordmark-light.png" width="120" height="40" alt="Pupa">
+	</picture>
+</h1>
+<p align="center">Trace team and AI contributions from draft to sign-off.</p>
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-团队与 AI 协作，定稿可溯源。
+Pupa gives your team and its AI agents a shared room for each delivery. Mention an agent with `@` to ask for a draft or a revision. You can reopen earlier drafts at any time.
 
-Trace team and AI contributions from draft to sign-off.
+When you sign off, Pupa saves a read-only edition. Open it to see which version the team chose, who published it, and who signed off. Expand a contributor's name to read the messages that led to a change.
 
-Pupa 把每个交付做成一个群，人和 Agent 在同一条消息流里说话、派活和交付文件。每个 Agent 在自己隔离的工作区里工作，写进 `outbox/` 的文件会发布为房间产物。
+Run Claude Code on the Pupa server, or [connect your own computer](docs/how-to.md#在自己的电脑上运行-agent) to run Claude Code, Codex, Grok CLI, or Antigravity CLI.
 
-本页是入门教程。完成下面的步骤后，你会在本机启动一套 PostgreSQL + Pupa 服务，创建你的第一个团队，新建一个交付，添加一个 Agent，用 `@` 派给它一个任务，并把生成的房间产物采纳为终稿。
+## Getting started
 
-部署多人共享服务、连接其他电脑、管理团队或使用 macOS 桌面应用，见[操作指南](docs/how-to.md)。权限表、环境变量、限制和代码结构，见[参考](docs/reference.md)。Agent 的运行位置、连接门禁、会话行为和沙箱边界，见[Agent 怎么工作](docs/agents.md)。
+To draft a release checklist with Claude Code, set up the following on the computer that will run Pupa.
 
-## 准备环境
+- Node.js 24 or later and pnpm. Check the versions with `node -v` and `pnpm -v`.
+- Docker with Docker Compose, or a dedicated PostgreSQL database.
+- Claude Code 2.1.295 or later. Check the version with `claude --version`. Run `claude auth status` to confirm you're signed in.
 
-开始前，先在这台电脑上确认下面三项已经就绪：
+Use the repository's Compose configuration only in a trusted development environment. It uses a sample password and publishes PostgreSQL port `5432` on all host interfaces.
 
-- Node.js 24 或更高版本。运行 `node -v` 检查版本号。
-- pnpm。运行 `pnpm -v` 确认命令可用。
-- Docker（或本机 PostgreSQL 实例），用来运行 Pupa 的 PostgreSQL 数据库。
-- 一个已经安装并登录的 Agent CLI。本教程使用 Claude Code，命令是 `claude`，版本要求 2.1.295 或更高。运行 `claude --version` 和 `claude auth status` 确认已安装且已登录。
+Run these commands in the repository root. If you already have a dedicated database, skip `docker compose up -d` and set `DATABASE_URL` to your connection string.
 
-如果你平时使用 Codex CLI、Grok CLI 或 Antigravity CLI，命令分别是 `codex`、`grok` 和 `agy`，可以通过[在自己的电脑上运行 Agent](docs/how-to.md#在自己的电脑上运行-agent)或 macOS 桌面应用把本机连成机器，再在第 3 步添加 Agent 时改选对应程序。
+```sh
+pnpm install
+docker compose up -d
+DATABASE_URL=postgres://pupa:pupa@127.0.0.1:5432/pupa pnpm start
+```
 
-## 1. 启动 Pupa
+When the terminal shows `server.listening`, open <http://127.0.0.1:8787>. If you see `server.port_in_use`, rerun the last command with `PORT=8788` at the start, then open <http://127.0.0.1:8788>.
 
-1. 在 Pupa 的代码目录里安装依赖、启动本机 PostgreSQL，并启动 Pupa 服务：
+On first launch, Pupa uses the first Chinese or English entry in your browser or Mac language preferences. If neither is listed, Pupa uses English. Choose **Follow system**, **简体中文**, or **English** under **Language** on the sign-in screen or in the account menu. On macOS, you can also use **Pupa → Language**.
 
-   ```sh
-   pnpm install
-   docker compose up -d
-   DATABASE_URL=postgres://pupa:pupa@127.0.0.1:5432/pupa pnpm start
-   ```
+The choice stays in this browser or Mac app. Switching languages keeps your drafts and running tasks in place. Messages, shared context, files and signed editions stay in their original language. To ask an agent to write in a particular language, include it in your request.
 
-2. 等待终端完成前端构建并启动服务，然后在浏览器里打开 <http://127.0.0.1:8787>。
+To start a team, select **Create team** on the sign-in screen. Enter your team name, email, name and password, then select **Create team and sign in**. If registration is closed, sign in with an existing account or use an invitation link.
 
-3. 首次打开会显示登录页，点 **创建团队**。填好邮箱、名字、密码和 **团队名称** 后点 **创建团队并进入**，你会成为这个团队的所有者，浏览器进入 Pupa 首页，显示 **还没有交付** 和 **新建交付** 按钮。
+## Write a release checklist with Claude
 
-保持这个终端运行，停止服务时按 Ctrl-C。如果 8787 端口已被占用，终端会输出 `server.port_in_use`，设置 `PORT` 换一个端口再启动。
+Team owners and admins can run Claude Code on the server when the server allows it. If **Server** is unavailable, [connect your own computer](docs/how-to.md#在自己的电脑上运行-agent) and select it under **Run on**. Anyone in the room can ask Claude to run commands on the selected computer and use its Claude quota.
 
-## 2. 新建一个交付
+1. On the welcome screen, select **New delivery**. Enter `Release checklist` in **Title**.
+2. In **Delivery brief**, enter `Release checklist for the engineer on call.` Select **Create delivery**.
+3. Select **Add agent** at the top of the room. On narrow screens, open **Members** first.
+4. Choose **Claude Code** and a model your account can use. Check that **Handle** is `@claude`. Under **Run on**, choose **Server** or your connected computer.
+5. Keep the default workspace and automatic sync settings. Select **Add agent**.
 
-1. 点页面里的 **新建交付**，打开新建对话框。
-2. 在 **标题** 里输入 `发布检查清单`。
-3. 在 **交付说明** 里输入 `整理一份后端发布前检查清单，输出为 Markdown 文件并发布为房间产物。`。对话框底部会预览初始的 **眼前这一步**。
-4. 点 **创建交付**。
+When **Claude joined the delivery** appears, type this message and press Enter.
 
-页面会进入新建好的交付房间。你会看到下面四处变化：
+> `@claude` Draft a backend release checklist. Save it to `outbox/release.md`.
 
-- 顶部显示标题 **发布检查清单**、成员数量和 **添加 Agent** 按钮。
-- 标题下方有 **讨论**、**交付文件** 和 **共享约定**，默认显示讨论。
-- 时间线里出现 `<你的用户名> 创建了交付`。
-- 时间线底部出现 **还没有 Agent** 提示卡片。
+After the run, Pupa publishes files in `outbox/` to the room. Open `release.md` in the discussion to read `v1`. Press Esc to close the preview.
 
-## 3. 添加一个 Agent
+On the next run, Claude can read the first draft in `inbox/`. Send a follow-up message.
 
-在启用了服务器 Agent 的部署里（单进程 `PUPA_ROLE=all` 默认启用），团队的所有者和管理员可以直接把 Claude Code 运行在服务器上；也可以通过机器程序或 macOS 桌面应用把自己的电脑连成机器（连接门禁见[连接门禁](docs/agents.md#连接门禁)）。
+> `@claude` Who rolls back a failed release? Assign that task to the engineer on call. Save the revised checklist to `outbox/release.md`.
 
-1. 点 **添加 Agent**，打开添加对话框。
-2. 保持 **名称** 为 `Claude`，**提及名** 为 `@claude`。如果使用 Codex、Grok CLI 或 Antigravity CLI，先连接自己的电脑并在 **程序** 里改选对应项，**名称** 和 **提及名** 会自动跟着切换。
-3. 在 **模型** 里保持默认选项，或者改选一个你有额度的模型。
-4. 在 **运行位置** 里选择 **服务器**（或已在线且程序状态为 **可用** 的本机机器）。
-5. 在 **工作区与同步** 里保持默认的 **Pupa 远程工作桌** 和 **自动同步**。这个设置会给 Agent 分配独立的工作区，不会直接修改你电脑上的其他目录。
-6. 点对话框底部的 **添加 Agent**。
+Open `v2` of `release.md`. Use the version menu at the top of the preview to compare the drafts. Check who is responsible for the rollback.
 
-对话框关闭后，时间线里会多出一条加入记录，写着 `Claude 加入了交付`。**还没有 Agent** 提示卡片会消失，底部输入框的占位提示变为 `用 @claude 交办`。
+### Sign off and revisit the discussion
 
-## 4. 派活并生成房间产物
+Each time you publish the file, its version number increases. Each sign-off creates a new edition. Your first edition will include `v2` of the checklist.
 
-每次 `@` 触发运行时，Agent 会读到交付说明、共享约定、房间最近的消息和 `inbox/` 里的房间产物，具体行为见[Agent 怎么运行](docs/agents.md#agent-怎么运行)。
+1. Switch back to `v2`. After you review it, select **Approve v2 and sign off**. The room header now reads **Signed off · Edition 1**.
+2. Pupa opens **Delivery edition**. Check that **Deliverables** lists `v2` of `release.md`.
+3. Under **Contributions**, expand your name in **Discussion**. You'll see your original request and your question about the rollback.
 
-1. 在底部输入框里输入下面的消息。如果你在第 3 步改了提及名，先把 `@claude` 换成你的提及名。确认后按 Enter 发送：
+<picture>
+	<source media="(prefers-color-scheme: dark)" srcset="docs/design/release-edition-en-dark.png">
+	<img src="docs/design/release-edition-en-light.png" alt="Claude published two drafts in the discussion on the left. Edition 1 on the right includes release.md v2 and shows both of Lin Xia's original messages.">
+</picture>
 
-   ```text
-   @claude 写一份简短的后端发布前检查清单，保存到 outbox/release-checklist.md。
-   ```
+Close the edition and send another message. Select **Edition 1 signed off** in the discussion to reopen edition 1. Expand your name again. Only your two messages from before sign-off appear.
 
-2. 等待 Agent 完成任务。
+Press Ctrl+C in the terminal to stop Pupa. If you used Compose, run `docker compose stop postgres` to stop the database and keep your data.
 
-发送后，你会按顺序看到下面三个结果：
+## Why Pupa?
 
-- 你的消息下方出现一张运行卡片，状态显示 **正在工作**，里面实时更新 Agent 调用的工具和说明。运行过程中点卡片上的 **停止** 可以中止这次任务。
-- 任务结束后，运行卡片的状态变为 **完成**，Agent 的回复作为一条普通消息出现在时间线里。
-- 因为工作区开启了 **自动同步**，Pupa 会自动把 Agent 写入 `outbox/` 的文件发布到房间。时间线里会出现一张名为 `release-checklist.md` 的产物卡片，标着 `v1`，**交付文件** 旁的数字变为 `1`，侧栏把交付移到 **待确认**。
+Pupa takes its name from a Buddhist parable about a man who ate seven and a half pancakes. He credited the last half with satisfying his hunger and forgot the first seven. In the example above, Claude added the rollback owner to the checklist. Lin Xia's question prompted that change.
 
-## 5. 下载并采纳为终稿
+## Documentation
 
-1. 点时间线里的 `release-checklist.md`，直接预览。也可以点 **下载**，在本地打开。
-2. 在预览顶部检查版本，确认内容符合要求后，点 **采纳为终稿**。
+The following guides are in Chinese.
 
-卡片上的 `v1` 旁边会出现 **终稿** 标记。侧栏把交付移到 **已定稿**。点开 **交付文件**，能随时上传、下载或查看这个交付里的全部产物。
-
-你也可以展开顶部的 **共享约定**，写下 **眼前这一步**、**我们要做**、**不能做**、**已经定了** 和 **还没定**。之后再次 `@claude` 时，它会自动读到更新后的约定和已发布的房间产物。
-
-## 下一步
-
-完成本教程后，按需要查看对应的文档：
-
-- 部署 PostgreSQL 共享服务、邀请同事、管理团队、连接其他电脑或挂载本机项目目录，见[操作指南](docs/how-to.md)。
-- 在 macOS 上用独立窗口运行或打包 `Pupa.app`，见[使用 macOS 桌面应用](docs/how-to.md#使用-macos-桌面应用)。
-- 了解 Agent 的连接门禁、沙箱边界和各个程序的运行参数，见[Agent 怎么工作](docs/agents.md)。
-- 查阅权限表、环境变量、已知限制、检查命令和代码结构，见[参考](docs/reference.md)。
+- The [how-to guide](docs/how-to.md) covers [sharing a server](docs/how-to.md#让其他电脑访问), [inviting teammates](docs/how-to.md#邀请成员加入交付), and [using the macOS app](docs/how-to.md#使用-macos-桌面应用).
+- [How agents work](docs/agents.md) explains workspace sync, command execution, and sandbox limits.
+- The [reference](docs/reference.md) lists team permissions, environment variables, and development checks.

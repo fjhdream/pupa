@@ -30,6 +30,7 @@ import {
 	SignInScreen,
 } from "./features/accounts/index.ts";
 import { currentAccount, switchAccount } from "./features/rooms/index.ts";
+import { t } from "./i18n.ts";
 import { mark, measure } from "./perf.ts";
 import { type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
@@ -141,8 +142,15 @@ export const App = () => {
 	if (outdated) {
 		return (
 			<AuthPage
-				title={desktopUpdate?.title ?? "Pupa 已经更新"}
-				lead={<p>{desktopUpdate?.hint ?? "请刷新页面以使用新版本。"}</p>}
+				title={
+					desktopUpdate?.title ?? t("Pupa 已经更新", "Pupa has been updated")
+				}
+				lead={
+					<p>
+						{desktopUpdate?.hint ??
+							t("请刷新页面以使用新版本。", "Refresh to use the new version.")}
+					</p>
+				}
 			>
 				{!desktopUpdate && (
 					<button
@@ -150,7 +158,7 @@ export const App = () => {
 						className="button button-block button-large"
 						onClick={() => window.location.reload()}
 					>
-						刷新页面
+						{t("刷新页面", "Refresh page")}
 					</button>
 				)}
 			</AuthPage>
@@ -160,19 +168,22 @@ export const App = () => {
 	if (session.state === "unreachable") {
 		const shown = errorText(session.error);
 		return (
-			<AuthPage title="连不上 Pupa" lead={<p>{shown}</p>}>
+			<AuthPage
+				title={t("连不上 Pupa", "Can’t connect to Pupa")}
+				lead={<p>{shown}</p>}
+			>
 				<div className="diag-auth-actions">
 					<button
 						type="button"
 						className="button button-block button-large"
 						onClick={() => void reload()}
 					>
-						重试
+						{t("重试", "Retry")}
 					</button>
 					<CopyDiagnosticsAction
 						clientError={session.error}
 						uiMessageShown={shown}
-						label="复制诊断信息"
+						label={t("复制诊断信息", "Copy diagnostics")}
 						className="button-block button-large"
 					/>
 				</div>

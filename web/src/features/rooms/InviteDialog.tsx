@@ -10,16 +10,28 @@ import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyField } from "../../CopyField.tsx";
 import { Dialog } from "../../Dialog.tsx";
 import { fullTimestamp } from "../../format.ts";
+import { t } from "../../i18n.ts";
 import { MailOffIcon } from "../../icons.tsx";
 
-const inviteErrorText = (error: ClientError, email: string) => {
+type InviteProblem = "invalid" | { error: ClientError; email: string };
+const inviteErrorText = (problem: InviteProblem) => {
+	if (problem === "invalid" || isApiError(problem.error, "invalid_request")) {
+		return t("请输入有效的邮箱地址。", "Enter a valid email address.");
+	}
+	const { error, email } = problem;
 	if (isApiError(error, "invite_not_usable")) {
-		return `${email} 已经是这个交付的成员了。`;
+		return t(
+			`${email} 已经是这个交付的成员了。`,
+			`${email} is already a member of this delivery.`,
+		);
 	}
 	if (isApiError(error, "forbidden")) {
-		return "请联系交付所有者邀请。有服务器 Agent 时，仅管理员可邀请。";
+		return t(
+			"请联系交付所有者邀请。有服务器 Agent 时，邀请人须有运行权限。",
+			"Ask the delivery owner for an invite. If the delivery has a server agent, the inviter needs permission to run server agents.",
+		);
 	}
-	if (isApiError(error, "invalid_request")) return "请输入有效的邮箱地址。";
+
 	return errorText(error);
 };
 
@@ -35,12 +47,12 @@ const InviteForm = ({
 	const id = useId();
 	const [email, setEmail] = useState("");
 	const [pending, setPending] = useState(false);
-	const [problem, setProblem] = useState<string | null>(null);
+	const [problem, setProblem] = useState<InviteProblem | null>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		if (!Email.safeParse(email).success) {
-			setProblem("请输入有效的邮箱地址。");
+			setProblem("invalid");
 			return;
 		}
 		setPending(true);
@@ -48,14 +60,14 @@ const InviteForm = ({
 		const result = await api.createInvite(deliveryId, { email });
 		setPending(false);
 		if (result.ok) onCreated(result.value);
-		else setProblem(inviteErrorText(result.error, email.trim()));
+		else setProblem({ error: result.error, email: email.trim() });
 	};
 
 	return (
 		<form className="form" noValidate onSubmit={submit}>
 			<div className="field">
 				<label className="field-label" htmlFor={`${id}-input`}>
-					邮箱
+					{t("邮箱", "Email")}
 				</label>
 				<input
 					id={`${id}-input`}
@@ -80,23 +92,30 @@ const InviteForm = ({
 					{problem === null ? (
 						<>
 							<MailOffIcon />
-							<span>仅生成链接，不发邮件</span>
+							<span>
+								{t(
+									"仅生成链接，不发邮件",
+									"Creates a link without sending email",
+								)}
+							</span>
 						</>
 					) : (
-						problem
+						inviteErrorText(problem)
 					)}
 				</span>
 			</div>
 			<div className="dialog-actions">
 				<button type="button" className="button" onClick={onClose}>
-					取消
+					{t("取消", "Cancel")}
 				</button>
 				<button
 					type="submit"
 					className="button button-primary"
 					disabled={email.trim() === "" || pending}
 				>
-					{pending ? "正在生成…" : "生成邀请链接"}
+					{pending
+						? t("正在生成…", "Creating…")
+						: t("生成邀请链接", "Create invite link")}
 				</button>
 			</div>
 		</form>
@@ -114,24 +133,29 @@ const InviteLink = ({
 }) => (
 	<div className="form">
 		<CopyField
-			label="邀请链接"
+			label={t("邀请链接", "Invite link")}
 			value={new URL(
 				invitePagePath(invite.token),
 				window.location.origin,
 			).toString()}
-			copyLabel="复制邀请链接"
+			copyLabel={t("复制邀请链接", "Copy invite link")}
 		/>
 		<p className="invite-note">
-			请转发给 <strong>{invite.email}</strong>，仅限该邮箱在{" "}
-			<time dateTime={invite.expiresAt}>{fullTimestamp(invite.expiresAt)}</time>{" "}
-			前使用一次。
+			{t("请转发给 ", "Forward to ")}
+			<strong>{invite.email}</strong>
+			{t(
+				"，仅限该邮箱在 ",
+				". Only this address can use the link once before ",
+			)}
+			<time dateTime={invite.expiresAt}>{fullTimestamp(invite.expiresAt)}</time>
+			{t(" 前使用一次。", ".")}
 		</p>
 		<div className="dialog-actions">
 			<button type="button" className="button" onClick={onAnother}>
-				再邀请一位
+				{t("再邀请一位", "Invite another member")}
 			</button>
 			<button type="button" className="button button-primary" onClick={onClose}>
-				完成
+				{t("完成", "Done")}
 			</button>
 		</div>
 	</div>
@@ -146,7 +170,13 @@ export const InviteDialog = ({
 }) => {
 	const [created, setCreated] = useState<CreatedInvite | null>(null);
 	return (
-		<Dialog title={`邀请成员加入交付「${delivery.title}」`} onClose={onClose}>
+		<Dialog
+			title={t(
+				`邀请成员加入交付「${delivery.title}」`,
+				`Invite members to “${delivery.title}”`,
+			)}
+			onClose={onClose}
+		>
 			{created === null ? (
 				<InviteForm
 					deliveryId={delivery.id}

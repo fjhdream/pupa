@@ -73,9 +73,14 @@ const ambientPort = "45123";
 
 test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
 
-const createProfile = (prefix: string): Profile => ({
-	dir: mkdtempSync(join(tmpdir(), prefix)),
-});
+const createProfile = (
+	prefix: string,
+	language: "zh-CN" | "system" = "zh-CN",
+): Profile => {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	if (language !== "system") writeFileSync(join(dir, "language"), language);
+	return { dir };
+};
 
 const removeProfile = (profile: Profile) =>
 	rm(profile.dir, { recursive: true, force: true, maxRetries: 25 });
@@ -549,6 +554,77 @@ test("starting Pupa a second time exits at once and brings back the first one's 
 	expect(new URL(window.url()).origin).toBe(origin);
 });
 
+test("language follows the system until selected and survives a restart before sign-in", async () => {
+	const profile = createProfile("pupa-desktop-e2e-language-", "system");
+	let started = await launch(profile);
+	try {
+		const mode = await started.app.firstWindow();
+		const picker = mode.getByRole("combobox");
+		await expect(picker).toHaveValue("system");
+		await picker.selectOption("en");
+		await mode.evaluate('window.pupaLanguage.set("fr")');
+		await expect(
+			mode.getByRole("button", { name: "Connect via Tailscale" }),
+		).toBeVisible();
+		expect((await menuItem(started, "language-en")).checked).toBe(true);
+		await close(started);
+		expect(existsSync(join(profile.dir, "data-choice.json"))).toBe(false);
+
+		writeServerChoice(profile, origin);
+		started = await launch(profile);
+		const page = await pageAt(started.app, origin);
+		await expect(page.getByRole("combobox", { name: "Language" })).toHaveValue(
+			"en",
+		);
+		await page.getByLabel("Email", { exact: true }).fill(admin.email);
+		await choose(started, "language-zh-CN");
+		await expect(page.getByLabel("邮箱")).toHaveValue(admin.email);
+		await signInAsAdmin(page);
+		await createDeliveryHere(page, "关闭");
+		const field = page.getByRole("textbox", { name: "消息" });
+		await field.fill("关闭");
+		const url = page.url();
+		const cookie = await windowCookie(started.app, origin);
+		expect(cookie).toBeTruthy();
+		await choose(started, "language-en");
+		await expect(page.locator("html")).toHaveAttribute("lang", "en");
+		const draft = page.getByRole("textbox", { name: "Message", exact: true });
+		await expect(draft).toBeFocused();
+		await expect(draft).toHaveValue("关闭");
+		await expect(roomTitle(page, "关闭")).toBeVisible();
+		await expect(page).toHaveURL(url);
+		expect(await windowCookie(started.app, origin)).toEqual(cookie);
+		await page
+			.getByRole("region", { name: "Current account" })
+			.getByRole("button", { name: admin.displayName })
+			.click();
+		await page
+			.getByRole("combobox", { name: "Language" })
+			.selectOption("zh-CN");
+		await expect(page.getByRole("combobox", { name: "语言" })).toHaveValue(
+			"zh-CN",
+		);
+		expect((await menuItem(started, "language-zh-CN")).checked).toBe(true);
+		await expect(field).toHaveValue("关闭");
+		await choose(started, "language-system");
+		expect((await menuItem(started, "language-system")).checked).toBe(true);
+		for (const language of ["en", "zh-CN"]) {
+			await started.app.evaluate(({ app }, language) => {
+				app.getPreferredSystemLanguages = () => [language];
+				app.emit("did-become-active");
+			}, language);
+			await expect(page.locator("html")).toHaveAttribute("lang", language);
+			await expect(
+				page.getByRole("combobox", { name: /^(语言|Language)$/ }),
+			).toHaveValue("system");
+		}
+		await expect(field).toHaveValue("关闭");
+	} finally {
+		await close(started);
+		await removeProfile(profile);
+	}
+});
+
 test("a theme picked in the app is still picked after quitting and starting it again", async () => {
 	const profile = createProfile("pupa-desktop-e2e-theme-");
 	writeServerChoice(profile, origin);
@@ -607,6 +683,24 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 		await dialog.getByRole("button", { name: "连接" }).click();
 		await expect(dialog.locator("#error")).not.toBeEmpty();
 		expect(new URL(page.url()).origin).toBe(home);
+		await dialog.getByRole("combobox", { name: "语言" }).selectOption("en");
+		await expect(dialog.getByRole("alert")).toContainText("Start the address");
+		await expect(signInForm(page)).toHaveCount(0);
+		await expect(page.getByRole("region", { name: "Sign in" })).toBeVisible();
+		const englishAddress = dialog.getByLabel("Server address");
+		await expect(englishAddress).toHaveValue("postgres://pupa:pupa@db/pupa");
+		await englishAddress.fill("http://pupa.example.ts.net");
+		await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+		await expect(dialog.getByRole("alert")).toContainText("WireGuard");
+		await dialog.getByRole("checkbox").check();
+		await expect(dialog.locator("#warn")).toContainText("TLS");
+		await englishAddress.focus();
+		await choose(started, "language-zh-CN");
+		await expect(address).toBeFocused();
+		await expect(address).toHaveValue("http://pupa.example.ts.net");
+		await expect(dialog.getByRole("checkbox")).toBeChecked();
+		await expect(dialog.locator("#warn")).toContainText("可信");
+		await dialog.getByRole("checkbox").uncheck();
 
 		await address.fill("http://203.0.113.10:8787/x");
 		await expect(dialog.locator("#warn")).toBeVisible();
@@ -720,6 +814,12 @@ test("the bundled UI reloads deep links, keeps per-origin session partitions, an
 			service.getByRole("heading", { name: "需要更新 Pupa 桌面版" }),
 		).toBeVisible();
 		await expect(service.getByText(/检查更新/)).toBeVisible();
+		await choose(started, "language-en");
+		await expect(
+			service.getByRole("heading", { name: "Update Pupa for Mac" }),
+		).toBeVisible();
+		await expect(service.getByText(/Check for updates/)).toBeVisible();
+		await choose(started, "language-zh-CN");
 		await expect(service.getByRole("button", { name: "刷新页面" })).toHaveCount(
 			0,
 		);
@@ -1169,6 +1269,12 @@ test("background update check stages a signed release and Pupa -> 重启以更�
 
 		await expect.poll(updateLabel).toEqual({
 			label: "重启以更新到 v0.2.0",
+			enabled: true,
+		});
+
+		await choose(started, "language-en");
+		await expect.poll(updateLabel).toEqual({
+			label: "Restart to update to v0.2.0",
 			enabled: true,
 		});
 

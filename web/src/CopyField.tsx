@@ -1,12 +1,19 @@
 import { type MouseEvent, useEffect, useId, useState } from "react";
+import { t } from "./i18n.ts";
 import { CheckIcon, CopyIcon } from "./icons.tsx";
 
 type CopyState = "idle" | "copied" | "failed";
 
 const copyText = {
-	idle: "复制",
-	copied: "已复制",
-	failed: "复制失败",
+	get idle() {
+		return t("复制", "Copy");
+	},
+	get copied() {
+		return t("已复制", "Copied");
+	},
+	get failed() {
+		return t("复制失败", "Copy failed");
+	},
 } satisfies Record<CopyState, string>;
 
 const copySelection = (text: string, parent: ParentNode) => {

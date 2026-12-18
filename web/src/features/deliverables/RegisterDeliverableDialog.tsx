@@ -6,8 +6,9 @@ import {
 	type NonFileArtifactSource,
 } from "@pupa/contract/workspaces.ts";
 import { type FormEvent, useId, useState } from "react";
-import { api, errorText } from "../../api.ts";
+import { api, type ClientError, errorText } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
+import { t } from "../../i18n.ts";
 import { Spinner } from "../../icons.tsx";
 import {
 	buildDeliverableLineageKey,
@@ -71,7 +72,23 @@ const initialForm: FormState = {
 	statement: "",
 };
 
-const invalidFormMessage = "请检查必填项、链接地址或提交哈希格式。";
+const formErrors = {
+	get invalid() {
+		return t(
+			"请检查必填项、链接地址或提交哈希格式。",
+			"Check the required fields, URL and commit hash.",
+		);
+	},
+	get prNumber() {
+		return t(
+			"PR 编号须为正整数。",
+			"Enter a positive integer for the PR number.",
+		);
+	},
+	get checkStatus() {
+		return t("请选择验证结果。", "Choose the check result.");
+	},
+};
 
 function SelectField<T extends string>({
 	label,
@@ -209,26 +226,28 @@ const providerOptions: ReadonlyArray<readonly [CodeProvider, string]> = [
 	["gitlab", "GitLab"],
 	["git", "Git"],
 ];
-const categoryOptions = linkCategories.map(
-	(c) => [c, linkCategoryLabel(c)] as const,
-);
-const kindOptions = nonFileKinds.map(
-	(k) => [k, deliverableFormLabel(k)] as const,
-);
-const statusOptions = [
-	["passed", "通过"],
-	["failed", "失败"],
-] as const;
 
 export function RegisterDeliverableDialog({
 	deliveryId,
 	onClose,
 }: RegisterDeliverableDialogProps) {
+	const categoryOptions = linkCategories.map(
+		(c) => [c, linkCategoryLabel(c)] as const,
+	);
+	const kindOptions = nonFileKinds.map(
+		(k) => [k, deliverableFormLabel(k)] as const,
+	);
+	const statusOptions = [
+		["passed", t("通过", "Passed")],
+		["failed", t("失败", "Failed")],
+	] as const;
 	const kindGroupName = useId();
 	const checkStatusName = useId();
 	const [form, setForm] = useState<FormState>(initialForm);
 	const [submitting, setSubmitting] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<
+		keyof typeof formErrors | ClientError | null
+	>(null);
 
 	function set<K extends keyof FormState>(key: K, value: FormState[K]) {
 		setForm((prev) => ({ ...prev, [key]: value }));
@@ -287,7 +306,7 @@ export function RegisterDeliverableDialog({
 				prNumber !== undefined &&
 				(!Number.isInteger(prNumber) || prNumber <= 0)
 			) {
-				setError("PR 编号须为正整数。");
+				setError("prNumber");
 				return;
 			}
 			const rawUrl = form.codeUrl.trim();
@@ -300,7 +319,7 @@ export function RegisterDeliverableDialog({
 				(sha !== "" && !/^[0-9a-f]{7,40}$/.test(sha)) ||
 				(rawUrl !== "" && url === undefined)
 			) {
-				setError(invalidFormMessage);
+				setError("invalid");
 				return;
 			}
 			source = {
@@ -325,7 +344,7 @@ export function RegisterDeliverableDialog({
 			);
 		} else if (form.kind === "check") {
 			if (form.checkStatus === null) {
-				setError("请选择验证结果。");
+				setError("checkStatus");
 				return;
 			}
 			const command = form.command.trim();
@@ -338,7 +357,7 @@ export function RegisterDeliverableDialog({
 				checkSummary.length > 400 ||
 				excerpt.length > 2000
 			) {
-				setError(invalidFormMessage);
+				setError("invalid");
 				return;
 			}
 			source = {
@@ -353,7 +372,7 @@ export function RegisterDeliverableDialog({
 		} else if (form.kind === "link") {
 			const url = safeHttpUrl(form.linkUrl);
 			if (url === undefined) {
-				setError(invalidFormMessage);
+				setError("invalid");
 				return;
 			}
 			source = { kind: "link", url, category: form.linkCategory };
@@ -362,7 +381,7 @@ export function RegisterDeliverableDialog({
 		} else {
 			const statement = form.statement.trim();
 			if (statement === "" || statement.length > 1200) {
-				setError(invalidFormMessage);
+				setError("invalid");
 				return;
 			}
 			source = { kind: "decision", statement };
@@ -372,7 +391,7 @@ export function RegisterDeliverableDialog({
 
 		const summary = form.summary.trim();
 		if (summary.length > 400) {
-			setError(invalidFormMessage);
+			setError("invalid");
 			return;
 		}
 		const finalName = cleanArtifactName(form.name.trim() || defaultName);
@@ -393,17 +412,17 @@ export function RegisterDeliverableDialog({
 		const result = await api.createDeliverable(deliveryId, body);
 		setSubmitting(false);
 		if (!result.ok) {
-			setError(errorText(result.error));
+			setError(result.error);
 			return;
 		}
 		onClose();
 	}
 
 	return (
-		<Dialog title="登记交付物" onClose={onClose}>
+		<Dialog title={t("登记交付物", "Register deliverable")} onClose={onClose}>
 			<form className="deliverable-form" onSubmit={(e) => void onSubmit(e)}>
 				<RadioGroup
-					legend="交付形态"
+					legend={t("交付形态", "Deliverable type")}
 					name={kindGroupName}
 					value={form.kind}
 					disabled={submitting}
@@ -422,24 +441,24 @@ export function RegisterDeliverableDialog({
 				{form.kind === "code-ref" && (
 					<>
 						<TextField
-							label="链接（可选）"
+							label={t("链接（可选）", "Link (optional)")}
 							type="url"
 							value={form.codeUrl}
 							maxLength={500}
 							disabled={submitting}
-							placeholder="粘贴 PR 或提交链接"
+							placeholder={t("粘贴 PR 或提交链接", "PR or commit URL")}
 							onChange={(v) => onUrlChange("codeUrl", v)}
 						/>
 						<div className="deliverable-row-two">
 							<SelectField
-								label="平台"
+								label={t("平台", "Platform")}
 								value={form.provider}
 								disabled={submitting}
 								options={providerOptions}
 								onChange={(v) => set("provider", v)}
 							/>
 							<TextField
-								label="仓库"
+								label={t("仓库", "Repository")}
 								required
 								maxLength={160}
 								value={form.repo}
@@ -450,29 +469,29 @@ export function RegisterDeliverableDialog({
 						</div>
 						<div className="deliverable-row-two">
 							<TextField
-								label="分支或引用"
+								label={t("分支或引用", "Branch or ref")}
 								required
 								maxLength={120}
 								value={form.refName}
 								disabled={submitting}
-								placeholder="如 fix/auth"
+								placeholder={t("如 fix/auth", "e.g. fix/auth")}
 								onChange={(v) => set("refName", v)}
 							/>
 							<TextField
-								label="PR 编号（可选）"
+								label={t("PR 编号（可选）", "PR number (optional)")}
 								inputMode="numeric"
 								value={form.prNumber}
 								disabled={submitting}
-								placeholder="如 418"
+								placeholder={t("如 418", "e.g. 418")}
 								onChange={(v) => set("prNumber", v)}
 							/>
 						</div>
 						<TextField
-							label="提交哈希（可选）"
+							label={t("提交哈希（可选）", "Commit hash (optional)")}
 							maxLength={40}
 							value={form.commitSha}
 							disabled={submitting}
-							placeholder="7 到 40 位哈希"
+							placeholder={t("7 到 40 位哈希", "7–40 hex digits")}
 							onChange={(v) => set("commitSha", v)}
 						/>
 					</>
@@ -481,16 +500,16 @@ export function RegisterDeliverableDialog({
 				{form.kind === "check" && (
 					<>
 						<TextField
-							label="验证命令"
+							label={t("验证命令", "Check command")}
 							required
 							maxLength={240}
 							value={form.command}
 							disabled={submitting}
-							placeholder="如 pnpm test"
+							placeholder={t("如 pnpm test", "e.g. pnpm test")}
 							onChange={(v) => set("command", v)}
 						/>
 						<RadioGroup
-							legend="结果"
+							legend={t("结果", "Result")}
 							name={checkStatusName}
 							value={form.checkStatus}
 							disabled={submitting}
@@ -498,21 +517,21 @@ export function RegisterDeliverableDialog({
 							onChange={(next) => set("checkStatus", next)}
 						/>
 						<TextField
-							label="结果摘要"
+							label={t("结果摘要", "Result summary")}
 							required
 							maxLength={400}
 							value={form.checkSummary}
 							disabled={submitting}
-							placeholder="如 42 项通过"
+							placeholder={t("如 42 项通过", "e.g. 42 passed")}
 							onChange={(v) => set("checkSummary", v)}
 						/>
 						<TextField
-							label="详细输出（可选）"
+							label={t("详细输出（可选）", "Output (optional)")}
 							multiline
 							maxLength={2000}
 							value={form.checkExcerpt}
 							disabled={submitting}
-							placeholder="粘贴关键输出"
+							placeholder={t("粘贴关键输出", "Paste key output")}
 							onChange={(v) => set("checkExcerpt", v)}
 						/>
 					</>
@@ -521,7 +540,7 @@ export function RegisterDeliverableDialog({
 				{form.kind === "link" && (
 					<>
 						<TextField
-							label="链接地址"
+							label={t("链接地址", "URL")}
 							type="url"
 							required
 							maxLength={500}
@@ -531,7 +550,7 @@ export function RegisterDeliverableDialog({
 							onChange={(v) => onUrlChange("linkUrl", v)}
 						/>
 						<SelectField
-							label="类别"
+							label={t("类别", "Category")}
 							value={form.linkCategory}
 							disabled={submitting}
 							options={categoryOptions}
@@ -542,24 +561,24 @@ export function RegisterDeliverableDialog({
 
 				{form.kind === "decision" && (
 					<TextField
-						label="结论内容"
+						label={t("结论内容", "Decision")}
 						multiline
 						required
 						maxLength={1200}
 						value={form.statement}
 						disabled={submitting}
-						placeholder="写明已确认的结论"
+						placeholder={t("写明已确认的结论", "Enter decision")}
 						onChange={(v) => set("statement", v)}
 					/>
 				)}
 
 				<TextField
-					label="名称"
+					label={t("名称", "Name")}
 					required
 					maxLength={artifactLimits.maxNameChars}
 					value={form.name}
 					disabled={submitting}
-					placeholder="如 PR #418"
+					placeholder={t("如 PR #418", "e.g. PR #418")}
 					onChange={(v) =>
 						setForm((prev) => ({
 							...prev,
@@ -570,17 +589,17 @@ export function RegisterDeliverableDialog({
 				/>
 
 				<TextField
-					label="补充说明（可选）"
+					label={t("补充说明（可选）", "Notes (optional)")}
 					maxLength={400}
 					value={form.summary}
 					disabled={submitting}
-					placeholder="一句补充说明"
+					placeholder={t("一句补充说明", "Add a note")}
 					onChange={(v) => set("summary", v)}
 				/>
 
 				{error !== null && (
 					<p className="field-error" role="alert">
-						{error}
+						{typeof error === "string" ? formErrors[error] : errorText(error)}
 					</p>
 				)}
 
@@ -591,7 +610,7 @@ export function RegisterDeliverableDialog({
 						disabled={submitting}
 						onClick={onClose}
 					>
-						取消
+						{t("取消", "Cancel")}
 					</button>
 					<button
 						type="submit"
@@ -599,7 +618,7 @@ export function RegisterDeliverableDialog({
 						disabled={submitting}
 					>
 						{submitting && <Spinner />}
-						{submitting ? "登记中…" : "登记"}
+						{submitting ? t("登记中…", "Registering…") : t("登记", "Register")}
 					</button>
 				</div>
 			</form>

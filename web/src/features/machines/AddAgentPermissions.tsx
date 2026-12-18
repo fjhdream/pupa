@@ -26,6 +26,7 @@ import {
 	useMemo,
 	useState,
 } from "react";
+import { t } from "../../i18n.ts";
 import {
 	ChoiceRow,
 	type Choices,
@@ -75,18 +76,24 @@ export function riskSummary(gate: PermissionGate) {
 		case "claude-code": {
 			const { permissionMode, allowRead, allowDomains, allowEnv } =
 				gate.permissions;
-			if (permissionMode !== "bypassPermissions") return "扩大访问范围";
+			if (permissionMode !== "bypassPermissions") {
+				return t("扩大访问范围", "Broader access");
+			}
 			return allowRead.length || allowDomains.length || allowEnv.length
-				? "关闭沙箱并扩大访问范围"
-				: "关闭沙箱";
+				? t("关闭沙箱并扩大访问范围", "Sandbox off, broader access")
+				: t("关闭沙箱", "Sandbox off");
 		}
 		case "codex":
-			return "关闭沙箱";
+			return t("关闭沙箱", "Sandbox off");
 		case "cursor":
-			if (gate.permissions.sandbox !== "disabled") return "跳过操作确认";
-			return gate.permissions.force ? "关闭沙箱并跳过确认" : "关闭沙箱";
+			if (gate.permissions.sandbox !== "disabled") {
+				return t("跳过操作确认", "Confirmations skipped");
+			}
+			return gate.permissions.force
+				? t("关闭沙箱并跳过确认", "Sandbox off, confirmations skipped")
+				: t("关闭沙箱", "Sandbox off");
 		case "antigravity":
-			return "自动批准工具调用";
+			return t("自动批准工具调用", "Tool calls auto-approved");
 		default: {
 			const _exhaustive: never = gate;
 			return _exhaustive;
@@ -101,7 +108,12 @@ const antigravityModes: Choices<AntigravityMode> = [
 
 const claudeModes: Choices<ClaudePermissionMode> = [
 	{ value: "auto" },
-	{ value: "default", label: "default（也称 Manual）" },
+	{
+		value: "default",
+		get label() {
+			return t("default（也称 Manual）", "default (Manual)");
+		},
+	},
 	{ value: "acceptEdits" },
 	{ value: "plan" },
 	{ value: "dontAsk" },
@@ -135,7 +147,7 @@ const listError = (
 	message: (item: string) => string,
 ) => {
 	const items = splitPermissionList(value);
-	if (items.length > 32) return "最多 32 项。";
+	if (items.length > 32) return t("最多 32 项。", "Enter up to 32 items.");
 	const bad = items.find((item) => !accepts(item));
 	return bad === undefined ? null : message(bad);
 };
@@ -145,12 +157,19 @@ const pathError = (value: string) => {
 		namesHomeDirectory(item),
 	);
 	if (home !== undefined) {
-		return `「${home}」是整个主目录。这里要写主目录里的一个路径，例如 ~/datasets。`;
+		return t(
+			`「${home}」是整个主目录。这里要写主目录里的一个路径，例如 ~/datasets。`,
+			`“${home}” is your entire home directory. Enter a path inside it, such as ~/datasets.`,
+		);
 	}
 	return listError(
 		value,
 		(item) => StoredPath.safeParse(item).success,
-		(item) => `「${item}」不符合规则：要写绝对路径，或以 ~/ 开头。`,
+		(item) =>
+			t(
+				`「${item}」不符合规则：要写绝对路径，或以 ~/ 开头。`,
+				`“${item}” is invalid. Use an absolute path or start with ~/.`,
+			),
 	);
 };
 
@@ -159,22 +178,32 @@ const domainError = (value: string) =>
 		value,
 		(item) => AllowedDomain.safeParse(item).success,
 		(item) =>
-			`请把「${item}」改为主机名，如 registry.example.com 或 *.example.com。`,
+			t(
+				`请把「${item}」改为主机名，如 registry.example.com 或 *.example.com。`,
+				`Replace “${item}” with a hostname such as registry.example.com or *.example.com.`,
+			),
 	);
 
 const envError = (value: string) => {
 	const items = splitPermissionList(value);
-	if (items.length > 32) return "最多 32 项。";
+	if (items.length > 32) return t("最多 32 项。", "Enter up to 32 items.");
 	const blocked = items.find((item) =>
 		unsandboxedStartupVariables.has(item.toLowerCase()),
 	);
 	if (blocked !== undefined) {
-		return `${blocked} 不能写在这里。NODE_OPTIONS、NODE_PATH、LD_PRELOAD 和动态库加载变量会被拒绝。`;
+		return t(
+			`${blocked} 不能写在这里。NODE_OPTIONS、NODE_PATH、LD_PRELOAD 和动态库加载变量会被拒绝。`,
+			`${blocked} isn’t allowed here. Pupa rejects NODE_OPTIONS, NODE_PATH, LD_PRELOAD and dynamic library loader variables.`,
+		);
 	}
 	return listError(
 		value,
 		(item) => VariableName.safeParse(item).success,
-		(item) => `「${item}」不是可用的环境变量名。`,
+		(item) =>
+			t(
+				`「${item}」不是可用的环境变量名。`,
+				`“${item}” isn’t a valid environment variable name.`,
+			),
 	);
 };
 
@@ -197,10 +226,13 @@ const Risk = ({
 	<>
 		<div className="perm-risk" role="alert" tabIndex={-1}>
 			<p>
-				<strong>这是高风险选项。</strong> {action}
+				<strong>{t("这是高风险选项。", "High risk.")}</strong> {action}
 			</p>
 			<p>
-				放宽的权限适用于所有成员，包括以后加入的人。仅在信任所有成员时启用。
+				{t(
+					"放宽的权限适用于所有成员，包括以后加入的人。仅在信任所有成员时启用。",
+					"These permissions apply to all current and future members. Enable them only if you trust everyone.",
+				)}
 			</p>
 		</div>
 		<label className="consent-check" data-tone="danger">
@@ -209,13 +241,23 @@ const Risk = ({
 				checked={checked}
 				onChange={(event) => onChange(event.target.checked)}
 			/>
-			<span>我了解放宽或关闭这些限制的风险，同意对所有成员生效</span>
+			<span>
+				{t(
+					"我了解放宽或关闭这些限制的风险，同意对所有成员生效",
+					"I understand the risks of relaxing or removing these limits and agree to apply this change to all members.",
+				)}
+			</span>
 		</label>
 	</>
 );
 
 const ApprovalUnavailable = () => (
-	<p className="perm-note">房间暂不支持审批，请改选无需审批的选项。</p>
+	<p className="perm-note" data-copy="permission">
+		{t(
+			"房间暂不支持审批，请改选无需审批的选项。",
+			"Approvals aren’t available here. Choose an option that doesn’t require approval.",
+		)}
+	</p>
 );
 
 const initialClaude = (): ClaudeDraft => ({
@@ -345,7 +387,7 @@ export const AddAgentPermissions = ({
 					<>
 						<div className="perm-rows">
 							<ChoiceRow
-								{...row("--permission-mode", "权限模式")}
+								{...row("--permission-mode", t("权限模式", "Permission mode"))}
 								options={claudeModes}
 								value={claude.permissionMode}
 								onChange={(permissionMode) =>
@@ -353,7 +395,10 @@ export const AddAgentPermissions = ({
 								}
 							/>
 							<ChoiceRow
-								{...row("--permission-prompts", "权限询问")}
+								{...row(
+									"--permission-prompts",
+									t("权限询问", "Permission prompts"),
+								)}
 								options={claudePrompts}
 								value={claude.permissionPrompts}
 								onChange={(permissionPrompts) =>
@@ -363,15 +408,20 @@ export const AddAgentPermissions = ({
 							<FlagRow
 								{...row(
 									"--allow-read / --allow-domain / --allow-env",
-									"额外授权",
+									t("额外授权", "Extra access"),
 								)}
-								value={widenFilled && <RowValue text="已填写" />}
+								value={
+									widenFilled && <RowValue text={t("已填写", "Configured")} />
+								}
 							>
 								<div className="perm-widen">
 									<WidenField
 										flag="--allow-read"
 										value={claude.allowRead}
-										hint="绝对路径或以 ~/ 开头，每行一个。"
+										hint={t(
+											"绝对路径或以 ~/ 开头，每行一个。",
+											"One path per line, absolute or ~/.",
+										)}
 										error={readError}
 										placeholder="/opt/datasets"
 										onChange={(allowRead) =>
@@ -381,7 +431,10 @@ export const AddAgentPermissions = ({
 									<WidenField
 										flag="--allow-domain"
 										value={claude.allowDomain}
-										hint="主机名，每行一个，可用通配符。"
+										hint={t(
+											"主机名，每行一个，可用通配符。",
+											"One host per line, wildcards OK.",
+										)}
 										error={domainProblem}
 										placeholder="*.example.com"
 										onChange={(allowDomain) =>
@@ -390,8 +443,12 @@ export const AddAgentPermissions = ({
 									/>
 									<WidenField
 										flag="--allow-env"
+										data-copy="permission"
 										value={claude.allowEnv}
-										hint="只填变量名，每行一个，禁用启动和动态库加载变量。"
+										hint={t(
+											"只填变量名，每行一个，禁用启动和动态库加载变量。",
+											"One name per line. Startup and dynamic library loader variables are blocked.",
+										)}
 										error={envProblem}
 										placeholder="NPM_TOKEN"
 										onChange={(allowEnv) =>
@@ -409,25 +466,34 @@ export const AddAgentPermissions = ({
 									<>
 										{claude.permissionMode === "bypassPermissions" ? (
 											<>
-												<code>bypassPermissions</code> 让该 Agent 每次运行都关掉
-												Pupa 的沙箱。
-												文件工具可访问工作目录以外的路径，仍禁止修改检查程序、工作目录下的{" "}
-												<code>.git</code>、<code>.claude</code>、
-												<code>.vscode</code>、<code>.idea</code> 和 shell、Git
-												配置。 没有沙箱的 shell
-												不受上述限制，可读写当前用户能访问的文件、读取剩余环境变量、自由联网，也能篡改
-												Pupa 及其运行的程序。 该 Agent 存在期间，同一主机上其他
-												Agent 的限制就不能保证。
-												{onServer ? (
-													<>在服务器上可访问整个 Pupa 数据库及每一个交付。</>
-												) : null}
+												<code>bypassPermissions</code>
+												{t(
+													" 让该 Agent 每次运行都关掉 Pupa 的沙箱。文件工具可访问工作目录以外的路径，仍禁止修改检查程序、工作目录下的 ",
+													" disables Pupa’s sandbox every time this agent runs. Its file tools can access paths outside the working directory but can’t modify the checker, the working directory’s ",
+												)}
+												<code>.git</code>
+												{t("、", ", ")}
+												<code>.claude</code>
+												{t("、", ", ")}
+												<code>.vscode</code>
+												{t("、", " or ")}
+												<code>.idea</code>
+												{t(
+													" 和 shell、Git 配置。 没有沙箱的 shell 不受上述限制，可读写当前用户能访问的文件、读取剩余环境变量、自由联网，也能篡改 Pupa 及其运行的程序。 该 Agent 存在期间，同一主机上其他 Agent 的限制就不能保证。",
+													" folders, or shell and Git settings. An unsandboxed shell can bypass those restrictions. It can read and write files accessible to the current user, read the remaining environment variables, access the network freely, and tamper with Pupa and the programs it runs. While this agent exists, Pupa can’t guarantee the restrictions on other agents on the same host.",
+												)}
+												{onServer &&
+													t(
+														"在服务器上可访问整个 Pupa 数据库及每一个交付。",
+														" On the server, it can access the entire Pupa database and every delivery.",
+													)}
 											</>
 										) : null}
-										{widenFilled ? (
-											<>
-												Claude Code 将获得额外的路径、域名或环境变量访问权限。
-											</>
-										) : null}
+										{widenFilled &&
+											t(
+												"Claude Code 将获得额外的路径、域名或环境变量访问权限。",
+												" Claude Code gains access to extra paths, domains or environment variables.",
+											)}
 									</>
 								}
 							/>
@@ -442,7 +508,10 @@ export const AddAgentPermissions = ({
 					<>
 						<div className="perm-rows">
 							<ChoiceRow
-								{...row("--ask-for-approval", "何时要求批准")}
+								{...row(
+									"--ask-for-approval",
+									t("何时要求批准", "Ask for approval"),
+								)}
 								options={codexApprovals}
 								value={codex.askForApproval}
 								onChange={(askForApproval) =>
@@ -450,7 +519,7 @@ export const AddAgentPermissions = ({
 								}
 							/>
 							<ChoiceRow
-								{...row("--sandbox", "沙箱范围")}
+								{...row("--sandbox", t("沙箱范围", "Sandbox"))}
 								options={codexSandboxes}
 								value={codex.sandbox}
 								onChange={(sandbox) =>
@@ -464,9 +533,14 @@ export const AddAgentPermissions = ({
 								onChange={onConfirm}
 								action={
 									<>
-										把 Codex 的 <code>--sandbox</code> 设为{" "}
-										<code>danger-full-access</code>{" "}
-										后，文件系统和网络将不再有沙箱边界。
+										{t("把 Codex 的 ", "Setting Codex’s ")}
+										<code>--sandbox</code>
+										{t(" 设为 ", " to ")}
+										<code>danger-full-access</code>
+										{t(
+											" 后，文件系统和网络将不再有沙箱边界。",
+											" removes sandbox restrictions on the file system and network.",
+										)}
 									</>
 								}
 							/>
@@ -477,23 +551,40 @@ export const AddAgentPermissions = ({
 					</>
 				);
 			case "cursor": {
-				const sandboxRow = row("--sandbox", "是否启用沙箱");
-				const forceRow = row("--force", "跳过确认");
+				const sandboxRow = row("--sandbox", t("是否启用沙箱", "Sandbox"));
+				const forceRow = row("--force", t("跳过确认", "Skip confirmation"));
 				const action =
 					cursor.sandbox === "disabled" && cursor.force ? (
 						<>
-							关闭 Grok CLI 的沙箱并传入 <code>--force</code>{" "}
-							后，限制会明显变弱，本来需要批准的操作也可能被直接执行。
+							{t(
+								"关闭 Grok CLI 的沙箱并传入 ",
+								"Disabling the Grok CLI sandbox and passing ",
+							)}
+							<code>--force</code>
+							{t(
+								" 后，限制会明显变弱，本来需要批准的操作也可能被直接执行。",
+								" weakens protections and may allow actions to run without the usual approval.",
+							)}
 						</>
 					) : cursor.sandbox === "disabled" ? (
 						<>
-							把 Grok CLI 的 <code>--sandbox</code> 设为 <code>disabled</code>{" "}
-							后，将改用允许列表模式，限制会变弱。
+							{t("把 Grok CLI 的 ", "Setting Grok CLI’s ")}
+							<code>--sandbox</code>
+							{t(" 设为 ", " to ")}
+							<code>disabled</code>
+							{t(
+								" 后，将改用允许列表模式，限制会变弱。",
+								" switches to a less restrictive allowlist.",
+							)}
 						</>
 					) : (
 						<>
-							给 Grok CLI 传入 <code>--force</code>{" "}
-							后，本来需要批准的操作也可能被直接执行。
+							{t("给 Grok CLI 传入 ", "Passing ")}
+							<code>--force</code>
+							{t(
+								" 后，本来需要批准的操作也可能被直接执行。",
+								" to Grok CLI may allow actions to run without the usual approval.",
+							)}
 						</>
 					);
 				return (
@@ -517,7 +608,10 @@ export const AddAgentPermissions = ({
 						</div>
 						{(sandboxRow.open || forceRow.open) && (
 							<p className="field-hint">
-								Grok CLI 不支持 Pupa 在工具调用前检查路径。
+								{t(
+									"Grok CLI 不支持 Pupa 在工具调用前检查路径。",
+									"No pre-call path checks in Grok CLI.",
+								)}
 							</p>
 						)}
 						{cursor.sandbox === "disabled" || cursor.force ? (
@@ -531,7 +625,7 @@ export const AddAgentPermissions = ({
 					<>
 						<div className="perm-rows">
 							<ChoiceRow
-								{...row("--mode", "运行模式")}
+								{...row("--mode", t("运行模式", "Run mode"))}
 								options={antigravityModes}
 								value={antigravity.mode}
 								onChange={(mode) =>
@@ -539,7 +633,10 @@ export const AddAgentPermissions = ({
 								}
 							/>
 							<ToggleRow
-								{...row("--dangerously-skip-permissions", "跳过权限检查")}
+								{...row(
+									"--dangerously-skip-permissions",
+									t("跳过权限检查", "Skip permission checks"),
+								)}
 								checked={antigravity.dangerouslySkipPermissions}
 								onChange={(dangerouslySkipPermissions) =>
 									setAntigravity((current) => ({
@@ -555,8 +652,12 @@ export const AddAgentPermissions = ({
 								onChange={onConfirm}
 								action={
 									<>
-										传入 <code>--dangerously-skip-permissions</code>{" "}
-										会自动批准每一次工具调用，包括写文件和执行命令。
+										{t("传入 ", "Passing ")}
+										<code>--dangerously-skip-permissions</code>
+										{t(
+											" 会自动批准每一次工具调用，包括写文件和执行命令。",
+											" automatically approves every tool call, including writing files and running commands.",
+										)}
 									</>
 								}
 							/>
@@ -572,7 +673,9 @@ export const AddAgentPermissions = ({
 
 	return (
 		<fieldset className="field">
-			<legend className="field-label">运行权限</legend>
+			<legend className="field-label">
+				{t("运行权限", "Run permissions")}
+			</legend>
 			{body}
 		</fieldset>
 	);

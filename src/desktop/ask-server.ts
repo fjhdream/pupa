@@ -1,4 +1,10 @@
 import { BrowserWindow } from "electron";
+import { type DesktopLanguage, preloadScript } from "./language-bridge.ts";
+import {
+	languagePicker,
+	languageScript,
+	pickerStyle,
+} from "./language-picker.ts";
 import {
 	parseServerUrl,
 	tailnetHttpWarning,
@@ -13,19 +19,14 @@ export type AskServerUrlOptions = {
 const page = (current: string, options: AskServerUrlOptions) => {
 	const tailnet = options.tailnet === true;
 	const initialAllowTailnetHttp = options.allowTailnetHttp === true;
-	const title = tailnet ? "连接到 Tailnet 服务" : "连接到服务";
-	const fieldLabel = tailnet ? "Tailnet 服务地址" : "服务地址";
-	const placeholder = tailnet
-		? "https://pupa.your-tailnet.ts.net"
-		: "https://pupa.example.com";
 	const showCheckboxInitially = tailnet || initialAllowTailnetHttp;
 
 	return `<!doctype html>
-<html lang="zh-CN">
+<html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title>
+<title>Pupa</title>
 <style>
 :root {
   color-scheme: light;
@@ -65,7 +66,7 @@ const page = (current: string, options: AskServerUrlOptions) => {
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  padding: 22px 24px 20px;
+  padding: 10px 24px 20px;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -73,12 +74,17 @@ body {
   color: var(--ink);
   font: 14px/1.5 var(--font-sans);
 }
+.header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+@media (max-width: 380px) {
+  .header { flex-direction: column-reverse; align-items: flex-start; gap: 4px; margin-bottom: 6px; }
+  .language { align-self: flex-end; }
+}
 label.field-label {
   display: block;
-  margin-bottom: 8px;
   font-weight: 500;
 }
 input[type="url"] {
+  min-height: 44px;
   width: 100%;
   font: inherit;
   padding: 8px 10px;
@@ -91,17 +97,18 @@ input[type="url"] {
 input[type="url"]::placeholder { color: var(--ink-muted); }
 input[type="url"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .check-row {
+  min-height: 44px;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 4px;
   font-size: 13px;
   color: var(--ink-muted);
   cursor: pointer;
 }
 .check-row[hidden] { display: none; }
 .check-row input[type="checkbox"] {
-  margin: 3px 0 0;
+  margin: 0;
   accent-color: var(--accent-fill);
   flex-shrink: 0;
 }
@@ -113,7 +120,8 @@ input[type="url"]:focus-visible { outline: 2px solid var(--accent); outline-offs
   overflow-wrap: anywhere;
 }
 #warn { color: var(--warn); }
-#error { color: var(--danger); min-height: 1.45em; }
+#error { color: var(--danger); }
+#error:empty { display: none; }
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -123,6 +131,7 @@ input[type="url"]:focus-visible { outline: 2px solid var(--accent); outline-offs
   padding-top: 16px;
 }
 button {
+  min-height: 44px;
   font: inherit;
   font-weight: 500;
   padding: 7px 16px;
@@ -147,25 +156,36 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+${pickerStyle}
 </style>
 </head>
 <body>
-<label class="field-label" for="url">${fieldLabel}</label>
-<input id="url" type="url" autofocus value=${JSON.stringify(current)} placeholder=${JSON.stringify(placeholder)} autocomplete="off">
+<div class="header">
+<label class="field-label" for="url"></label>
+${languagePicker}
+</div>
+<input id="url" type="url" autofocus value=${JSON.stringify(current)} placeholder="${tailnet ? "https://a.ts.net" : "https://app.test"}" autocomplete="off">
 <label id="tailnet-http-row" class="check-row" for="allow-tailnet-http"${showCheckboxInitially ? "" : " hidden"}>
   <input id="allow-tailnet-http" type="checkbox"${initialAllowTailnetHttp ? " checked" : ""}>
-  <span>允许通过 WireGuard 使用 HTTP（无 TLS 和 Secure Cookie）</span>
+  <span></span>
 </label>
 <p id="warn" aria-live="polite" hidden></p>
 <p id="error" role="alert"></p>
 <div class="actions">
-<button id="cancel" type="button">取消</button>
-<button id="ok" class="primary" type="button">连接</button>
+<button id="cancel" type="button"></button>
+<button id="ok" class="primary" type="button"></button>
 </div>
 <script>
 const tailnetMode = ${JSON.stringify(tailnet)};
-const warningText = ${JSON.stringify(unencryptedWarning)};
-const tailnetWarningText = ${JSON.stringify(tailnetHttpWarning)};
+let validationError;
+function localize() {
+  document.title = tailnetMode ? t("连接到 Tailnet 服务", "Connect to a tailnet server") : t("连接到服务", "Connect to a server");
+  document.querySelector(".field-label").textContent = tailnetMode ? t("Tailnet 服务地址", "Tailnet server address") : t("服务地址", "Server address");
+  document.querySelector("#tailnet-http-row span").textContent = t("允许通过 WireGuard 使用 HTTP（无 TLS 和 Secure Cookie）", "Allow HTTP over WireGuard (no TLS or secure cookies)");
+  document.getElementById("cancel").textContent = t("取消", "Cancel");
+  document.getElementById("ok").textContent = t("连接", "Connect");
+  refresh();
+}
 const url = document.getElementById("url");
 const checkboxRow = document.getElementById("tailnet-http-row");
 const allowTailnetHttp = document.getElementById("allow-tailnet-http");
@@ -185,15 +205,16 @@ const isTailnetHost = (rawHost) => {
 };
 const submit = () => send("submit", JSON.stringify({ url: url.value, allowTailnetHttp: allowTailnetHttp.checked }));
 const refresh = () => {
+  errorEl.textContent = validationError ? t(...validationError) : "";
   let showWarn = "";
   let tailnetHttp = false;
   try {
     const parsed = new URL(url.value.trim());
     if (parsed.protocol === "http:" && isTailnetHost(parsed.hostname)) {
       tailnetHttp = true;
-      if (allowTailnetHttp.checked) showWarn = tailnetWarningText;
+      if (allowTailnetHttp.checked) showWarn = t(...${JSON.stringify(tailnetHttpWarning)});
     } else if (!tailnetMode && parsed.protocol === "http:" && !loopback(parsed.hostname)) {
-      showWarn = warningText;
+      showWarn = t(...${JSON.stringify(unencryptedWarning)});
     }
   } catch {}
   checkboxRow.hidden = !(tailnetMode || tailnetHttp || allowTailnetHttp.checked);
@@ -201,11 +222,11 @@ const refresh = () => {
   warn.textContent = showWarn;
 };
 url.addEventListener("input", () => {
-  errorEl.textContent = "";
+  validationError = undefined;
   refresh();
 });
 allowTailnetHttp.addEventListener("change", () => {
-  errorEl.textContent = "";
+  validationError = undefined;
   refresh();
 });
 document.getElementById("ok").addEventListener("click", submit);
@@ -216,7 +237,7 @@ url.addEventListener("keydown", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") send("cancel", "");
 });
-refresh();
+${languageScript}
 </script>
 </body>
 </html>`;
@@ -245,12 +266,11 @@ const parseSubmitPayload = (
 };
 
 export const askServerUrl = (
+	language: DesktopLanguage,
 	current: string | undefined,
 	options: AskServerUrlOptions = {},
 ): Promise<string | undefined> =>
 	new Promise((resolve) => {
-		const title =
-			options.tailnet === true ? "连接到 Tailnet 服务" : "连接到服务";
 		const parent =
 			BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
 		const win = new BrowserWindow({
@@ -263,11 +283,12 @@ export const askServerUrl = (
 			maximizable: false,
 			fullscreenable: false,
 			autoHideMenuBar: true,
-			title,
+			title: "Pupa",
 			webPreferences: {
 				sandbox: true,
 				contextIsolation: true,
 				nodeIntegration: false,
+				preload: preloadScript,
 			},
 		});
 		let settled = false;
@@ -277,10 +298,10 @@ export const askServerUrl = (
 			resolve(origin);
 			if (!win.isDestroyed()) win.close();
 		};
-		const showError = (message: string) => {
+		const showError = (message: readonly [string, string]) => {
 			if (win.isDestroyed()) return;
 			void win.webContents.executeJavaScript(
-				`document.getElementById("error").textContent = ${JSON.stringify(message)}`,
+				`validationError = ${JSON.stringify(message)}; refresh()`,
 			);
 		};
 		win.on("closed", () => finish(undefined));
@@ -302,17 +323,17 @@ export const askServerUrl = (
 				tailnetOnly: options.tailnet,
 			});
 			if (!parsed.ok) {
-				showError(parsed.message);
+				showError(parsed.messages);
 				return;
 			}
 			finish(parsed.origin);
 		});
 		win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 		win.webContents.on("will-navigate", (event) => {
-			if (!event.url.startsWith("data:")) event.preventDefault();
+			event.preventDefault();
 		});
-		void win.loadURL(
-			`data:text/html;charset=utf-8,${encodeURIComponent(page(current ?? "", options))}`,
-		);
+		const url = `data:text/html;charset=utf-8,${encodeURIComponent(page(current ?? "", options))}`;
+		language.bind(win, (target) => target === url);
+		void win.loadURL(url);
 		win.once("ready-to-show", () => win.show());
 	});

@@ -20,6 +20,7 @@ import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyField } from "../../CopyField.tsx";
 import { Dialog } from "../../Dialog.tsx";
 import { fullTimestamp } from "../../format.ts";
+import { locale, t } from "../../i18n.ts";
 import { MailOffIcon, UserPlusIcon } from "../../icons.tsx";
 import { orgRoleLabels } from "../../labels.ts";
 
@@ -37,17 +38,28 @@ type Step =
 
 const loadErrorText = (error: ClientError) =>
 	isApiError(error, "not_found")
-		? "找不到这个团队，或者你已经不是它的成员。"
+		? t(
+				"找不到这个团队，或者你已经不是它的成员。",
+				"This team no longer exists or you’re no longer a member.",
+			)
 		: errorText(error);
 
 const inviteErrorText = (error: ClientError, email: string) => {
 	if (isApiError(error, "invite_not_usable")) {
-		return `${email} 已经是这个团队的成员了。`;
+		return t(
+			`${email} 已经是这个团队的成员了。`,
+			`${email} is already on this team.`,
+		);
 	}
 	if (isApiError(error, "forbidden")) {
-		return "你现在不能邀请别人加入团队。只有所有者和管理员能邀请，只有所有者能邀请所有者。";
+		return t(
+			"你现在不能邀请别人加入团队。只有所有者和管理员能邀请，只有所有者能邀请所有者。",
+			"You can’t send this invitation. Only owners and admins can invite members. Only owners can invite other owners.",
+		);
 	}
-	if (isApiError(error, "invalid_request")) return "请输入有效的邮箱地址。";
+	if (isApiError(error, "invalid_request")) {
+		return t("请输入有效的邮箱地址。", "Enter a valid email address.");
+	}
 	return errorText(error);
 };
 
@@ -64,7 +76,9 @@ const MemberRow = ({ member, isMe }: { member: OrgMember; isMe: boolean }) => (
 			<span className="machine-text">
 				<span className="machine-name">
 					{member.displayName}
-					{isMe && <span className="member-row-me">（你）</span>}
+					{isMe && (
+						<span className="member-row-me">{t("（你）", " (you)")}</span>
+					)}
 				</span>
 				<span className="machine-meta">
 					<span className="user-email">{member.email}</span>
@@ -90,12 +104,14 @@ const InviteForm = ({
 	const [email, setEmail] = useState("");
 	const [role, setRole] = useState<OrgRole>("member");
 	const [pending, setPending] = useState(false);
-	const [problem, setProblem] = useState<string | null>(null);
+	const [problem, setProblem] = useState<
+		"email" | { error: ClientError; email: string } | null
+	>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		if (!Email.safeParse(email).success) {
-			setProblem("请输入有效的邮箱地址。");
+			setProblem("email");
 			return;
 		}
 		setPending(true);
@@ -103,14 +119,14 @@ const InviteForm = ({
 		const result = await api.createOrgInvite(orgId, { email, role });
 		setPending(false);
 		if (result.ok) onCreated(result.value);
-		else setProblem(inviteErrorText(result.error, email.trim()));
+		else setProblem({ error: result.error, email: email.trim() });
 	};
 
 	return (
 		<form className="form" noValidate onSubmit={submit}>
 			<div className="field">
 				<label className="field-label" htmlFor={`${id}-email`}>
-					邮箱
+					{t("邮箱", "Email")}
 				</label>
 				<input
 					id={`${id}-email`}
@@ -135,15 +151,19 @@ const InviteForm = ({
 					{problem === null ? (
 						<>
 							<MailOffIcon />
-							<span>仅生成链接，不发邮件</span>
+							<span>
+								{t("仅生成链接，不发邮件", "Link only, no email sent")}
+							</span>
 						</>
+					) : problem === "email" ? (
+						t("请输入有效的邮箱地址。", "Enter a valid email address.")
 					) : (
-						problem
+						inviteErrorText(problem.error, problem.email)
 					)}
 				</span>
 			</div>
-			<label className="field">
-				<span className="field-label">角色</span>
+			<label className="field" data-copy="permission">
+				<span className="field-label">{t("角色", "Role")}</span>
 				<select
 					className="input"
 					value={role}
@@ -160,19 +180,24 @@ const InviteForm = ({
 					))}
 				</select>
 				<span id={`${id}-role-hint`} className="field-hint">
-					仅所有者可邀请新所有者，管理员可邀请其他角色。
+					{t(
+						"仅所有者可邀请新所有者，管理员可邀请其他角色。",
+						"Only owners can invite other owners. Admins can invite members and other admins.",
+					)}
 				</span>
 			</label>
 			<div className="dialog-actions">
 				<button type="button" className="button" onClick={onCancel}>
-					取消
+					{t("取消", "Cancel")}
 				</button>
 				<button
 					type="submit"
 					className="button button-primary"
 					disabled={email.trim() === "" || pending}
 				>
-					{pending ? "正在生成…" : "生成邀请链接"}
+					{pending
+						? t("正在生成…", "Creating…")
+						: t("生成邀请链接", "Create invite link")}
 				</button>
 			</div>
 		</form>
@@ -190,25 +215,40 @@ const InviteLink = ({
 }) => (
 	<div className="form">
 		<CopyField
-			label="邀请链接"
+			label={t("邀请链接", "Invite link")}
 			value={new URL(
 				orgInvitePagePath(invite.token),
 				window.location.origin,
 			).toString()}
-			copyLabel="复制邀请链接"
+			copyLabel={t("复制邀请链接", "Copy invite link")}
 		/>
 		<p className="invite-note">
-			请转发给 <strong>{invite.email}</strong>，仅限该邮箱在{" "}
-			<time dateTime={invite.expiresAt}>{fullTimestamp(invite.expiresAt)}</time>{" "}
-			前使用一次，加入后为
-			{orgRoleLabels[invite.role]}。
+			{locale() === "zh-CN" ? (
+				<>
+					请转发给 <strong>{invite.email}</strong>，仅限该邮箱在{" "}
+					<time dateTime={invite.expiresAt}>
+						{fullTimestamp(invite.expiresAt)}
+					</time>{" "}
+					前使用一次，加入后为{orgRoleLabels[invite.role]}。
+				</>
+			) : (
+				<>
+					Send this link to <strong>{invite.email}</strong>. Only that address
+					can use it, once, before{" "}
+					<time dateTime={invite.expiresAt}>
+						{fullTimestamp(invite.expiresAt)}
+					</time>
+					. They’ll join as {invite.role === "member" ? "a" : "an"}{" "}
+					{orgRoleLabels[invite.role].toLowerCase()}.
+				</>
+			)}
 		</p>
 		<div className="dialog-actions">
 			<button type="button" className="button" onClick={onAnother}>
-				再邀请一位
+				{t("再邀请一位", "Invite another")}
 			</button>
 			<button type="button" className="button button-primary" onClick={onDone}>
-				完成
+				{t("完成", "Done")}
 			</button>
 		</div>
 	</div>
@@ -230,16 +270,19 @@ const Members = ({
 	const body = (() => {
 		switch (load.kind) {
 			case "loading":
-				return <p className="field-hint">正在载入成员…</p>;
+				return (
+					<p className="field-hint">{t("正在载入成员…", "Loading members…")}</p>
+				);
 			case "failed":
 				return (
 					<p className="form-error" role="alert">
-						没能载入成员：{loadErrorText(load.error)}
+						{t("没能载入成员：", "Couldn’t load members. ")}
+						{loadErrorText(load.error)}
 					</p>
 				);
 			case "ready":
 				return (
-					<ul className="machines" aria-label="团队成员">
+					<ul className="machines" aria-label={t("团队成员", "Team members")}>
 						{load.members.map((member) => (
 							<MemberRow
 								key={member.id}
@@ -257,15 +300,18 @@ const Members = ({
 	})();
 	return (
 		<div className="form">
-			<p className="dialog-lead">
-				「{org.name}」的成员可新建交付，仅参与者可查看。
+			<p className="dialog-lead" data-copy="permission">
+				{t(
+					`「${org.name}」的成员可新建交付，仅参与者可查看。`,
+					`Members of “${org.name}” can create deliveries. Only participants can view them.`,
+				)}
 			</p>
 			{body}
 			<div className="dialog-actions">
 				{onInvite !== null && (
 					<button type="button" className="button" onClick={onInvite}>
 						<UserPlusIcon />
-						邀请加入团队
+						{t("邀请加入团队", "Invite to team")}
 					</button>
 				)}
 				<button
@@ -273,7 +319,7 @@ const Members = ({
 					className="button button-primary"
 					onClick={onClose}
 				>
-					完成
+					{t("完成", "Done")}
 				</button>
 			</div>
 		</div>
@@ -345,7 +391,11 @@ export const OrgMembersDialog = ({
 
 	return (
 		<Dialog
-			title={step.kind === "list" ? "团队成员" : `邀请加入团队「${org.name}」`}
+			title={
+				step.kind === "list"
+					? t("团队成员", "Team members")
+					: t(`邀请加入团队「${org.name}」`, `Invite to “${org.name}”`)
+			}
 			onClose={onClose}
 		>
 			{content}

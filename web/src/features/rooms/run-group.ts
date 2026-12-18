@@ -7,6 +7,7 @@ import {
 	runsReadBy,
 	type TimelineItem,
 } from "@pupa/contract/room.ts";
+import { t } from "../../i18n.ts";
 import { failedToolCount, pairSteps } from "./run-view.ts";
 
 export type RunState =
@@ -20,15 +21,42 @@ export type RunState =
 	| "cancelled";
 
 export const headline = {
-	queued: "排队中",
-	running: "正在工作",
-	waiting: "等待连接",
-	recovering: "正在恢复",
-	resumed: "已恢复",
-	succeeded: "完成",
-	failed: "运行失败",
-	cancelled: "已停止",
+	get queued() {
+		return t("排队中", "Queued");
+	},
+	get running() {
+		return t("正在工作", "Working");
+	},
+	get waiting() {
+		return t("等待连接", "Waiting for connection");
+	},
+	get recovering() {
+		return t("正在恢复", "Recovering");
+	},
+	get resumed() {
+		return t("已恢复", "Resumed");
+	},
+	get succeeded() {
+		return t("完成", "Done");
+	},
+	get failed() {
+		return t("运行失败", "Run failed");
+	},
+	get cancelled() {
+		return t("已停止", "Stopped");
+	},
 } satisfies Record<RunState, string>;
+
+export function stepCount(count: number) {
+	return t(`${count} 步`, `${count} ${count === 1 ? "step" : "steps"}`);
+}
+
+export function failedStepCount(count: number) {
+	return t(
+		`${count} 步失败`,
+		`${count} ${count === 1 ? "step" : "steps"} failed`,
+	);
+}
 
 export type MessageItem = Extract<TimelineItem, { kind: "message" }>;
 
@@ -166,7 +194,10 @@ export const groupSummary = (runs: readonly Run[], compact = false): string => {
 	const current = currentAttempts(runs);
 	const [only] = current;
 	if (only && current.length === 1 && runs.length > 1 && only === runs.at(-1)) {
-		return `1 个 Agent · 第 ${runs.length} 次${headline[runState(only.status)]}`;
+		return t(
+			`1 个 Agent · 第 ${runs.length} 次${headline[runState(only.status)]}`,
+			`1 agent · Attempt ${runs.length} · ${headline[runState(only.status)]}`,
+		);
 	}
 	let live = 0;
 	let queued = 0;
@@ -201,19 +232,34 @@ export const groupSummary = (runs: readonly Run[], compact = false): string => {
 		}
 	}
 	const single = compact && runs.length === 1 && done === 1;
-	const bits = single ? [] : [`${current.length} 个 Agent`];
-	if (current.length < runs.length) bits.push(`共 ${runs.length} 次运行`);
-	if (live > 0) bits.push(`${live} 个还在进行`);
-	if (queued > 0) bits.push(`${queued} 个排队中`);
-	if (live === 0 && queued === 0 && done > 0) {
-		bits.push(single ? "已完成" : `${done} 完成`);
-		const steps = succeededStepCount(current);
-		if (steps > 0) bits.push(`${steps} 步`);
+	const bits = single
+		? []
+		: [
+				t(
+					`${current.length} 个 Agent`,
+					`${current.length} ${current.length === 1 ? "agent" : "agents"}`,
+				),
+			];
+	if (current.length < runs.length) {
+		bits.push(t(`共 ${runs.length} 次运行`, `${runs.length} runs`));
 	}
-	if (failed > 0) bits.push(`${failed} 失败`);
-	if (cancelled > 0) bits.push(`${cancelled} 已停止`);
+	if (live > 0) bits.push(t(`${live} 个还在进行`, `${live} in progress`));
+	if (queued > 0) bits.push(t(`${queued} 个排队中`, `${queued} queued`));
+	if (live === 0 && queued === 0 && done > 0) {
+		bits.push(
+			single
+				? t("已完成", "Completed")
+				: t(`${done} 完成`, `${done} completed`),
+		);
+		const steps = succeededStepCount(current);
+		if (steps > 0) bits.push(stepCount(steps));
+	}
+	if (failed > 0) bits.push(t(`${failed} 失败`, `${failed} failed`));
+	if (cancelled > 0) {
+		bits.push(t(`${cancelled} 已停止`, `${cancelled} stopped`));
+	}
 	const stepsFailed = failedStepsIn(current);
-	if (stepsFailed > 0 && failed === 0) bits.push(`${stepsFailed} 步失败`);
+	if (stepsFailed > 0 && failed === 0) bits.push(failedStepCount(stepsFailed));
 	return bits.join(" · ");
 };
 
@@ -229,10 +275,15 @@ export const stepsToShow = <T>(
 };
 
 export const moreStepsLabel = (expanded: boolean, count: number) =>
-	expanded ? "只看最新几步" : `显示全部 ${count} 步`;
+	expanded
+		? t("只看最新几步", "Show latest steps")
+		: t(
+				`显示全部 ${count} 步`,
+				`Show all ${count} ${count === 1 ? "step" : "steps"}`,
+			);
 
 export const stopLabel = (stopping: boolean) =>
-	stopping ? "正在停止…" : "停止";
+	stopping ? t("正在停止…", "Stopping…") : t("停止", "Stop");
 
 export type WatchLine = {
 	runId: RunId;
@@ -298,11 +349,17 @@ export const watchCopy = (
 ): { label: string; title: string | null } =>
 	line.reading
 		? {
-				label: `在看 @${line.handle}`,
-				title: `读取 @${line.handle} 进行中的步骤，不打断它`,
+				label: t(`在看 @${line.handle}`, `Watching @${line.handle}`),
+				title: t(
+					`读取 @${line.handle} 进行中的步骤，不打断它`,
+					`Read live steps without interrupting @${line.handle}`,
+				),
 			}
 		: {
-				label: `@${line.handle} 的这次运行已经结束，读到的是结束前记下的步骤。`,
+				label: t(
+					`@${line.handle} 的这次运行已经结束，读到的是结束前记下的步骤。`,
+					`@${line.handle} finished, showing recorded steps.`,
+				),
 				title: null,
 			};
 

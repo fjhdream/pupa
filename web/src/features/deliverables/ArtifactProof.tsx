@@ -21,8 +21,9 @@ import {
 	useState,
 } from "react";
 import Markdown from "react-markdown";
-import { api, errorText } from "../../api.ts";
-import { formatBytes, fullTimestamp } from "../../format.ts";
+import { api, type ClientError, errorText } from "../../api.ts";
+import { formatBytes, fullTimestamp, proofDate } from "../../format.ts";
+import { locale, t } from "../../i18n.ts";
 import {
 	ApproveIcon,
 	ChevronIcon,
@@ -52,7 +53,6 @@ import {
 	formatDiffStat,
 	linkCategoryLabel,
 	memberDisplayName,
-	proofDate,
 	safeHttpUrl,
 } from "./deliverables.ts";
 import "./artifact-proof.css";
@@ -78,8 +78,8 @@ interface Props {
 function original(text: string, reason: string) {
 	return (
 		<>
-			<p className="proof-summary" role="status">
-				{reason}，仅显示原文。
+			<p className="proof-summary" role="status" data-copy="recovery">
+				{t(`${reason}，仅显示原文。`, `${reason}. Showing plain text.`)}
 			</p>
 			<pre>{text}</pre>
 		</>
@@ -87,14 +87,20 @@ function original(text: string, reason: string) {
 }
 
 // Pathologically nested Markdown can exhaust the parser's stack.
-class ProofMarkdown extends PureComponent<{ text: string }> {
+class ProofMarkdown extends PureComponent<{
+	text: string;
+	language: ReturnType<typeof locale>;
+}> {
 	override state = { failed: false };
 	static getDerivedStateFromError() {
 		return { failed: true };
 	}
 	override render() {
 		return this.state.failed ? (
-			original(this.props.text, "Markdown 排版失败")
+			original(
+				this.props.text,
+				t("Markdown 排版失败", "Markdown rendering failed"),
+			)
 		) : (
 			<Markdown {...proofMarkdown}>{this.props.text}</Markdown>
 		);
@@ -165,11 +171,13 @@ function DeliverableProofBody({ source }: { source: NonFileArtifactSource }) {
 			return (
 				<div className="proof-content proof-deliverable">
 					<dl className="proof-kv">
-						<KvRow label="平台">{codeProviderLabel(source.provider)}</KvRow>
-						<KvRow label="仓库" mono>
+						<KvRow label={t("平台", "Platform")}>
+							{codeProviderLabel(source.provider)}
+						</KvRow>
+						<KvRow label={t("仓库", "Repository")} mono>
 							{source.repo}
 						</KvRow>
-						<KvRow label="引用" mono>
+						<KvRow label={t("引用", "Ref")} mono>
 							{source.ref}
 						</KvRow>
 						{source.prNumber !== undefined && (
@@ -178,17 +186,17 @@ function DeliverableProofBody({ source }: { source: NonFileArtifactSource }) {
 							</KvRow>
 						)}
 						{source.commitSha !== undefined && (
-							<KvRow label="提交" mono>
+							<KvRow label={t("提交", "Commit")} mono>
 								{source.commitSha}
 							</KvRow>
 						)}
 						{source.diffStat !== undefined && (
-							<KvRow label="变更" mono>
+							<KvRow label={t("变更", "Changes")} mono>
 								{formatDiffStat(source.diffStat)}
 							</KvRow>
 						)}
 						{url !== undefined && (
-							<KvRow label="链接">
+							<KvRow label={t("链接", "Link")}>
 								<ProofExtLink url={url} />
 							</KvRow>
 						)}
@@ -210,7 +218,9 @@ function DeliverableProofBody({ source }: { source: NonFileArtifactSource }) {
 									: "badge badge-kind-failed"
 							}
 						>
-							{source.status === "passed" ? "验证通过" : "验证失败"}
+							{source.status === "passed"
+								? t("验证通过", "Check passed")
+								: t("验证失败", "Check failed")}
 						</span>
 					</div>
 					<pre className="proof-command">{source.command}</pre>
@@ -225,8 +235,10 @@ function DeliverableProofBody({ source }: { source: NonFileArtifactSource }) {
 			return (
 				<div className="proof-content proof-deliverable">
 					<dl className="proof-kv">
-						<KvRow label="类别">{linkCategoryLabel(source.category)}</KvRow>
-						<KvRow label="地址">
+						<KvRow label={t("类别", "Category")}>
+							{linkCategoryLabel(source.category)}
+						</KvRow>
+						<KvRow label={t("地址", "URL")}>
 							{url !== undefined ? (
 								<ProofExtLink url={url} />
 							) : (
@@ -254,7 +266,12 @@ function PreviewBody({ preview, retry }: ReturnType<typeof usePreview>) {
 	if (preview === "failed") {
 		return (
 			<div className="proof-notice">
-				<p role="status">预览加载失败，可重试或下载原文件。</p>
+				<p role="status" data-copy="recovery">
+					{t(
+						"预览加载失败，可重试或下载原文件。",
+						"Preview failed. Retry or download the original.",
+					)}
+				</p>
 				<button
 					className="button"
 					type="button"
@@ -263,7 +280,7 @@ function PreviewBody({ preview, retry }: ReturnType<typeof usePreview>) {
 						retry();
 					}}
 				>
-					重新加载
+					{t("重新加载", "Retry")}
 				</button>
 			</div>
 		);
@@ -271,16 +288,19 @@ function PreviewBody({ preview, retry }: ReturnType<typeof usePreview>) {
 	if (!preview || "message" in preview) {
 		return (
 			<p role="status" className="proof-notice">
-				{preview?.message ?? "正在加载预览…"}
+				{preview?.message ?? t("正在加载预览…", "Loading preview…")}
 			</p>
 		);
 	}
 	return (
 		<div className="proof-content">
 			{preview.format === "oversized" ? (
-				original(preview.text, "Markdown 文件超过 32 KB")
+				original(
+					preview.text,
+					t("Markdown 文件超过 32 KB", "Markdown exceeds 32 KB"),
+				)
 			) : preview.format === "markdown" ? (
-				<ProofMarkdown text={preview.text} />
+				<ProofMarkdown text={preview.text} language={locale()} />
 			) : (
 				<pre>{preview.text}</pre>
 			)}
@@ -303,7 +323,7 @@ function Accept({
 	unavailable: boolean;
 }) {
 	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<ClientError | null>(null);
 	async function accept(
 		artifactId: ArtifactId,
 		expectedAcceptedArtifactId: ArtifactId | null,
@@ -314,13 +334,13 @@ function Accept({
 			expectedAcceptedArtifactId,
 		});
 		setPending(false);
-		if (!result.ok) setError(errorText(result.error));
+		if (!result.ok) setError(result.error);
 	}
 	return (
 		<>
 			{error && (
 				<span className="form-error" role="alert">
-					{error}
+					{errorText(error)}
 				</span>
 			)}
 			<AcceptButton
@@ -353,7 +373,7 @@ interface SingleFileFinalizeProps {
 	readonly state: RoomState;
 	readonly alreadyAccepted: boolean;
 	readonly primary: boolean;
-	readonly onError: (message: string | null) => void;
+	readonly onError: (error: ClientError | null) => void;
 	readonly onFinalized?: (editionId: EditionId) => void;
 }
 
@@ -403,7 +423,7 @@ function SingleFileFinalizeButton({
 		});
 		setPending(false);
 		if (!finalized.ok) {
-			onError(errorText(finalized.error));
+			onError(finalized.error);
 			return;
 		}
 		onFinalized?.(finalized.value.edition.id);
@@ -476,10 +496,13 @@ function SingleFileFinalizeButton({
 					<VersionsIcon />
 				)}
 				{pending
-					? "定稿中…"
+					? t("定稿中…", "Signing off…")
 					: alreadyAccepted
-						? "定稿盖章"
-						: `采纳 v${artifact.version} 并定稿交付`}
+						? t("定稿盖章", "Sign off")
+						: t(
+								`采纳 v${artifact.version} 并定稿交付`,
+								`Approve v${artifact.version} and sign off`,
+							)}
 			</button>
 			{confirmJob !== null && (
 				<FinalizeEditionDialog
@@ -547,10 +570,12 @@ export function ArtifactProof({
 		preview !== null;
 	const [finalizeError, setFinalizeError] = useState<{
 		readonly artifactId: ArtifactId;
-		readonly message: string;
+		readonly error: ClientError;
 	} | null>(null);
 	const visibleFinalizeError =
-		finalizeError?.artifactId === artifact.id ? finalizeError.message : null;
+		finalizeError?.artifactId === artifact.id
+			? errorText(finalizeError.error)
+			: null;
 	const outcome = useRef<HTMLSpanElement>(null);
 	const previous = useRef({ id: artifact.id, final });
 	useLayoutEffect(() => {
@@ -570,7 +595,10 @@ export function ArtifactProof({
 		<ProofSheet
 			modal={modal}
 			className="artifact-proof"
-			label={`文件预览 · ${artifact.name} v${artifact.version}`}
+			label={t(
+				`文件预览 · ${artifact.name} v${artifact.version}`,
+				`File preview · ${artifact.name} v${artifact.version}`,
+			)}
 			onClose={onClose}
 			dialogRef={dialog}
 			closeRef={close}
@@ -582,7 +610,7 @@ export function ArtifactProof({
 						className="link-button proof-back"
 						onClick={onReturnToColophon}
 					>
-						返回印本
+						{t("返回印本", "Back to edition")}
 					</button>
 				)}
 				{versions.length > 1 ? (
@@ -598,7 +626,7 @@ export function ArtifactProof({
 						<span aria-hidden="true">v{artifact.version}</span>
 						<ChevronIcon />
 						<select
-							aria-label="选择文件版本"
+							aria-label={t("选择文件版本", "Choose file version")}
 							value={artifact.id}
 							onChange={(event) => {
 								const next = versions.find(
@@ -611,8 +639,10 @@ export function ArtifactProof({
 								<option key={item.id} value={item.id}>
 									v{item.version} ·{" "}
 									{memberDisplayName(memberById, item.createdBy)} ·{" "}
-									{proofDate.format(new Date(item.publishedAt))}
-									{accepted?.artifactId === item.id ? " · 终稿" : ""}
+									{proofDate(item.publishedAt)}
+									{accepted?.artifactId === item.id
+										? t(" · 终稿", " · Final")
+										: ""}
 								</option>
 							))}
 						</select>
@@ -622,20 +652,23 @@ export function ArtifactProof({
 					<button
 						type="button"
 						className="link-button proof-latest"
-						aria-label={`查看最新版 v${latest.version}`}
+						aria-label={t(
+							`查看最新版 v${latest.version}`,
+							`View latest version v${latest.version}`,
+						)}
 						onClick={() => {
 							close.current?.focus();
 							onSelect(latest);
 						}}
 					>
-						最新 v{latest.version}
+						{t(`最新 v${latest.version}`, `Latest v${latest.version}`)}
 					</button>
 				)}
 				<button
 					type="button"
 					ref={close}
 					className="icon-button"
-					aria-label="关闭预览"
+					aria-label={t("关闭预览", "Close preview")}
 					onClick={onClose}
 				>
 					<CrossIcon />
@@ -644,18 +677,23 @@ export function ArtifactProof({
 			<section
 				key={url}
 				className="proof-scroll"
-				aria-label="文件内容"
+				aria-label={t("文件内容", "File contents")}
 				// biome-ignore lint/a11y/noNoninteractiveTabindex: Enable keyboard scrolling in browsers that skip scroll containers.
 				tabIndex={0}
 			>
 				<article className="proof-page">
 					<div className="proof-meta">
-						<bdi>{memberDisplayName(memberById, artifact.createdBy)} 发布</bdi>
+						<bdi>
+							{t(
+								`${memberDisplayName(memberById, artifact.createdBy)} 发布`,
+								`Published by ${memberDisplayName(memberById, artifact.createdBy)}`,
+							)}
+						</bdi>
 						<time
 							dateTime={artifact.publishedAt}
 							title={fullTimestamp(artifact.publishedAt)}
 						>
-							{proofDate.format(new Date(artifact.publishedAt))}
+							{proofDate(artifact.publishedAt)}
 						</time>
 					</div>
 					{artifact.summary && (
@@ -673,7 +711,7 @@ export function ArtifactProof({
 								? formatBytes(artifact.source.bytes)
 								: deliverableKindLabel(artifact.source.kind)}
 						</span>
-						{final && <span className="proof-stamp">终稿</span>}
+						{final && <span className="proof-stamp">{t("终稿", "Final")}</span>}
 					</div>
 				</article>
 			</section>
@@ -708,8 +746,11 @@ export function ArtifactProof({
 								ref={outcome}
 								title={fullTimestamp(accepted.acceptedAt)}
 							>
-								{memberDisplayName(memberById, accepted.acceptedBy)} 已采纳 v
-								{artifact.version}
+								{memberDisplayName(memberById, accepted.acceptedBy)}{" "}
+								{t(
+									`已采纳 v${artifact.version}`,
+									`approved v${artifact.version}`,
+								)}
 							</span>
 						) : (
 							canAccept && (
@@ -739,11 +780,9 @@ export function ArtifactProof({
 								state={state}
 								alreadyAccepted={final}
 								primary={final}
-								onError={(message) =>
+								onError={(error) =>
 									setFinalizeError(
-										message === null
-											? null
-											: { artifactId: artifact.id, message },
+										error === null ? null : { artifactId: artifact.id, error },
 									)
 								}
 								onFinalized={(editionId) => {
@@ -762,7 +801,7 @@ export function ArtifactProof({
 									onClick={onOpenColophon}
 								>
 									<VersionsIcon />
-									打开交付印本
+									{t("打开交付印本", "Open delivery edition")}
 								</button>
 							)
 						)}
@@ -787,7 +826,7 @@ export function ArtifactProof({
 								onClick={onOpenColophon}
 							>
 								<VersionsIcon />
-								打开交付印本
+								{t("打开交付印本", "Open delivery edition")}
 							</button>
 						)}
 					</>

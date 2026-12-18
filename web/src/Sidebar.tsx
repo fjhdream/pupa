@@ -22,6 +22,7 @@ import {
 	useHasSilentAlert,
 } from "./diagnostics/index.ts";
 import type { DeliveryList } from "./features/orgs/index.ts";
+import { t } from "./i18n.ts";
 import {
 	CheckIcon,
 	ChevronIcon,
@@ -37,6 +38,7 @@ import {
 	SunIcon,
 	UsersIcon,
 } from "./icons.tsx";
+import { LanguagePicker } from "./LanguagePicker.tsx";
 import { type Review, reviewLabels } from "./review.ts";
 import { deliveryHref } from "./route.ts";
 import { chooseTheme, useThemeChoice } from "./theme.ts";
@@ -120,9 +122,15 @@ export const useNavDrawer = () => {
 };
 
 const themeLabels: Record<ThemeChoice, string> = {
-	system: "跟随系统",
-	light: "日间",
-	dark: "夜间",
+	get system() {
+		return t("跟随系统", "System");
+	},
+	get light() {
+		return t("日间", "Light");
+	},
+	get dark() {
+		return t("夜间", "Dark");
+	},
 };
 
 const themeIcons: Record<ThemeChoice, ReactNode> = {
@@ -169,7 +177,7 @@ const ThemePicker = () => {
 		<fieldset className="theme-picker">
 			<legend className="theme-picker-label">
 				<PaletteIcon />
-				外观
+				{t("外观", "Appearance")}
 			</legend>
 			<div className="segmented" ref={track}>
 				<span className="segmented-thumb" ref={thumb} aria-hidden="true" />
@@ -233,7 +241,7 @@ const Account = ({
 		displayName: me.displayName,
 	};
 	return (
-		<section className="account" aria-label="当前账号">
+		<section className="account" aria-label={t("当前账号", "Current account")}>
 			<button
 				type="button"
 				className="account-trigger"
@@ -253,7 +261,7 @@ const Account = ({
 				popover="auto"
 				className="popover account-menu"
 				role="dialog"
-				aria-label="账号菜单"
+				aria-label={t("账号菜单", "Account menu")}
 			>
 				<div className="account-menu-who">
 					<Avatar member={person} />
@@ -270,10 +278,11 @@ const Account = ({
 					onClick={() => choose("machines")}
 				>
 					<LaptopIcon />
-					我的机器
+					{t("我的机器", "My machines")}
 				</button>
 				<hr className="account-menu-rule" />
 				<ThemePicker />
+				<LanguagePicker />
 				<CopyDiagnosticsAction variant="menu" showDot={hasSilentAlert} />
 				<button
 					type="button"
@@ -281,7 +290,7 @@ const Account = ({
 					onClick={() => choose("password")}
 				>
 					<KeyIcon />
-					修改密码
+					{t("修改密码", "Change password")}
 				</button>
 				<hr className="account-menu-rule" />
 				<button
@@ -291,11 +300,14 @@ const Account = ({
 					onClick={signOut}
 				>
 					<SignOutIcon />
-					{signingOut ? "正在退出…" : "退出登录"}
+					{signingOut
+						? t("正在退出…", "Signing out…")
+						: t("退出登录", "Sign out")}
 				</button>
 				{error !== null && (
 					<p className="account-error" role="alert">
-						没能退出：{errorText(error)}
+						{t("没能退出：", "Couldn’t sign out. ")}
+						{errorText(error)}
 					</p>
 				)}
 			</div>
@@ -325,7 +337,7 @@ const OrgMenu = ({
 		onOpen(dialog);
 	};
 	return (
-		<section className="org" aria-label="当前团队">
+		<section className="org" aria-label={t("当前团队", "Current team")}>
 			<button
 				type="button"
 				className="org-trigger"
@@ -344,11 +356,11 @@ const OrgMenu = ({
 				popover="auto"
 				className="popover org-menu"
 				role="dialog"
-				aria-label="团队菜单"
+				aria-label={t("团队菜单", "Team menu")}
 			>
 				{orgs.length > 1 && (
 					<>
-						<h2 className="nav-label">切换团队</h2>
+						<h2 className="nav-label">{t("切换团队", "Switch team")}</h2>
 						<ul className="org-list">
 							{orgs.map((org) => (
 								<li key={org.id}>
@@ -379,7 +391,7 @@ const OrgMenu = ({
 						onClick={() => choose("members")}
 					>
 						<UsersIcon />
-						团队成员
+						{t("团队成员", "Team members")}
 					</button>
 				)}
 				{canCreateOrg && (
@@ -389,7 +401,7 @@ const OrgMenu = ({
 						onClick={() => choose("new-org")}
 					>
 						<PlusIcon />
-						创建团队
+						{t("创建团队", "Create team")}
 					</button>
 				)}
 			</div>
@@ -410,7 +422,7 @@ const OrgSlot = ({
 	if (menu.current !== null) {
 		if (menu.orgs.length <= 1 && !menu.canListMembers && !menu.canCreateOrg) {
 			return (
-				<section className="org" aria-label="当前团队">
+				<section className="org" aria-label={t("当前团队", "Current team")}>
 					{menu.current.name}
 				</section>
 			);
@@ -433,7 +445,7 @@ const OrgSlot = ({
 			onClick={() => onOpen("new-org")}
 		>
 			<PlusIcon />
-			创建团队
+			{t("创建团队", "Create team")}
 		</button>
 	) : null;
 };
@@ -519,7 +531,7 @@ export const Sidebar = ({
 		{...(navOpen && {
 			role: "dialog",
 			"aria-modal": true,
-			"aria-label": "交付列表",
+			"aria-label": t("交付列表", "Delivery list"),
 		})}
 	>
 		<div className="brand">
@@ -527,8 +539,8 @@ export const Sidebar = ({
 			<button
 				type="button"
 				className="icon-button nav-close"
-				aria-label="关闭交付列表"
-				title="关闭交付列表"
+				aria-label={t("关闭交付列表", "Close delivery list")}
+				title={t("关闭交付列表", "Close delivery list")}
 				onClick={onCloseNav}
 			>
 				<CrossIcon />
@@ -538,17 +550,19 @@ export const Sidebar = ({
 		{onNew !== null && (
 			<button type="button" className="nav-button" onClick={onNew}>
 				<NewDeliveryIcon />
-				新建交付
+				{t("新建交付", "New delivery")}
 			</button>
 		)}
-		<nav className="delivery-nav" aria-label="交付">
-			<h2 className="sr-only">交付</h2>
-			{deliveries.kind === "loading" && <p className="nav-empty">正在载入…</p>}
+		<nav className="delivery-nav" aria-label={t("交付", "Deliveries")}>
+			<h2 className="sr-only">{t("交付", "Deliveries")}</h2>
+			{deliveries.kind === "loading" && (
+				<p className="nav-empty">{t("正在载入…", "Loading…")}</p>
+			)}
 			{deliveries.kind === "failed" && (
 				<p className="nav-empty">{deliveries.message}</p>
 			)}
 			{deliveries.kind === "ready" && deliveries.deliveries.length === 0 && (
-				<p className="nav-empty">还没有交付</p>
+				<p className="nav-empty">{t("还没有交付", "No deliveries yet")}</p>
 			)}
 			{deliveries.kind === "ready" && deliveries.deliveries.length > 0 && (
 				<DeliveryLinks
@@ -560,7 +574,9 @@ export const Sidebar = ({
 			)}
 			{elsewhere.length > 0 && (
 				<>
-					<h2 className="nav-label">其他团队的交付</h2>
+					<h2 className="nav-label">
+						{t("其他团队的交付", "Deliveries in other teams")}
+					</h2>
 					<DeliveryLinks
 						statuses={statuses}
 						deliveries={elsewhere}

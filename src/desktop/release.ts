@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { desktopIdentity } from "./identity.ts";
+import { t } from "./language.ts";
 
 export const defaultReleaseRepo = "fjhdream/pupa";
 export const defaultUpdateUrl = `https://api.github.com/repos/${defaultReleaseRepo}/releases/latest`;
@@ -196,6 +197,16 @@ export type ParsedUpdateUrl =
 	| { readonly ok: true; readonly url: string }
 	| { readonly ok: false; readonly message: string };
 
+function invalidUpdateProtocol(): ParsedUpdateUrl {
+	return {
+		ok: false,
+		message: t(
+			"更新地址要以 http:// 或 https:// 开头。",
+			"Start the update URL with http:// or https://.",
+		),
+	};
+}
+
 export const parseUpdateUrl = (raw: string | undefined): ParsedUpdateUrl => {
 	const trimmed = raw?.trim() ?? "";
 	if (trimmed === "") return { ok: true, url: defaultUpdateUrl };
@@ -203,16 +214,22 @@ export const parseUpdateUrl = (raw: string | undefined): ParsedUpdateUrl => {
 	try {
 		parsed = new URL(trimmed);
 	} catch {
-		return { ok: false, message: "更新地址要以 http:// 或 https:// 开头。" };
+		return invalidUpdateProtocol();
 	}
 	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-		return { ok: false, message: "更新地址要以 http:// 或 https:// 开头。" };
+		return invalidUpdateProtocol();
 	}
 	if (parsed.username !== "" || parsed.password !== "") {
-		return { ok: false, message: "更新地址里不要写账号或密码。" };
+		return {
+			ok: false,
+			message: t(
+				"更新地址里不要写账号或密码。",
+				"Remove the username and password from the update URL.",
+			),
+		};
 	}
 	if (parsed.hostname === "") {
-		return { ok: false, message: "更新地址要以 http:// 或 https:// 开头。" };
+		return invalidUpdateProtocol();
 	}
 	return { ok: true, url: parsed.toString() };
 };

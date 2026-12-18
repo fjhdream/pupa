@@ -3,6 +3,7 @@ import type {
 	DiagnosticFault,
 } from "@pupa/contract/diagnostics/types.ts";
 import { type MouseEvent, useEffect, useState } from "react";
+import { t } from "../i18n.ts";
 import { CheckIcon, CopyIcon } from "../icons.tsx";
 import {
 	buildHttpFault,
@@ -41,8 +42,8 @@ export const CopyDiagnosticsAction = ({
 	const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
 	useEffect(() => {
 		if (state === "idle") return;
-		const t = setTimeout(() => setState("idle"), 2000);
-		return () => clearTimeout(t);
+		const timer = setTimeout(() => setState("idle"), 2000);
+		return () => clearTimeout(timer);
 	}, [state]);
 
 	const resolvedFault =
@@ -59,10 +60,13 @@ export const CopyDiagnosticsAction = ({
 
 	const shown =
 		state === "copied"
-			? "已复制"
+			? t("已复制", "Copied")
 			: state === "manual"
-				? "手动复制"
-				: (label ?? (variant === "menu" ? "复制诊断信息" : "复制诊断"));
+				? t("手动复制", "Copy manually")
+				: (label ??
+					(variant === "menu"
+						? t("复制诊断信息", "Copy diagnostics")
+						: t("复制诊断", "Copy diagnostics")));
 
 	const onClick = async (e: MouseEvent<HTMLButtonElement>) => {
 		const r = resolvedFault

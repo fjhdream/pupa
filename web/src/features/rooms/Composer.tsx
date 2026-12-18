@@ -13,7 +13,6 @@ import {
 	attachmentAcceptAttribute,
 	attachmentLimits,
 	cleanImageName,
-	imageSentences,
 	isImageMediaType,
 	type MessageImage,
 	maxBytesForMediaType,
@@ -40,13 +39,17 @@ import {
 import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
+import { t } from "../../i18n.ts";
 import { ImageIcon, SendIcon, Spinner } from "../../icons.tsx";
 import type { BlockedAgents } from "../../readiness.ts";
 import { ThinkingControls, ThinkingMark } from "../../ThinkingControls.tsx";
 import { AttachTray, type DraftImage } from "../attachments/index.ts";
 import {
+	type AttachmentError,
+	attachmentErrorText,
 	composerDraftKey,
 	draftCanSend,
+	placeholderFor,
 	readComposerDraft,
 	sameRetry,
 	unsentDrafts,
@@ -90,18 +93,12 @@ const OnceControl = ({
 			open={open}
 			onOpen={setOpen}
 			onChange={onChange}
-			heading={`这一次 · ${member.displayName}`}
+			heading={t(
+				`这一次 · ${member.displayName}`,
+				`This run · ${member.displayName}`,
+			)}
 		/>
 	);
-};
-
-const placeholderFor = (members: readonly Member[], blocked: BlockedAgents) => {
-	const agent = members.find(
-		(member) => member.kind === "agent" && !blocked.has(member.id),
-	);
-	if (agent === undefined) return "写消息…";
-	const prompt = `用 @${agent.handle} 交办`;
-	return prompt.replaceAll(" ", "").length <= 16 ? prompt : "用 @ 交办";
 };
 
 const revokeUrl = (url: string | null) => {
@@ -165,7 +162,9 @@ export const Composer = ({
 	const sendingRef = useRef(sending);
 	const [error, setError] = useState<ClientError | null>(null);
 	const [draft, setDraft] = useState<DraftImage[]>([]);
-	const [attachmentError, setAttachmentError] = useState<string | null>(null);
+	const [attachmentProblem, setAttachmentProblem] =
+		useState<AttachmentError | null>(null);
+	const attachmentError = attachmentErrorText(attachmentProblem);
 	const [dragging, setDragging] = useState(false);
 	const [overrides, setOverrides] = useState<ReadonlyMap<MemberId, Thinking>>(
 		() => new Map(),
@@ -299,10 +298,10 @@ export const Composer = ({
 			return;
 		}
 		if (drafts.current.length >= attachmentLimits.maxCount) {
-			setAttachmentError(imageSentences.count);
+			setAttachmentProblem("count");
 			return;
 		}
-		setAttachmentError(null);
+		setAttachmentProblem(null);
 		const next: DraftImage[] = [
 			...drafts.current,
 			{
@@ -346,11 +345,6 @@ export const Composer = ({
 			return;
 		}
 		if (!result.ok) {
-			const sentence =
-				(result.error.kind === "api" || result.error.kind === "unrecognized") &&
-				result.error.message !== ""
-					? result.error.message
-					: null;
 			replace(
 				drafts.current.map((existing) =>
 					existing.key === item.key
@@ -361,7 +355,7 @@ export const Composer = ({
 								bytes: item.bytes,
 								url: item.url,
 								status: "failed",
-								reason: sentence,
+								error: result.error,
 								file: item.file,
 							}
 						: existing,
@@ -389,27 +383,25 @@ export const Composer = ({
 	const addFiles = (files: readonly File[]) => {
 		if (sendingRef.current) return;
 		let taken = drafts.current.length;
-		let problem: string | undefined;
+		let problem: AttachmentError | undefined;
 		const starting: Extract<DraftImage, { status: "uploading" }>[] = [];
 		for (const file of files) {
 			const mediaType = normalizeAttachmentMediaType(file.type, file.name);
-			const fallbackName =
-				mediaType !== undefined && !isImageMediaType(mediaType)
-					? "附件"
-					: "图片";
-			const name =
-				file.name.trim() === "" ? fallbackName : cleanImageName(file.name);
+			const name = file.name.trim() === "" ? "" : cleanImageName(file.name);
 			if (taken >= attachmentLimits.maxCount) {
-				problem ??= imageSentences.count;
+				problem ??= "count";
 				continue;
 			}
 			if (mediaType === undefined || file.size <= 0) {
-				problem ??= imageSentences.type(name);
+				problem ??= {
+					name,
+					image: mediaType === undefined || isImageMediaType(mediaType),
+				};
 				continue;
 			}
 			const maxBytes = maxBytesForMediaType(mediaType);
 			if (file.size > maxBytes) {
-				problem ??= imageSentences.sizeWithArtifactsHint(name, maxBytes);
+				problem ??= { name, image: isImageMediaType(mediaType), maxBytes };
 				continue;
 			}
 			taken += 1;
@@ -424,7 +416,7 @@ export const Composer = ({
 				abort: new AbortController(),
 			});
 		}
-		setAttachmentError(problem ?? null);
+		setAttachmentProblem(problem ?? null);
 		if (starting.length === 0) return;
 		replace([...drafts.current, ...starting]);
 		for (const item of starting) void upload(item);
@@ -489,9 +481,9 @@ export const Composer = ({
 	const unchanged = retryId !== null && !uploading && !failed;
 	const sendLabel = uncertain
 		? unchanged
-			? "原样重试"
-			: "发送新消息"
-		: "发送";
+			? t("原样重试", "Retry unchanged")
+			: t("发送新消息", "Send as new")
+		: t("发送", "Send");
 
 	const send = async () => {
 		if (!canSend || sendingRef.current) return;
@@ -544,7 +536,7 @@ export const Composer = ({
 		setText("");
 		setCaret(0);
 		setDismissed(null);
-		if (kept.length === 0) setAttachmentError(null);
+		if (kept.length === 0) setAttachmentProblem(null);
 		onSent();
 	};
 
@@ -607,10 +599,24 @@ export const Composer = ({
 			: uncertain && !unchanged
 				? (block ??
 					attachmentError ??
-					"上次发送结果未确认，修改后将作为新消息发送。")
+					t(
+						"上次发送结果未确认，修改后将作为新消息发送。",
+						"Your last send is unconfirmed. Edits will be sent as a new message.",
+					))
 				: error.kind === "network"
-					? "连接中断，发送结果未确认。恢复连接后可原样重试。"
-					: `${error.kind === "api" ? "没有发出去" : "发送结果未确认"}：${errorText(error)}`;
+					? t(
+							"连接中断，发送结果未确认。恢复连接后可原样重试。",
+							"Connection lost. The send is unconfirmed. Reconnect to retry unchanged.",
+						)
+					: error.kind === "api"
+						? t(
+								`没有发出去：${errorText(error)}`,
+								`Not sent. ${errorText(error)}`,
+							)
+						: t(
+								`发送结果未确认：${errorText(error)}`,
+								`Send unconfirmed. ${errorText(error)}`,
+							);
 
 	const settings = (
 		<div className="mention-once" inert={sending}>
@@ -664,7 +670,11 @@ export const Composer = ({
 				{(open.length > 0 || closed.length > 0) && (
 					<div className="mention-menu">
 						{open.length > 0 && (
-							<div id={menuId} role="listbox" aria-label="提及成员">
+							<div
+								id={menuId}
+								role="listbox"
+								aria-label={t("提及成员", "Mention a member")}
+							>
 								{open.map((member, index) => (
 									<div
 										key={member.id}
@@ -704,7 +714,10 @@ export const Composer = ({
 							</div>
 						)}
 						{closed.length > 0 && (
-							<ul className="mention-blocked" aria-label="还不能提及">
+							<ul
+								className="mention-blocked"
+								aria-label={t("还不能提及", "Unavailable members")}
+							>
 								{closed.map((member) => (
 									<li key={member.id} className="mention-blocked-item">
 										<span className="mention-blocked-handle">
@@ -720,9 +733,15 @@ export const Composer = ({
 				{adjustable.length > 1 ? (
 					<details className="mention-settings">
 						<summary>
-							本次设置 · {adjustable.length} 位 Agent
+							{t(
+								`本次设置 · ${adjustable.length} 位 Agent`,
+								`This run · ${adjustable.length} agents`,
+							)}
 							{changedThinking.length > 0 &&
-								` · 已改 ${changedThinking.length} 位`}
+								t(
+									` · 已改 ${changedThinking.length} 位`,
+									` · ${changedThinking.length} changed`,
+								)}
 						</summary>
 						{settings}
 					</details>
@@ -744,7 +763,7 @@ export const Composer = ({
 							rows={1}
 							value={text}
 							placeholder={placeholderFor(members, blocked)}
-							aria-label="消息"
+							aria-label={t("消息", "Message")}
 							aria-autocomplete="list"
 							aria-controls={open.length === 0 ? undefined : menuId}
 							aria-activedescendant={activeId}
@@ -787,8 +806,14 @@ export const Composer = ({
 						<button
 							type="button"
 							className="icon-button attach"
-							aria-label="添加文件（图片、PDF、音频、视频、文本），也可以粘贴或拖入"
-							title="添加文件，也可以粘贴或拖入"
+							aria-label={t(
+								"添加文件（图片、PDF、音频、视频、文本），也可以粘贴或拖入",
+								"Attach files (images, PDFs, audio, video or text). You can also paste or drop them here.",
+							)}
+							title={t(
+								"添加文件，也可以粘贴或拖入",
+								"Attach, paste or drop files",
+							)}
 							disabled={sending}
 							onClick={() => picker.current?.click()}
 						>
@@ -810,7 +835,7 @@ export const Composer = ({
 						aria-hidden="true"
 					>
 						<ImageIcon />
-						<span>放到这条消息里</span>
+						<span>{t("放到这条消息里", "Drop files into this message")}</span>
 					</div>
 				</div>
 				{status !== null ? (
@@ -823,7 +848,10 @@ export const Composer = ({
 					</p>
 				) : (
 					<span className="sr-only" id={`${menuId}-status`}>
-						Enter 发送，Shift+Enter 换行，@ 提及成员
+						{t(
+							"Enter 发送，Shift+Enter 换行，@ 提及成员",
+							"Enter to send, Shift+Enter for a new line, @ to mention a member",
+						)}
 					</span>
 				)}
 			</form>

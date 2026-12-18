@@ -1,54 +1,77 @@
-const clock = new Intl.DateTimeFormat("zh-CN", {
-	hour: "2-digit",
-	minute: "2-digit",
-	hourCycle: "h23",
-});
+import type { Locale } from "@pupa/contract/language.ts";
+import { locale, t } from "./i18n.ts";
 
-const full = new Intl.DateTimeFormat("zh-CN", {
-	dateStyle: "full",
-	timeStyle: "medium",
-	hourCycle: "h23",
-});
+function formatters(language: Locale) {
+	const clock = new Intl.DateTimeFormat(language, {
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: language === "zh-CN" ? "h23" : undefined,
+	});
 
-const monthDay = new Intl.DateTimeFormat("zh-CN", {
-	month: "long",
-	day: "numeric",
-});
+	const full = new Intl.DateTimeFormat(language, {
+		dateStyle: "full",
+		timeStyle: "medium",
+		hourCycle: language === "zh-CN" ? "h23" : undefined,
+	});
 
-const yearMonthDay = new Intl.DateTimeFormat("zh-CN", {
-	year: "numeric",
-	month: "long",
-	day: "numeric",
-});
+	const monthDay = new Intl.DateTimeFormat(language, {
+		month: "long",
+		day: "numeric",
+	});
 
-export const clockTime = (iso: string) => clock.format(new Date(iso));
+	const yearMonthDay = new Intl.DateTimeFormat(language, {
+		year: "numeric",
+		month: "long",
+		day: "numeric",
+	});
 
-export const fullTimestamp = (iso: string) => full.format(new Date(iso));
+	const proof = new Intl.DateTimeFormat(language, {
+		dateStyle: "medium",
+		timeStyle: "short",
+		hourCycle: language === "zh-CN" ? "h23" : undefined,
+	});
+	return { clock, full, monthDay, yearMonthDay, proof };
+}
+
+const dates = { "zh-CN": formatters("zh-CN"), en: formatters("en") };
+
+export function proofDate(iso: string) {
+	return dates[locale()].proof.format(new Date(iso));
+}
+
+export const clockTime = (iso: string) =>
+	dates[locale()].clock.format(new Date(iso));
+
+export const fullTimestamp = (iso: string) =>
+	dates[locale()].full.format(new Date(iso));
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
 export const listDate = (iso: string, now: Date) => {
 	const date = new Date(iso);
-	if (sameDay(date, now)) return clock.format(date);
+	if (sameDay(date, now)) return dates[locale()].clock.format(date);
 	return date.getFullYear() === now.getFullYear()
-		? monthDay.format(date)
-		: yearMonthDay.format(date);
+		? dates[locale()].monthDay.format(date)
+		: dates[locale()].yearMonthDay.format(date);
 };
 
 export const duration = (ms: number) => {
 	const seconds = Math.floor(ms / 1000);
-	if (seconds < 1) return "不到 1 秒";
-	if (seconds < 60) return `${seconds} 秒`;
+	if (seconds < 1) return t("不到 1 秒", "Under 1 sec");
+	if (seconds < 60) return t(`${seconds} 秒`, `${seconds} sec`);
 	const minutes = Math.floor(seconds / 60);
 	if (minutes < 60) {
 		return seconds % 60 === 0
-			? `${minutes} 分钟`
-			: `${minutes} 分 ${seconds % 60} 秒`;
+			? t(`${minutes} 分钟`, `${minutes} min`)
+			: t(
+					`${minutes} 分 ${seconds % 60} 秒`,
+					`${minutes} min ${seconds % 60} sec`,
+				);
 	}
 	const hours = Math.floor(minutes / 60);
 	return minutes % 60 === 0
-		? `${hours} 小时`
-		: `${hours} 小时 ${minutes % 60} 分`;
+		? t(`${hours} 小时`, `${hours} hr`)
+		: t(`${hours} 小时 ${minutes % 60} 分`, `${hours} hr ${minutes % 60} min`);
 };
 
 export const splitPath = (path: string): { head: string; tail: string } => {

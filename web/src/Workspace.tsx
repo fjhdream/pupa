@@ -34,6 +34,7 @@ import {
 	rememberOrg,
 } from "./features/orgs/index.ts";
 import { NewDeliveryDialog, RoomView } from "./features/rooms/index.ts";
+import { t } from "./i18n.ts";
 import { MenuIcon, NewDeliveryIcon } from "./icons.tsx";
 import { mark, measure } from "./perf.ts";
 import type { Review } from "./review.ts";
@@ -244,8 +245,8 @@ const Notice = ({
 			<button
 				type="button"
 				className="icon-button nav-toggle"
-				aria-label="打开交付列表"
-				title="打开交付列表"
+				aria-label={t("打开交付列表", "Open delivery list")}
+				title={t("打开交付列表", "Open delivery list")}
 				onClick={onOpenNav}
 			>
 				<MenuIcon />
@@ -355,7 +356,7 @@ export const Workspace = ({
 			onClick={startCreating}
 		>
 			<NewDeliveryIcon />
-			新建交付
+			{t("新建交付", "New delivery")}
 		</button>
 	);
 
@@ -365,7 +366,10 @@ export const Workspace = ({
 				return null;
 			case "failed":
 				return (
-					<Notice title="载入交付失败" onOpenNav={openNav}>
+					<Notice
+						title={t("载入交付失败", "Couldn’t load deliveries")}
+						onOpenNav={openNav}
+					>
 						<p>{view.message}</p>
 						<div className="diag-actions">
 							<button
@@ -373,7 +377,7 @@ export const Workspace = ({
 								className="button"
 								onClick={() => void reload()}
 							>
-								重试
+								{t("重试", "Retry")}
 							</button>
 							<CopyDiagnosticsAction
 								clientError={view.error}
@@ -384,31 +388,54 @@ export const Workspace = ({
 				);
 			case "welcome":
 				return (
-					<Notice title="还没有交付" onOpenNav={openNav} mark>
+					<Notice
+						title={t("还没有交付", "No deliveries yet")}
+						onOpenNav={openNav}
+						mark
+					>
 						<Welcome newButton={newButton} />
 					</Notice>
 				);
 			case "pick":
 				return (
-					<Notice title="选择一个交付" onOpenNav={openNav}>
+					<Notice
+						title={t("选择一个交付", "Choose a delivery")}
+						onOpenNav={openNav}
+					>
 						{newButton}
 					</Notice>
 				);
 			case "missing":
 				return (
-					<Notice title="找不到这个交付" onOpenNav={openNav}>
-						<p>请核对链接，或请交付所有者邀请你。</p>
+					<Notice
+						title={t("找不到这个交付", "Delivery not found")}
+						onOpenNav={openNav}
+					>
+						<p>
+							{t(
+								"请核对链接，或请交付所有者邀请你。",
+								"Check the link or ask the owner.",
+							)}
+						</p>
 						<button type="button" className="button" onClick={() => go("/")}>
-							回到首页
+							{t("回到首页", "Back to home")}
 						</button>
 					</Notice>
 				);
 			case "missing-org":
 				return (
-					<Notice title="找不到这个团队" onOpenNav={openNav}>
-						<p>请核对链接，或请团队所有者或管理员邀请你。</p>
+					<Notice
+						title={t("找不到这个团队", "Team not found")}
+						onOpenNav={openNav}
+					>
+						<p>
+							{t(
+								"请核对链接，或请团队所有者或管理员邀请你。",
+								"Check the link or ask a team admin.",
+							)}
+						</p>
 						<button type="button" className="button" onClick={() => go("/")}>
-							回到首页
+							{t("回到首页", "Back to home")}
 						</button>
 					</Notice>
 				);
@@ -468,7 +495,7 @@ export const Workspace = ({
 				type="button"
 				className="scrim"
 				aria-hidden="true"
-				aria-label="关闭交付列表"
+				aria-label={t("关闭交付列表", "Close delivery list")}
 				tabIndex={-1}
 				onClick={() => setNavOpen(false)}
 			/>

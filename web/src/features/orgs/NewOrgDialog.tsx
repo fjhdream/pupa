@@ -3,6 +3,7 @@ import type { Org } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useState } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
+import { t } from "../../i18n.ts";
 
 export const NewOrgDialog = ({
 	onClose,
@@ -30,10 +31,10 @@ export const NewOrgDialog = ({
 	};
 
 	return (
-		<Dialog title="创建团队" onClose={onClose}>
+		<Dialog title={t("创建团队", "Create team")} onClose={onClose}>
 			<form className="form" onSubmit={submit}>
 				<label className="field">
-					<span className="field-label">团队名称</span>
+					<span className="field-label">{t("团队名称", "Team name")}</span>
 					<input
 						className="input"
 						value={name}
@@ -49,14 +50,16 @@ export const NewOrgDialog = ({
 				)}
 				<div className="dialog-actions">
 					<button type="button" className="button" onClick={onClose}>
-						取消
+						{t("取消", "Cancel")}
 					</button>
 					<button
 						type="submit"
 						className="button button-primary"
 						disabled={name.trim() === "" || pending}
 					>
-						{pending ? "正在创建…" : "创建团队"}
+						{pending
+							? t("正在创建…", "Creating…")
+							: t("创建团队", "Create team")}
 					</button>
 				</div>
 			</form>

@@ -23,12 +23,15 @@ const pagePath = /^\/(?:index\.html|(?:o|d|invite|join)\/[^/]+\/?)?$/;
 const updateHint =
 	"在 Pupa 菜单中「检查更新…」，下载后选择「重启以更新」。若无此项，请手动安装最新版。";
 
+const updateHintEn =
+	"Choose “Check for updates…” in the Pupa menu. After the download, choose “Restart to update”. If unavailable, install the latest version manually.";
+
 const documentResponse = (index: string) => {
 	const nonce = randomBytes(18).toString("base64");
 	const html = index
 		.replace(
 			"<head>",
-			`<head><meta name="pupa-desktop" content="bundled" data-title="需要更新 Pupa 桌面版" data-hint="${updateHint}">`,
+			`<head><meta name="pupa-desktop" content="bundled" data-title="需要更新 Pupa 桌面版" data-hint="${updateHint}" data-title-en="Update Pupa for Mac" data-hint-en="${updateHintEn}">`,
 		)
 		.replaceAll("<script", `<script nonce="${nonce}"`);
 	return new Response(html, {
