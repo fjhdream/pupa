@@ -1688,3 +1688,33 @@ test("postMessage attaches sync override to queued runs and finishRun strips pup
 	assert.equal(postedBoth.message.body, "Updated deck and agreement.");
 	assert.ok(bothFences.some((e) => e.kind === "context.patched"));
 });
+
+test("a new agent can use only models advertised by the chosen machine", () => {
+	const machine = {
+		id: newId.machine(),
+		ownerId: anaUser.id,
+		name: "laptop",
+		createdAt: new Date().toISOString(),
+	};
+	function place(model: "gpt-7-test" | "gpt-6.2-sol") {
+		return addAgent(
+			room,
+			{ member: ana, mayRunServerAgents: false },
+			{
+				handle: Handle.parse("codex"),
+				displayName: "Codex",
+				runner: "codex",
+				model,
+				host: {
+					kind: "machine",
+					machineId: machine.id,
+					acceptsRoomCommands: true,
+				},
+			},
+			() => machine,
+			() => ({ kind: "ready", models: ["gpt-7-test"] }),
+		);
+	}
+	assert.equal(place("gpt-6.2-sol").ok, false);
+	assert.equal(place("gpt-7-test").ok, true);
+});

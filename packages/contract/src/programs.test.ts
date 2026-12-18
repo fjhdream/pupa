@@ -123,3 +123,20 @@ test("a probe's problem reaches the program status, and one this side does not k
 		"not-ready",
 	);
 });
+
+test("each program advertises its own current models, while old machines keep compatible IDs", () => {
+	const report = readyReport();
+	report.codex.models = ["gpt-7-test", "gpt-7-test", "grok-4.7", "--config"];
+	const current = programsFromReport(report, "2.3.0").codex;
+	assert.equal(current.state, "ready");
+	assert.deepEqual(current.models, ["gpt-7-test"]);
+	assert.deepEqual(admissionOf("笔记本", "codex", "online", current), {
+		kind: "ready",
+		models: ["gpt-7-test"],
+	});
+
+	const older = programsFromReport(report, "2.2.0").codex;
+	assert.equal(older.state, "ready");
+	assert.equal(older.models?.[0], "gpt-6.2-sol");
+	assert.ok(!older.models?.includes("gpt-7-test"));
+});
