@@ -9,6 +9,7 @@ import {
 } from "../runtime/tailscale/index.ts";
 import { createApp } from "./app.ts";
 import { ConfigError, loadConfig } from "./config.ts";
+import { shutdownTelemetry } from "./instrumentation.ts";
 import { startServer } from "./start.ts";
 
 const log = createLogger();
@@ -90,6 +91,7 @@ const server = await start();
 const stop = async (signal: NodeJS.Signals) => {
 	log.info("server.stopping", { signal });
 	await server.close();
+	await shutdownTelemetry();
 	process.exit(0);
 };
 

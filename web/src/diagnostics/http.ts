@@ -1,3 +1,7 @@
+import {
+	extractResponseCorrelation,
+	type ResponseCorrelation,
+} from "@pupa/contract/diagnostics/index.ts";
 import type {
 	CausalContext,
 	DiagnosticFault,
@@ -7,11 +11,17 @@ import {
 	isExpectedValidationError,
 } from "@pupa/contract/errors.ts";
 import type { RequestId, TraceId } from "@pupa/contract/ids.ts";
-import { getDiagnosticAccountEpoch, webDiagnostics } from "./hub.ts";
+import {
+	getDiagnosticAccountEpoch,
+	recordHttpCorrelation,
+	webDiagnostics,
+} from "./hub.ts";
 
 export type ClientErrorMeta = {
 	traceId?: TraceId;
 	requestId?: RequestId;
+	otelTraceId?: string;
+	edgeRequestId?: string;
 	rawCode?: string;
 	httpStatus?: number;
 	serverTiming?: string;
@@ -47,6 +57,8 @@ export const recordClientError = (
 		route: error.route,
 		status: error.kind === "unexpected" ? error.status : error.httpStatus,
 		requestId: error.requestId,
+		otelTraceId: error.otelTraceId,
+		edgeRequestId: error.edgeRequestId,
 		serverTiming: error.serverTiming,
 		stage: error.stage,
 		...extra,
@@ -136,12 +148,33 @@ export const buildHttpFault = (
 	};
 };
 
+export function captureResponseCorrelation(
+	response: Response,
+	fallbackTraceId: TraceId,
+	method: string,
+	route: string,
+	epoch?: number,
+): ResponseCorrelation & { traceId: TraceId } {
+	const corr = extractResponseCorrelation(response.headers);
+	const resolved = {
+		...corr,
+		traceId: corr.traceId ?? fallbackTraceId,
+	};
+	recordHttpCorrelation(
+		{ ...resolved, method, route, status: response.status },
+		epoch,
+	);
+	return resolved;
+}
+
 export const causalFromClientError = (
 	error: ClientError,
 ): Partial<CausalContext> | undefined =>
-	error.traceId || error.requestId
+	error.traceId || error.requestId || error.otelTraceId || error.edgeRequestId
 		? {
 				...(error.traceId ? { traceId: error.traceId } : {}),
 				...(error.requestId ? { requestId: error.requestId } : {}),
+				...(error.otelTraceId ? { otelTraceId: error.otelTraceId } : {}),
+				...(error.edgeRequestId ? { edgeRequestId: error.edgeRequestId } : {}),
 			}
 		: undefined;

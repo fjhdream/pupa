@@ -1,4 +1,7 @@
-import { currentTraceContext } from "./diagnostics/trace-context.ts";
+import {
+	currentOtelContext,
+	currentTraceContext,
+} from "./diagnostics/trace-context.ts";
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -242,14 +245,26 @@ export const createLogger = (
 ): Logger => {
 	const log = (level: string, event: string, fields?: Fields) => {
 		const trace = currentTraceContext();
+		const otel = currentOtelContext();
 		const entry: Record<string, unknown> = {
 			at: new Date().toISOString(),
 			level,
 			event,
+			message: event,
 		};
 		if (trace !== undefined) {
 			entry.traceId = trace.traceId;
 			entry.requestId = trace.requestId;
+			if (trace.edgeRequestId !== undefined) {
+				entry.edgeRequestId = trace.edgeRequestId;
+			}
+		}
+		const otelTraceId = otel?.traceId ?? trace?.otelTraceId;
+		if (otelTraceId !== undefined) {
+			entry.otelTraceId = otelTraceId;
+		}
+		if (otel?.spanId !== undefined) {
+			entry.spanId = otel.spanId;
 		}
 		if (fields !== undefined) {
 			let keys: string[] = [];
@@ -267,7 +282,12 @@ export const createLogger = (
 					continue;
 				}
 				if (
-					(key === "traceId" || key === "requestId") &&
+					(key === "traceId" ||
+						key === "requestId" ||
+						key === "edgeRequestId" ||
+						key === "otelTraceId" ||
+						key === "spanId" ||
+						key === "message") &&
 					prop.value === undefined
 				) {
 					continue;

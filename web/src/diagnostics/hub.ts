@@ -1,4 +1,8 @@
-import { createDiagnosticHub } from "@pupa/contract/diagnostics/hub.ts";
+import {
+	createDiagnosticHub,
+	parseEdgeRequestId,
+	parseOtelTraceId,
+} from "@pupa/contract/diagnostics/index.ts";
 import type {
 	CausalContext,
 	DiagnosticEventRecord,
@@ -7,6 +11,7 @@ import type {
 	DiagnosticRuntime,
 	SinkEmitResult,
 } from "@pupa/contract/diagnostics/types.ts";
+import { RequestId, type TraceId } from "@pupa/contract/ids.ts";
 import { contractVersion } from "@pupa/contract/version.ts";
 import { useSyncExternalStore } from "react";
 import {
@@ -19,9 +24,20 @@ import {
 
 export const SILENT_ALERT_WINDOW_MS = 300_000;
 
+export type LastHttpCorrelation = Readonly<{
+	traceId?: TraceId;
+	requestId?: RequestId;
+	otelTraceId?: string;
+	edgeRequestId?: string;
+	method: string;
+	route: string;
+	status: number;
+}>;
+
 let accountEpoch = 0;
 let acknowledgedMonoMs = -1;
 let manualCopyText: string | null = null;
+let lastHttp: LastHttpCorrelation | undefined;
 let silentExpiryTimer: ReturnType<typeof setTimeout> | undefined;
 
 const silentListeners = new Set<() => void>();
@@ -34,7 +50,28 @@ const notify = (set: Set<() => void>) => {
 };
 
 export const scrubRoutePath = (pathname: string): string =>
-	pathname.replace(/\/(invite|join|entry)\/[^/?#]+/gi, "/$1/[REDACTED]");
+	pathname
+		.replace(
+			/\/(invite|join|entry|object-transfer)\/[^/?#]+/gi,
+			"/$1/[REDACTED]",
+		)
+		.replace(/\b(inv|pmt|pss|pek)_[A-Za-z0-9_-]{8,}/g, "$1_[REDACTED]");
+
+export function recordHttpCorrelation(
+	entry: LastHttpCorrelation,
+	epoch?: number,
+): void {
+	if (epoch !== undefined && epoch !== accountEpoch) return;
+	lastHttp = {
+		...(entry.traceId ? { traceId: entry.traceId } : {}),
+		...(entry.requestId ? { requestId: entry.requestId } : {}),
+		...(entry.otelTraceId ? { otelTraceId: entry.otelTraceId } : {}),
+		...(entry.edgeRequestId ? { edgeRequestId: entry.edgeRequestId } : {}),
+		method: entry.method,
+		route: scrubRoutePath(entry.route),
+		status: entry.status,
+	};
+}
 
 const summarizePerf = (): Record<string, unknown> | undefined => {
 	try {
@@ -86,6 +123,7 @@ baseHub.registerContributor({
 			online: webGlobals.navigator?.onLine !== false,
 			isSecureContext: Boolean(webGlobals.window?.isSecureContext),
 			visibilityState: webGlobals.document?.visibilityState || "unknown",
+			...(lastHttp ? { lastHttp } : {}),
 			...(perf ? { perf } : {}),
 		};
 	},
@@ -193,6 +231,7 @@ export const getDiagnosticAccountEpoch = (): number => accountEpoch;
 
 export const resetAccountDiagnostics = (): void => {
 	accountEpoch += 1;
+	lastHttp = undefined;
 	webDiagnostics.clearEvents();
 	closeManualCopy();
 };
@@ -251,6 +290,23 @@ export const buildManualDiagnosticFault = (): {
 } => {
 	const a = webDiagnostics.latestSilentAlert(SILENT_ALERT_WINDOW_MS);
 	if (!a) {
+		const fallbackCausal: Partial<CausalContext> | undefined =
+			lastHttp &&
+			(lastHttp.traceId ||
+				lastHttp.requestId ||
+				lastHttp.otelTraceId ||
+				lastHttp.edgeRequestId)
+				? {
+						...(lastHttp.traceId ? { traceId: lastHttp.traceId } : {}),
+						...(lastHttp.requestId ? { requestId: lastHttp.requestId } : {}),
+						...(lastHttp.otelTraceId
+							? { otelTraceId: lastHttp.otelTraceId }
+							: {}),
+						...(lastHttp.edgeRequestId
+							? { edgeRequestId: lastHttp.edgeRequestId }
+							: {}),
+					}
+				: undefined;
 		return {
 			fault: {
 				kind: "domain",
@@ -261,6 +317,7 @@ export const buildManualDiagnosticFault = (): {
 				surfaceMessage: "Manual diagnostic snapshot",
 				primarySlice: "ui_runtime",
 			},
+			...(fallbackCausal ? { causal: fallbackCausal } : {}),
 		};
 	}
 	const base = {
@@ -268,15 +325,26 @@ export const buildManualDiagnosticFault = (): {
 		faultClass: "system" as const,
 		surfaceMessage: `${a.domain}:${a.event}`,
 	};
-	const reqId =
+	const parsedReq =
 		typeof a.fields.requestId === "string"
-			? (a.fields.requestId as CausalContext["requestId"])
+			? RequestId.safeParse(a.fields.requestId)
+			: undefined;
+	const reqId = parsedReq?.success ? parsedReq.data : undefined;
+	const otelTraceId =
+		typeof a.fields.otelTraceId === "string"
+			? parseOtelTraceId(a.fields.otelTraceId)
+			: undefined;
+	const edgeRequestId =
+		typeof a.fields.edgeRequestId === "string"
+			? parseEdgeRequestId(a.fields.edgeRequestId)
 			: undefined;
 	const causal =
-		a.traceId || reqId
+		a.traceId || reqId || otelTraceId || edgeRequestId
 			? {
 					...(a.traceId ? { traceId: a.traceId } : {}),
 					...(reqId ? { requestId: reqId } : {}),
+					...(otelTraceId ? { otelTraceId } : {}),
+					...(edgeRequestId ? { edgeRequestId } : {}),
 				}
 			: undefined;
 	if (a.domain === "sse") {

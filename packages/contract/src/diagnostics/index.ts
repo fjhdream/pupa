@@ -1,3 +1,10 @@
+export {
+	extractResponseCorrelation,
+	parseEdgeRequestId,
+	parseOtelTraceId,
+	parseTraceparent,
+	type ResponseCorrelation,
+} from "./correlation.ts";
 export { encodeCanonicalJson } from "./encode-json.ts";
 export { encodeClipboardMarkdownKv16KB } from "./encode-text.ts";
 export { createDiagnosticHub, type DiagnosticHubOptions } from "./hub.ts";
@@ -38,6 +45,8 @@ export {
 	type Redacted,
 	type RedactionPolicy,
 	RequestId,
+	railwayRequestIdHeader,
+	railwayTraceIdHeader,
 	requestIdHeader,
 	type SinkEmitResult,
 	TraceId,

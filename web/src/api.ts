@@ -37,7 +37,6 @@ import {
 	contractHeader,
 	contractQuery,
 	contractVersion,
-	requestIdHeader,
 	traceIdHeader,
 } from "@pupa/contract/version.ts";
 import {
@@ -53,6 +52,7 @@ import {
 	buildHttpFault,
 	type ClientError,
 	type ClientErrorMeta,
+	captureResponseCorrelation,
 	causalFromClientError,
 	recordClientError,
 } from "./diagnostics/http.ts";
@@ -150,19 +150,26 @@ const parseResponse = async <T>(
 	stage?: string,
 	epoch?: number,
 ): Promise<Result<T>> => {
-	const headerTraceId = parseHeaderId(
-		TraceId,
-		response.headers.get(traceIdHeader),
+	const corr = captureResponseCorrelation(
+		response,
+		fallbackTraceId,
+		method,
+		route,
+		epoch,
 	);
-	const headerRequestId = parseHeaderId(
-		RequestId,
-		response.headers.get(requestIdHeader),
-	);
+	const headerTraceId = corr.traceId;
+	const headerRequestId = corr.requestId;
 	const serverTiming = response.headers.get("server-timing") ?? undefined;
 	const baseMeta: ClientErrorMeta = {
 		httpStatus: response.status,
 		route,
 		method,
+		...(corr.otelTraceId !== undefined
+			? { otelTraceId: corr.otelTraceId }
+			: {}),
+		...(corr.edgeRequestId !== undefined
+			? { edgeRequestId: corr.edgeRequestId }
+			: {}),
 		...(serverTiming !== undefined && serverTiming !== ""
 			? { serverTiming }
 			: {}),
@@ -433,10 +440,20 @@ const uploadImage = async (
 			}
 			return legacyUploadImage(id, file, mediaType, signal, traceId, epoch);
 		}
-		const headerTraceId = parseHeaderId(
-			TraceId,
-			createResponse.headers.get(traceIdHeader),
+		const corr = captureResponseCorrelation(
+			createResponse,
+			(apiErr.success ? apiErr.data.error.traceId : undefined) ?? traceId,
+			"POST",
+			createRoute,
+			epoch,
 		);
+		const requestId =
+			corr.requestId ??
+			(apiErr.success ? apiErr.data.error.requestId : undefined);
+		const corrMeta = {
+			...corr,
+			...(requestId !== undefined ? { requestId } : {}),
+		};
 		const error: ClientError = apiErr.success
 			? {
 					kind: "api",
@@ -446,7 +463,7 @@ const uploadImage = async (
 					route: createRoute,
 					method: "POST",
 					stage: "claim_create",
-					traceId: headerTraceId ?? apiErr.data.error.traceId ?? traceId,
+					...corrMeta,
 				}
 			: {
 					kind: "unexpected",
@@ -455,7 +472,7 @@ const uploadImage = async (
 					route: createRoute,
 					method: "POST",
 					stage: "claim_create",
-					traceId: headerTraceId ?? traceId,
+					...corrMeta,
 				};
 		recordClientError(error, undefined, epoch);
 		return { ok: false, error };
@@ -472,9 +489,14 @@ const uploadImage = async (
 	);
 	if (!created.ok) return created;
 
-	const claimTraceId =
-		parseHeaderId(TraceId, createResponse.headers.get(traceIdHeader)) ??
-		traceId;
+	const claimCorr = captureResponseCorrelation(
+		createResponse,
+		traceId,
+		"POST",
+		createRoute,
+		epoch,
+	);
+	const claimTraceId = claimCorr.traceId;
 
 	let transferResponse: Response;
 	try {
@@ -530,7 +552,7 @@ const uploadImage = async (
 			kind: "unexpected",
 			status: transferResponse.status,
 			httpStatus: transferResponse.status,
-			traceId: claimTraceId,
+			...claimCorr,
 			route: "direct-upload",
 			method: created.value.upload.method,
 			stage: "direct_put",

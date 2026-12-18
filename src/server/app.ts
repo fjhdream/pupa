@@ -3,6 +3,11 @@ import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { routePath } from "hono/route";
+import {
+	parseEdgeRequestId,
+	parseTraceparent,
+} from "../../packages/contract/src/diagnostics/index.ts";
 import {
 	AttachmentMediaType,
 	attachmentLimits,
@@ -23,6 +28,7 @@ import {
 	contractQuery,
 	defaultWindows,
 	fenceReasonHeader,
+	railwayRequestIdHeader,
 	requestIdHeader,
 	skewOf,
 	traceIdHeader,
@@ -89,6 +95,12 @@ import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { isInvalidStoredText } from "./stored-text.ts";
 import {
+	annotateRequestRoute,
+	annotateRequestSpan,
+	readActiveOtelContext,
+	recordSpanError,
+} from "./telemetry.ts";
+import {
 	formatServerTiming,
 	initRequestTiming,
 	isServerTimingEnabled,
@@ -142,9 +154,13 @@ export type PupaApp = {
 };
 
 const maxBodyBytes = 256 * 1024;
-const secretInPath = /\b(inv|pmt|pss)_[A-Za-z0-9_-]{43}/g;
+const secretInPath = /\b(inv|pmt|pss|pek)_[A-Za-z0-9_-]{43}/g;
+const transferTicketInPath = /(\/object-transfer\/)[^/?#]+/gi;
 
-const withoutSecrets = (path: string) => path.replace(secretInPath, "$1_…");
+const withoutSecrets = (path: string) =>
+	path
+		.replace(transferTicketInPath, "$1[REDACTED]")
+		.replace(secretInPath, "$1_…");
 
 type Services = {
 	store: Store;
@@ -400,6 +416,7 @@ const build = async (
 				"This text cannot contain a NUL character.",
 			);
 		}
+		recordSpanError(error);
 		log.error("http.unhandled", {
 			method: c.req.method,
 			path,
@@ -419,24 +436,51 @@ const build = async (
 	app.use("/api/*", async (c, next) => {
 		const incomingTraceId =
 			c.req.header(traceIdHeader) ?? c.req.query(traceIdQuery);
+		const edgeRequestId = parseEdgeRequestId(
+			c.req.header(railwayRequestIdHeader),
+		);
+		const otelTraceId =
+			readActiveOtelContext()?.traceId ??
+			parseTraceparent(c.req.header("traceparent"))?.traceId;
+		const safePath = withoutSecrets(c.req.path);
+		const startedAt = performance.now();
 		await runWithRequestTrace(
 			c.req.raw,
 			{
-				route: withoutSecrets(c.req.path),
+				route: safePath,
 				method: c.req.method,
 				incomingTraceId,
+				...(otelTraceId === undefined ? {} : { otelTraceId }),
+				...(edgeRequestId === undefined ? {} : { edgeRequestId }),
 			},
 			async (trace) => {
+				annotateRequestSpan({
+					traceId: trace.traceId,
+					requestId: trace.requestId,
+					...(trace.edgeRequestId === undefined
+						? {}
+						: { edgeRequestId: trace.edgeRequestId }),
+				});
 				c.header(traceIdHeader, trace.traceId);
 				c.header(requestIdHeader, trace.requestId);
+				let matchedRoute: string | undefined;
 				try {
 					await next();
+					const candidateRoute = routePath(c);
+					if (
+						candidateRoute !== undefined &&
+						candidateRoute !== "*" &&
+						candidateRoute !== "/api/*"
+					) {
+						matchedRoute = candidateRoute;
+						annotateRequestRoute(c.req.method, matchedRoute);
+					}
 					const fenceReason = c.res.headers.get(fenceReasonHeader);
 					if (fenceReason !== null) {
 						log.warn("machine.fenced", {
 							reason: fenceReason,
 							status: c.res.status,
-							path: withoutSecrets(c.req.path),
+							path: safePath,
 						});
 						diagnostics.recordMachineFence({
 							reason: fenceReason,
@@ -447,6 +491,19 @@ const build = async (
 				} finally {
 					c.header(traceIdHeader, trace.traceId);
 					c.header(requestIdHeader, trace.requestId);
+					const status = c.res?.status ?? 500;
+					const durationMs =
+						Math.round((performance.now() - startedAt) * 10) / 10;
+					const level =
+						status >= 500 ? "error" : status >= 400 ? "warn" : "info";
+					log[level]("http.request", {
+						message: `${c.req.method} ${safePath} ${status} ${durationMs}ms [${trace.requestId}]`,
+						method: c.req.method,
+						path: safePath,
+						...(matchedRoute === undefined ? {} : { route: matchedRoute }),
+						status,
+						durationMs,
+					});
 				}
 			},
 		);

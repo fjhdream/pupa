@@ -1,6 +1,6 @@
-import { type DeliveryId, newId, TraceId } from "@pupa/contract/ids.ts";
+import { extractResponseCorrelation } from "@pupa/contract/diagnostics/index.ts";
+import { type DeliveryId, newId, type TraceId } from "@pupa/contract/ids.ts";
 import { fillPattern, type ReplyOf } from "@pupa/contract/route.ts";
-import { traceIdHeader } from "@pupa/contract/version.ts";
 import { webApi } from "@pupa/contract/web-api.ts";
 import {
 	artifactNameHeader,
@@ -158,9 +158,8 @@ export async function uploadArtifactDirect(
 	if (!created.ok) {
 		return created;
 	}
-	const claimTraceId =
-		deps.parseHeaderId(TraceId, createResponse.headers.get(traceIdHeader)) ??
-		traceId;
+	const claimCorr = extractResponseCorrelation(createResponse.headers);
+	const claimTraceId = claimCorr.traceId ?? traceId;
 	if (created.value.upload === null) {
 		return legacyUploadArtifact(
 			deps,
@@ -204,16 +203,34 @@ export async function uploadArtifactDirect(
 		);
 	}
 	if (!putResponse.ok) {
+		const amzRequestId =
+			putResponse.headers.get("x-amz-request-id") ?? undefined;
 		const error: ClientError = {
 			kind: "unexpected",
 			status: putResponse.status,
 			httpStatus: putResponse.status,
 			traceId: claimTraceId,
+			...(claimCorr.requestId !== undefined
+				? { requestId: claimCorr.requestId }
+				: {}),
+			...(claimCorr.otelTraceId !== undefined
+				? { otelTraceId: claimCorr.otelTraceId }
+				: {}),
+			...(claimCorr.edgeRequestId !== undefined
+				? { edgeRequestId: claimCorr.edgeRequestId }
+				: {}),
 			route: "direct-upload",
 			method: created.value.upload.method,
 			stage: "direct_put",
 		};
-		recordClientError(error, { artifactId: created.value.artifactId }, epoch);
+		recordClientError(
+			error,
+			{
+				artifactId: created.value.artifactId,
+				...(amzRequestId !== undefined ? { amzRequestId } : {}),
+			},
+			epoch,
+		);
 		return { ok: false, error };
 	}
 	const completeRoute = fillPattern(webApi.completeArtifactUpload.pattern, {
