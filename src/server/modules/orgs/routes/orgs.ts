@@ -40,6 +40,7 @@ import {
 	refuse,
 	withBody,
 } from "../../../http.ts";
+import type { SignupRateLimiter } from "../../../rate-limit.ts";
 import type { OrgInvite, OrgStanding } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import { hashToken, newToken, type Passwords } from "../../accounts/index.ts";
@@ -115,10 +116,19 @@ export const orgRoutes = (
 		sessions: Sessions;
 		callers: Callers;
 		serverAgents: boolean;
+		signupRateLimit?: SignupRateLimiter;
 		log: Logger;
 	},
 ) => {
-	const { store, rooms, sessions, callers, serverAgents, log } = services;
+	const {
+		store,
+		rooms,
+		sessions,
+		callers,
+		serverAgents,
+		signupRateLimit,
+		log,
+	} = services;
 	const { inOrg } = orgGate(services);
 	const effectiveCapabilities = serverAgents
 		? (["server_agents"] as const)
@@ -148,6 +158,8 @@ export const orgRoutes = (
 		app,
 		webApi.createOrg,
 		withBody(mayStartOrg, CreateOrgRequest, async (c, { name }, user) => {
+			const limited = await signupRateLimit?.checkCreateOrg(c, user.id);
+			if (limited !== undefined) return limited;
 			const org = {
 				id: newId.org(),
 				name,
@@ -218,10 +230,12 @@ export const orgInviteRoutes = (
 		sessions: Sessions;
 		passwords: Passwords;
 		callers: Callers;
+		signupRateLimit?: SignupRateLimiter;
 		log: Logger;
 	},
 ) => {
-	const { store, sessions, passwords, callers, log } = services;
+	const { store, sessions, passwords, callers, signupRateLimit, log } =
+		services;
 	const { inOrg, refusal } = orgGate(services);
 
 	const read = async (tokenHash: string): Promise<Match | undefined> => {
@@ -415,6 +429,8 @@ export const orgInviteRoutes = (
 		if (!may("createOrg", callers.of(undefined))) {
 			return refuse(c, { kind: "signup_closed" });
 		}
+		const limited = await signupRateLimit?.checkSignup(c);
+		if (limited !== undefined) return limited;
 		const body = await parseBody(c, SignupRequest);
 		if (!body.ok) return body.response;
 		const { email, displayName, password, orgName } = body.value;

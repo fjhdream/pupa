@@ -74,6 +74,11 @@ export type RunsStore = WorkspacesStore &
 		| "unpromotedCommittedImageClaims"
 		| "updateImageClaimContent"
 		| "updateImageClaimObjectKey"
+		| "tryAcquireMaintenanceLease"
+		| "releaseMaintenanceLease"
+		| "pruneProcessedOutbox"
+		| "pruneExpiredSessions"
+		| "pruneExpiredRateLimits"
 		| "workspace"
 		| "workspaceByMember"
 	>;

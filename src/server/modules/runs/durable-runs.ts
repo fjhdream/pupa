@@ -82,17 +82,20 @@ import {
 	repeatedFullRestart,
 	stopRepeatedRestart,
 } from "../../full-restart.ts";
+import {
+	createLeaderGate,
+	resolveReconcileIntervalMs,
+	runMaintenanceCleanup,
+} from "../../maintenance.ts";
 import type { MachineStateRecord, WorkspaceSyncRecord } from "../../store.ts";
 import {
 	machineJobAssetFields,
 	type ObjectStore,
 	prepareServerRunAttachments,
-	promoteCommittedClaim,
 } from "../images/index.ts";
 import type { Rooms } from "../rooms/index.ts";
 import { agreedChecks, finishRun, type RunEnd } from "../rooms/index.ts";
 import {
-	artifactRowToJobInput,
 	classifyWorkspaceSyncError,
 	clearWorkspaceSyncErrorOnRunSuccess,
 	didMachineRunSyncWorkspace,
@@ -100,6 +103,7 @@ import {
 	formatSyncError,
 	publishOutboxAndPushServerWorkspace,
 	pullServerWorkspace,
+	resolveJobArtifactsWithUrls,
 	serverWorkspaceRoot,
 	WorkspaceSyncAbortedError,
 	withServerWorkspaceLock,
@@ -308,6 +312,7 @@ export const createDurableRunCoordinator = ({
 	dataDir = join(tmpdir(), "pupa-workspaces"),
 	role = "all",
 	graceMs = disconnectGraceMs,
+	reconcileIntervalMs,
 	serverSyncLeaseTtlMs,
 	heartbeatMs = 25_000,
 	maxServerConcurrency = 8,
@@ -322,6 +327,7 @@ export const createDurableRunCoordinator = ({
 	dataDir?: string;
 	role?: CoordinatorRole;
 	graceMs?: number;
+	reconcileIntervalMs?: number;
 	serverSyncLeaseTtlMs?: number;
 	heartbeatMs?: number;
 	maxServerConcurrency?: number;
@@ -341,7 +347,15 @@ export const createDurableRunCoordinator = ({
 		50,
 		Math.min(5_000, Math.floor(effectiveServerSyncLeaseTtlMs / 3)),
 	);
-	const sweepMs = Math.min(250, Math.max(30, Math.floor(graceMs / 6)));
+	const sweepMs = resolveReconcileIntervalMs(graceMs, reconcileIntervalMs);
+	const gcIntervalMs = graceMs >= 10_000 ? 60_000 : 0;
+	let lastGcAtMs = 0;
+	const leaderGate = createLeaderGate({
+		store,
+		holderId: eventStream.nodeId,
+		sweepMs,
+		graceMs,
+	});
 
 	let stopping = false;
 	const activeServerControllers = new Map<RunId, AbortController>();
@@ -1585,9 +1599,13 @@ export const createDurableRunCoordinator = ({
 		const configured = agent.agent.workspace;
 		const syncMode = workspace?.syncMode ?? configured?.syncMode ?? "auto";
 		const runSync = state.runs.get(runId)?.sync;
-		const artifacts = (await store.latestRoomArtifacts(deliveryId))
-			.slice(0, inlineJobArtifactsLimit)
-			.map(artifactRowToJobInput);
+		const artifacts = await resolveJobArtifactsWithUrls(
+			objectStore,
+			(await store.latestRoomArtifacts(deliveryId)).slice(
+				0,
+				inlineJobArtifactsLimit,
+			),
+		);
 		return {
 			id: workspace?.id ?? configured?.id ?? newId.workspace(),
 			backing: workspace?.backing ??
@@ -2169,7 +2187,7 @@ export const createDurableRunCoordinator = ({
 
 	let reconciling: Promise<void> | undefined;
 
-	const reconcileOnce = (): Promise<void> => {
+	const reconcileOnce = (forceGc = true): Promise<void> => {
 		if (!enableControl || stopping) return Promise.resolve();
 		if (reconciling !== undefined) return reconciling;
 		const work = (async () => {
@@ -2454,33 +2472,14 @@ export const createDurableRunCoordinator = ({
 				);
 			}
 
-			const expiredClaims = await store.expiredImageClaims(nowIso, 16);
-			for (const claim of expiredClaims) {
-				if (stopping) break;
-				const deletedKey = await store.deleteExpiredImageClaim(
-					claim.deliveryId,
-					claim.id,
-					nowIso,
-				);
-				if (deletedKey === undefined) continue;
-				await objectStore.deleteObject(deletedKey).catch(() => undefined);
-				const stagingKey = objectStore.stagingKey(claim.deliveryId, claim.id);
-				if (deletedKey !== stagingKey) {
-					await objectStore.deleteObject(stagingKey).catch(() => undefined);
-				}
-			}
-
-			const unpromoted = await store.unpromotedCommittedImageClaims(16);
-			for (const claim of unpromoted) {
-				if (stopping) break;
-				await promoteCommittedClaim({
+			if (forceGc || gcIntervalMs === 0 || nowMs - lastGcAtMs >= gcIntervalMs) {
+				lastGcAtMs = nowMs;
+				await runMaintenanceCleanup({
 					store,
 					objectStore,
-					deliveryId: claim.deliveryId,
-					imageId: claim.id,
-					stagingKey: claim.objectKey,
-					sha256: claim.sha256,
-				}).catch(() => undefined);
+					nowMs,
+					isStopping: () => stopping,
+				});
 			}
 		})().finally(() => {
 			reconciling = undefined;
@@ -2585,9 +2584,12 @@ export const createDurableRunCoordinator = ({
 
 	const sweepTimer = setInterval(() => {
 		if (enableControl) {
-			void reconcileOnce().catch((error: unknown) => {
-				log.error("coordinator.reconcile_failed", { error });
-			});
+			void leaderGate
+				.shouldRunTick(now())
+				.then((isLeader) => (isLeader ? reconcileOnce(false) : undefined))
+				.catch((error: unknown) => {
+					log.error("coordinator.reconcile_failed", { error });
+				});
 			if (enableWorker) pumpServerWorker();
 		} else if (enableWorker) {
 			void drainOutboxOnce()
@@ -3235,9 +3237,13 @@ export const createDurableRunCoordinator = ({
 						});
 						continue;
 					}
-					const artifacts = (await store.latestRoomArtifacts(sync.deliveryId))
-						.slice(0, inlineJobArtifactsLimit)
-						.map(artifactRowToJobInput);
+					const artifacts = await resolveJobArtifactsWithUrls(
+						objectStore,
+						(await store.latestRoomArtifacts(sync.deliveryId)).slice(
+							0,
+							inlineJobArtifactsLimit,
+						),
+					);
 					tasks.push({
 						syncId: sync.id,
 						workspaceId: ws.id,
@@ -4055,6 +4061,7 @@ export const createDurableRunCoordinator = ({
 			await Promise.allSettled(activeControlWork);
 			await drainingOutbox?.catch(() => undefined);
 			await reconciling?.catch(() => undefined);
+			await leaderGate.release();
 		},
 	};
 };

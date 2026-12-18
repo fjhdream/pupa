@@ -251,6 +251,7 @@ export const WorkspaceManifest = z.object({
 	revision: z.number().int().nonnegative(),
 	files: z.array(WorkspaceFileEntry).max(artifactLimits.maxWorkspaceFiles),
 	updatedAt: z.iso.datetime(),
+	blobDownloadUrls: z.record(Sha256, z.string().min(1)).optional(),
 });
 export type WorkspaceManifest = z.infer<typeof WorkspaceManifest>;
 

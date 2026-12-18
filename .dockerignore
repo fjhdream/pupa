@@ -1,0 +1,16 @@
+.git
+.github
+.githooks
+.audit
+.artideck
+.claude
+.codegraph
+.verify
+.load-test
+data
+dist
+e2e
+node_modules
+test-results
+*.log
+.DS_Store

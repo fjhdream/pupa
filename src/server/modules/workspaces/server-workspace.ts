@@ -23,7 +23,6 @@ import {
 	type WorkspaceId,
 	type WorkspaceSyncId,
 } from "../../../../packages/contract/src/ids.ts";
-import type { JobArtifactInput } from "../../../../packages/contract/src/machine-api.ts";
 import {
 	ArtifactName,
 	artifactLimits,
@@ -134,7 +133,7 @@ export class WorkspaceUnsafeDestinationError extends Error {
 	}
 }
 
-const deterministicArtifactId = (
+export const deterministicArtifactId = (
 	deliveryId: DeliveryId,
 	workspaceId: WorkspaceId | null,
 	idempotencyKey: string,
@@ -240,18 +239,6 @@ export const artifactRowToRoomArtifact = (
 	runId: row.runId,
 	workspaceId: row.workspaceId,
 	...(row.summary === undefined ? {} : { summary: row.summary }),
-});
-
-export const artifactRowToJobInput = (
-	row: FileRoomArtifactRowRecord,
-): JobArtifactInput => ({
-	id: row.id,
-	lineageKey: row.lineageKey,
-	name: row.name,
-	version: row.version,
-	mediaType: row.mediaType,
-	bytes: row.bytes,
-	sha256: row.sha256,
 });
 
 export const ensureWorkspaceRecord = async ({

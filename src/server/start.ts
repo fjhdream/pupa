@@ -244,10 +244,36 @@ export const startServer = async ({
 	}
 	server.off("error", listening.reject);
 
-	const closeHttpServer = async () => {
+	const drainMs = options.mode.shutdownDrainMs ?? 5_000;
+	const closeHttpServer = async (graceMs = drainMs) => {
 		await new Promise<void>((resolve) => {
-			server.close(() => resolve());
-			if ("closeAllConnections" in server) server.closeAllConnections();
+			let settled = false;
+			let forceTimer: ReturnType<typeof setTimeout> | undefined;
+			const finish = () => {
+				if (settled) return;
+				settled = true;
+				if (forceTimer !== undefined) {
+					clearTimeout(forceTimer);
+					forceTimer = undefined;
+				}
+				resolve();
+			};
+			server.close(finish);
+			if (
+				"closeIdleConnections" in server &&
+				typeof server.closeIdleConnections === "function"
+			) {
+				server.closeIdleConnections();
+			}
+			if (graceMs <= 0) {
+				if ("closeAllConnections" in server) server.closeAllConnections();
+				return;
+			}
+			forceTimer = setTimeout(() => {
+				forceTimer = undefined;
+				if ("closeAllConnections" in server) server.closeAllConnections();
+			}, graceMs);
+			forceTimer.unref();
 		});
 	};
 
@@ -256,7 +282,8 @@ export const startServer = async ({
 		try {
 			await exposure.activate(boundAddress);
 		} catch (error) {
-			await closeHttpServer();
+			pupa.beginDrain();
+			await closeHttpServer(0);
 			await pupa.close();
 			if (ownsExposure) {
 				await exposure.close().catch(() => undefined);
@@ -336,8 +363,9 @@ export const startServer = async ({
 	}
 
 	let closing: Promise<void> | undefined;
-	const close = async () => {
+	async function close() {
 		isClosing = true;
+		pupa.beginDrain();
 		clearRecoveryRetry();
 		if (healthTimer !== undefined) {
 			clearInterval(healthTimer);
@@ -346,7 +374,7 @@ export const startServer = async ({
 		await exposure?.close().catch(() => undefined);
 		await closeHttpServer();
 		await pupa.close();
-	};
+	}
 	return {
 		url,
 		...(effectivePublicUrl === undefined

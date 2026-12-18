@@ -286,6 +286,41 @@ try {
 		"# 内测发布清单\n\n- 验证工作区同步\n",
 		"utf8",
 	);
+	const createArtifactReq = {
+		name: "方案.md",
+		mediaType: "text/markdown",
+		bytes: artifactBytes.byteLength,
+		summary: "内测发布清单",
+	};
+	const createdArtifactUpload = webApi.createArtifactUpload.reply.parse(
+		await json(
+			await recorded(
+				"createArtifactUpload",
+				ana.post(paths.createArtifactUpload(delivery.id), createArtifactReq),
+				createArtifactReq,
+			),
+		),
+	);
+	await pupa.objectStore.putObject(
+		pupa.objectStore.stagingArtifactKey(
+			delivery.id,
+			createdArtifactUpload.artifactId,
+		),
+		artifactBytes,
+		"text/markdown",
+	);
+	await recorded(
+		"completeArtifactUpload",
+		ana.post(
+			paths.completeArtifactUpload(
+				delivery.id,
+				createdArtifactUpload.artifactId,
+			),
+			createArtifactReq,
+		),
+		createArtifactReq,
+	);
+
 	const uploadedArtifact = webApi.uploadArtifact.reply.parse(
 		await json(
 			await recorded(
@@ -819,6 +854,21 @@ try {
 			completeWorkspaceSync: [
 				{ ok: true, remoteRevision: 1 },
 				{ ok: false, error: "Workspace sync failed: disk full" },
+			],
+			createWorkspaceBlobUpload: [{ bytes: artifactBytes.byteLength }],
+			createWorkspaceArtifactUpload: [
+				{
+					name: "summary.md",
+					mediaType: "text/markdown",
+					bytes: artifactBytes.byteLength,
+				},
+			],
+			completeWorkspaceArtifactUpload: [
+				{
+					name: "summary.md",
+					mediaType: "text/markdown",
+					bytes: artifactBytes.byteLength,
+				},
 			],
 		},
 		frames: [

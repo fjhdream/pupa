@@ -13,7 +13,8 @@ import {
 // missing chunk or a reload of an invitation must never fall back to its HTML.
 const dataPath = (path: string) =>
 	path.startsWith("/api/") || path.startsWith("/object-transfer/");
-const imageDownload = /^\/api\/deliveries\/[^/]+\/images\/[^/]+$/;
+const signedDownload =
+	/^\/api\/deliveries\/[^/]+\/(?:images|artifacts)\/[^/]+$/;
 
 const pagePath = /^\/(?:index\.html|(?:o|d|invite|join)\/[^/]+\/?)?$/;
 
@@ -155,7 +156,7 @@ export const installBundledUi = async (
 				redirect:
 					service &&
 					request.method === "GET" &&
-					imageDownload.test(url.pathname)
+					signedDownload.test(url.pathname)
 						? "follow"
 						: "error",
 			});

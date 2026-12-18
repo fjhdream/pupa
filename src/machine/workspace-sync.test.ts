@@ -663,6 +663,11 @@ test("fetchLatestArtifacts and publishOutboxArtifacts round-trip headers and rem
 		executionWs: ws,
 		fetch: async (input, init) => {
 			const url = new URL(String(input));
+			if (
+				url.pathname === machinePaths.createWorkspaceArtifactUpload(workspaceId)
+			) {
+				return new Response(null, { status: 404 });
+			}
 			assert.equal(
 				url.pathname,
 				machinePaths.publishWorkspaceArtifact(workspaceId),
@@ -2626,7 +2631,13 @@ test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories af
 			token,
 			workspaceId,
 			executionWs: ws1,
-			fetch: async (_input, init) => {
+			fetch: async (input, init) => {
+				if (
+					new URL(String(input)).pathname ===
+					machinePaths.createWorkspaceArtifactUpload(workspaceId)
+				) {
+					return new Response(null, { status: 404 });
+				}
 				const headers = new Headers(init?.headers);
 				const name = decodeURIComponent(headers.get(artifactNameHeader) ?? "");
 				const body = Buffer.from(
@@ -2688,7 +2699,13 @@ test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories af
 			token,
 			workspaceId,
 			executionWs: ws2,
-			fetch: async (_input, init) => {
+			fetch: async (input, init) => {
+				if (
+					new URL(String(input)).pathname ===
+					machinePaths.createWorkspaceArtifactUpload(workspaceId)
+				) {
+					return new Response(null, { status: 404 });
+				}
 				const headers = new Headers(init?.headers);
 				const name = decodeURIComponent(headers.get(artifactNameHeader) ?? "");
 				rmSync(join(ws2.outboxPath, "sub"), { recursive: true, force: true });

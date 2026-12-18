@@ -37,14 +37,25 @@ const sqlOf = (client: pg.Pool | pg.PoolClient | pg.Client): Sql => ({
 	},
 });
 
+export interface PostgresStoreOptions {
+	migrations?: string;
+	poolMax?: number;
+}
+
 export const openPostgresStore = async (
 	databaseUrl: string,
-	migrations = postgresMigrations,
+	options: string | PostgresStoreOptions = postgresMigrations,
 ): Promise<Store> => {
+	const migrations =
+		typeof options === "string"
+			? options
+			: (options.migrations ?? postgresMigrations);
+	const poolMax =
+		typeof options === "string" ? 16 : Math.max(1, options.poolMax ?? 16);
 	const { default: postgres } = await import("pg");
 	const pool = new postgres.Pool({
 		connectionString: databaseUrl,
-		max: 16,
+		max: poolMax,
 		application_name: "pupa",
 	});
 	pool.on("error", () => undefined);

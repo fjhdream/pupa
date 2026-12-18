@@ -13,6 +13,7 @@
 		"dev:web": "pnpm --filter @pupa/web dev",
 		"build": "pnpm --filter @pupa/web build",
 		"start": "pnpm build && node src/server/main.ts",
+		"start:server": "node src/server/main.ts",
 		"typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.ctl.json && pnpm --filter @pupa/web typecheck",
 		"lint": "biome check . && node scripts/google-style-check.ts",
 		"lint:google": "node scripts/google-style-check.ts",

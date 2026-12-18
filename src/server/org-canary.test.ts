@@ -51,7 +51,10 @@ import {
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { hashToken, newToken } from "./modules/accounts/auth.ts";
-import { editionCanaryRecipes } from "./org-canary-editions.ts";
+import {
+	directTransferMachineCanaryRecipes,
+	editionCanaryRecipes,
+} from "./org-canary-editions.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import {
@@ -447,6 +450,7 @@ const machineRecipes: {
 			params: { workspaceId: s.b.workspaceId },
 			raw: artifactUpload(),
 		})),
+	...directTransferMachineCanaryRecipes(ink, inkSha),
 	completeWorkspaceSync: (s) =>
 		s.machineTokens.map((token) => ({
 			token,

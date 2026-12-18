@@ -31,6 +31,8 @@ import {
 } from "../../packages/contract/src/ids.ts";
 import {
 	type CompleteWorkspaceSyncRequest,
+	CreatedWorkspaceArtifactUpload,
+	CreatedWorkspaceBlobUpload,
 	inlineJobArtifactsLimit,
 	type JobArtifactInput,
 	JobArtifactList,
@@ -644,6 +646,7 @@ export const pullRemoteDesk = async ({
 	);
 	let downloaded = 0;
 
+	const serverOrigin = new URL(serverUrl).origin;
 	for (const entry of remoteEntries) {
 		const existing = localByPath.get(entry.path);
 		const wantExecutable = entry.executable === true;
@@ -660,19 +663,23 @@ export const pullRemoteDesk = async ({
 			continue;
 		}
 		safeTargetPath(executionWs.rootPath, entry.path);
-		const response = await resolvedTransport.fetch(
-			new URL(
+		const directUrl = manifest.blobDownloadUrls?.[entry.sha256];
+		const downloadTarget = new URL(
+			directUrl ??
 				machinePaths.downloadWorkspaceBlob(workspaceId, entry.sha256),
-				serverUrl,
-			),
-			{
-				method: "GET",
-				headers: machineHeaders(token, activeTraceId),
-				redirect: "error",
-				requestClass: "blob-transfer",
-				signal,
-			},
+			serverUrl,
 		);
+		const downloadHeaders =
+			downloadTarget.origin === serverOrigin
+				? machineHeaders(token, activeTraceId)
+				: undefined;
+		const response = await resolvedTransport.fetch(downloadTarget, {
+			method: "GET",
+			...(downloadHeaders === undefined ? {} : { headers: downloadHeaders }),
+			redirect: "error",
+			requestClass: "blob-transfer",
+			signal,
+		});
 		if (!response.ok) {
 			await response.body?.cancel();
 			throw new WorkspaceSyncHttpError(
@@ -866,31 +873,111 @@ export const pushRemoteDesk = async ({
 			throw new Error(`Workspace file "${file.path}" changed during push.`);
 		}
 		const bytes = snapshot.bytes;
-		const response = await resolvedTransport.fetch(
+		let uploadedDirectly = false;
+		const initBlobRes = await resolvedTransport.fetch(
 			new URL(
-				machinePaths.uploadWorkspaceBlob(workspaceId, file.sha256),
+				machinePaths.createWorkspaceBlobUpload(workspaceId, file.sha256),
 				serverUrl,
 			),
 			{
-				method: "PUT",
+				method: "POST",
 				headers: machineHeaders(token, activeTraceId, {
-					"content-type": "application/octet-stream",
+					"content-type": "application/json",
 				}),
-				body: Uint8Array.from(bytes),
+				body: JSON.stringify({ bytes: bytes.byteLength }),
 				redirect: "error",
-				requestClass: "blob-transfer",
+				requestClass: "sync-meta",
 				signal,
 			},
 		);
-		if (!response.ok) {
-			await response.body?.cancel();
+		if (initBlobRes.ok) {
+			const parsed = CreatedWorkspaceBlobUpload.safeParse(
+				await initBlobRes.json().catch(() => undefined),
+			);
+			const created = parsed.success ? parsed.data : undefined;
+			if (created !== undefined && created.upload !== null) {
+				const putTarget = new URL(created.upload.url, serverUrl);
+				const putRes = await resolvedTransport.fetch(putTarget, {
+					method: created.upload.method,
+					headers: created.upload.headers,
+					body: Uint8Array.from(bytes),
+					redirect: "error",
+					requestClass: "blob-transfer",
+					signal,
+				});
+				if (!putRes.ok) {
+					await putRes.body?.cancel();
+					throw new WorkspaceSyncHttpError(
+						`Failed to upload workspace file "${file.path}" (HTTP ${putRes.status}).`,
+						putRes.status,
+						responseTraceId(putRes, activeTraceId),
+					);
+				}
+				await putRes.body?.cancel();
+				const completeRes = await resolvedTransport.fetch(
+					new URL(
+						machinePaths.completeWorkspaceBlobUpload(workspaceId, file.sha256),
+						serverUrl,
+					),
+					{
+						method: "POST",
+						headers: machineHeaders(token, activeTraceId, {
+							"content-type": "application/json",
+						}),
+						body: "{}",
+						redirect: "error",
+						requestClass: "sync-meta",
+						signal,
+					},
+				);
+				if (!completeRes.ok) {
+					await completeRes.body?.cancel();
+					throw new WorkspaceSyncHttpError(
+						`Failed to complete workspace file upload "${file.path}" (HTTP ${completeRes.status}).`,
+						completeRes.status,
+						responseTraceId(completeRes, activeTraceId),
+					);
+				}
+				await completeRes.body?.cancel();
+				uploadedDirectly = true;
+			}
+		} else if (initBlobRes.status === 404) {
+			await initBlobRes.body?.cancel();
+		} else {
+			await initBlobRes.body?.cancel();
 			throw new WorkspaceSyncHttpError(
-				`Failed to upload workspace file "${file.path}" (HTTP ${response.status}).`,
-				response.status,
-				responseTraceId(response, activeTraceId),
+				`Failed to initiate workspace file upload "${file.path}" (HTTP ${initBlobRes.status}).`,
+				initBlobRes.status,
+				responseTraceId(initBlobRes, activeTraceId),
 			);
 		}
-		await response.body?.cancel();
+		if (!uploadedDirectly) {
+			const response = await resolvedTransport.fetch(
+				new URL(
+					machinePaths.uploadWorkspaceBlob(workspaceId, file.sha256),
+					serverUrl,
+				),
+				{
+					method: "PUT",
+					headers: machineHeaders(token, activeTraceId, {
+						"content-type": "application/octet-stream",
+					}),
+					body: Uint8Array.from(bytes),
+					redirect: "error",
+					requestClass: "blob-transfer",
+					signal,
+				},
+			);
+			if (!response.ok) {
+				await response.body?.cancel();
+				throw new WorkspaceSyncHttpError(
+					`Failed to upload workspace file "${file.path}" (HTTP ${response.status}).`,
+					response.status,
+					responseTraceId(response, activeTraceId),
+				);
+			}
+			await response.body?.cancel();
+		}
 		knownShas.add(file.sha256);
 		uploaded += 1;
 	}
@@ -1176,35 +1263,131 @@ export const publishOutboxArtifacts = async ({
 				.digest("hex");
 			idempotencyKeys?.set(keySlot, idempotencyKey);
 		}
-		const response = await resolvedTransport.fetch(
-			new URL(machinePaths.publishWorkspaceArtifact(workspaceId), serverUrl),
+		let publishedArtifact: RoomArtifact | undefined;
+		const artifactPayload = {
+			name: file.path,
+			mediaType: file.mediaType,
+			bytes: before.bytes.byteLength,
+		};
+		const initArtifactRes = await resolvedTransport.fetch(
+			new URL(
+				machinePaths.createWorkspaceArtifactUpload(workspaceId),
+				serverUrl,
+			),
 			{
 				method: "POST",
 				headers: machineHeaders(token, activeTraceId, {
-					"content-type": file.mediaType,
-					[artifactNameHeader]: encodeURIComponent(file.path),
-					[machineIdempotencyKeyHeader]: idempotencyKey,
-					...(runId === undefined ? {} : { [artifactRunHeader]: runId }),
-					...(runId !== undefined && runEpoch !== undefined
-						? { [machineRunEpochHeader]: String(runEpoch) }
-						: {}),
+					"content-type": "application/json",
 				}),
-				body: Uint8Array.from(before.bytes),
+				body: JSON.stringify(artifactPayload),
 				redirect: "error",
-				requestClass: "blob-transfer",
+				requestClass: "sync-meta",
 				signal,
 			},
 		);
-		if (response.status !== 201) {
-			await response.body?.cancel();
+		if (initArtifactRes.ok) {
+			const parsed = CreatedWorkspaceArtifactUpload.safeParse(
+				await initArtifactRes.json().catch(() => undefined),
+			);
+			const created = parsed.success ? parsed.data : undefined;
+			if (created !== undefined && created.upload !== null) {
+				const putTarget = new URL(created.upload.url, serverUrl);
+				const putRes = await resolvedTransport.fetch(putTarget, {
+					method: created.upload.method,
+					headers: created.upload.headers,
+					body: Uint8Array.from(before.bytes),
+					redirect: "error",
+					requestClass: "blob-transfer",
+					signal,
+				});
+				if (!putRes.ok) {
+					await putRes.body?.cancel();
+					throw new WorkspaceSyncHttpError(
+						`Failed to upload outbox artifact "${file.path}" (HTTP ${putRes.status}).`,
+						putRes.status,
+						responseTraceId(putRes, activeTraceId),
+					);
+				}
+				await putRes.body?.cancel();
+				const completeRes = await resolvedTransport.fetch(
+					new URL(
+						machinePaths.completeWorkspaceArtifactUpload(
+							workspaceId,
+							created.artifactId,
+						),
+						serverUrl,
+					),
+					{
+						method: "POST",
+						headers: machineHeaders(token, activeTraceId, {
+							"content-type": "application/json",
+							[machineIdempotencyKeyHeader]: idempotencyKey,
+							...(runId === undefined ? {} : { [artifactRunHeader]: runId }),
+							...(runId !== undefined && runEpoch !== undefined
+								? { [machineRunEpochHeader]: String(runEpoch) }
+								: {}),
+						}),
+						body: JSON.stringify(artifactPayload),
+						redirect: "error",
+						requestClass: "sync-meta",
+						signal,
+					},
+				);
+				if (completeRes.status !== 201) {
+					await completeRes.body?.cancel();
+					throw new WorkspaceSyncHttpError(
+						`Failed to complete outbox artifact "${file.path}" (HTTP ${completeRes.status}).`,
+						completeRes.status,
+						responseTraceId(completeRes, activeTraceId),
+					);
+				}
+				publishedArtifact = PublishedWorkspaceArtifact.parse(
+					await completeRes.json(),
+				).artifact;
+			}
+		} else if (initArtifactRes.status === 404) {
+			await initArtifactRes.body?.cancel();
+		} else {
+			await initArtifactRes.body?.cancel();
 			throw new WorkspaceSyncHttpError(
-				`Failed to publish outbox artifact "${file.path}" (HTTP ${response.status}).`,
-				response.status,
-				responseTraceId(response, activeTraceId),
+				`Failed to initiate outbox artifact upload "${file.path}" (HTTP ${initArtifactRes.status}).`,
+				initArtifactRes.status,
+				responseTraceId(initArtifactRes, activeTraceId),
 			);
 		}
-		const parsed = PublishedWorkspaceArtifact.parse(await response.json());
-		published.push(parsed.artifact);
+		if (publishedArtifact === undefined) {
+			const response = await resolvedTransport.fetch(
+				new URL(machinePaths.publishWorkspaceArtifact(workspaceId), serverUrl),
+				{
+					method: "POST",
+					headers: machineHeaders(token, activeTraceId, {
+						"content-type": file.mediaType,
+						[artifactNameHeader]: encodeURIComponent(file.path),
+						[machineIdempotencyKeyHeader]: idempotencyKey,
+						...(runId === undefined ? {} : { [artifactRunHeader]: runId }),
+						...(runId !== undefined && runEpoch !== undefined
+							? { [machineRunEpochHeader]: String(runEpoch) }
+							: {}),
+					}),
+					body: Uint8Array.from(before.bytes),
+					redirect: "error",
+					requestClass: "blob-transfer",
+					signal,
+				},
+			);
+			if (response.status !== 201) {
+				await response.body?.cancel();
+				throw new WorkspaceSyncHttpError(
+					`Failed to publish outbox artifact "${file.path}" (HTTP ${response.status}).`,
+					response.status,
+					responseTraceId(response, activeTraceId),
+				);
+			}
+			publishedArtifact = PublishedWorkspaceArtifact.parse(
+				await response.json(),
+			).artifact;
+		}
+		published.push(publishedArtifact);
 		deleteWorkspaceFileIfUnchanged({
 			boundaryRoot: executionWs.rootPath,
 			targetRoot: executionWs.outboxPath,

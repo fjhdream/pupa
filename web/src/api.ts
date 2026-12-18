@@ -45,13 +45,9 @@ import {
 	type InviteToken,
 	webApi,
 } from "@pupa/contract/web-api.ts";
-import {
-	artifactNameHeader,
-	artifactSummaryHeader,
-	type SyncDirection,
-	type SyncMode,
-} from "@pupa/contract/workspaces.ts";
+import type { SyncDirection, SyncMode } from "@pupa/contract/workspaces.ts";
 import { z } from "zod";
+import { uploadArtifactDirect } from "./api-uploads.ts";
 import { desktopUpdate } from "./desktop-update.ts";
 import {
 	buildHttpFault,
@@ -586,52 +582,19 @@ const uploadImage = async (
 	);
 };
 
-const uploadArtifact = async (
+const uploadArtifact = (
 	id: DeliveryId,
 	file: File,
 	summary?: string,
 	signal?: AbortSignal,
-): Promise<Result<ReplyOf<typeof webApi.uploadArtifact>>> => {
-	const traceId = newId.trace();
-	const epoch = getDiagnosticAccountEpoch();
-	const route = fillPattern(webApi.uploadArtifact.pattern, { id });
-	const headers: Record<string, string> = tracedHeaders(traceId, {
-		"content-type": file.type || "application/octet-stream",
-		[artifactNameHeader]: encodeURIComponent(file.name),
-	});
-	const trimmedSummary = summary?.trim();
-	if (trimmedSummary !== undefined && trimmedSummary !== "") {
-		headers[artifactSummaryHeader] = encodeURIComponent(trimmedSummary);
-	}
-	let response: Response;
-	try {
-		response = await fetch(route, {
-			method: "POST",
-			headers,
-			body: file,
-			signal,
-		});
-	} catch (cause) {
-		return networkFailure(
-			cause,
-			traceId,
-			route,
-			"POST",
-			undefined,
-			signal,
-			epoch,
-		);
-	}
-	return parseResponse(
-		response,
-		webApi.uploadArtifact.reply,
-		route,
-		"POST",
-		traceId,
-		undefined,
-		epoch,
+): Promise<Result<ReplyOf<typeof webApi.uploadArtifact>>> =>
+	uploadArtifactDirect(
+		{ tracedHeaders, parseHeaderId, parseResponse, networkFailure },
+		id,
+		file,
+		summary,
+		signal,
 	);
-};
 
 // Native image and download requests can't set the API version header.
 const mediaUrl = (path: string) =>

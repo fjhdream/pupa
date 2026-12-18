@@ -81,6 +81,10 @@ import {
 	machineRoutes,
 } from "./modules/runs/index.ts";
 import { workspaceRoutes } from "./modules/workspaces/index.ts";
+import {
+	createSignupRateLimiter,
+	type SignupRateLimiter,
+} from "./rate-limit.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { isInvalidStoredText } from "./stored-text.ts";
@@ -133,6 +137,7 @@ export type PupaApp = {
 	objectStore: ObjectStore;
 	readonly diagnostics: ServerDiagnostics;
 	listen: { host: string; publicUrl: URL | undefined };
+	beginDrain(): void;
 	close(): Promise<void>;
 };
 
@@ -150,6 +155,7 @@ type Services = {
 	objectStore: ObjectStore;
 	passwords: Passwords;
 	throttle: Throttle;
+	signupRateLimit: SignupRateLimiter;
 	heartbeatMs: number;
 	log: Logger;
 	closing: AbortSignal;
@@ -196,7 +202,9 @@ const serve = async (
 ): Promise<Served> => {
 	const effectiveHost = exposure?.bindHost ?? mode.host;
 	const effectivePublicUrl = exposure?.publicUrl ?? mode.publicUrl;
-	const store = sharedStore ?? (await openPostgresStore(mode.databaseUrl));
+	const store =
+		sharedStore ??
+		(await openPostgresStore(mode.databaseUrl, { poolMax: mode.pgPoolMax }));
 	return closingOnFailure(store, async () => {
 		const eventStream =
 			sharedStore === undefined
@@ -204,6 +212,7 @@ const serve = async (
 						databaseUrl: mode.databaseUrl,
 						store,
 						log,
+						publisherPoolMax: mode.pgStreamPoolMax,
 					})
 				: createLocalEventStream({ store });
 		let objectStore: ObjectStore | undefined;
@@ -293,6 +302,7 @@ const build = async (
 		role,
 		graceMs: limits.disconnectGraceMs,
 		heartbeatMs: limits.heartbeatMs,
+		reconcileIntervalMs: options.mode.reconcileIntervalMs,
 	});
 	coordinatorRef = coordinator;
 	await coordinator.ready();
@@ -320,6 +330,9 @@ const build = async (
 		eventStream,
 	});
 	const serverAgents = options.mode.serverAgents ?? role !== "control";
+	const signupRateLimitPerHour =
+		options.mode.signupRateLimitPerHour ??
+		(served.listen.publicUrl !== undefined ? 20 : 0);
 	const services: Services = {
 		store,
 		rooms,
@@ -331,6 +344,11 @@ const build = async (
 		throttle: createThrottle({
 			firstDelayMs: limits.signInDelayMs.first,
 			maxDelayMs: limits.signInDelayMs.max,
+		}),
+		signupRateLimit: createSignupRateLimiter({
+			store,
+			maxPerHour: signupRateLimitPerHour,
+			trustProxyHeaders: options.mode.trustProxy === true,
 		}),
 		heartbeatMs: limits.heartbeatMs,
 		log,
@@ -461,6 +479,41 @@ const build = async (
 				? "private"
 				: "no-store",
 		);
+	});
+
+	app.get("/healthz", async (c) => {
+		const funnelHeader = c.req.header("tailscale-funnel-request");
+		if (funnelHeader !== undefined && funnelHeader.trim() !== "") {
+			return fail(
+				c,
+				403,
+				"forbidden_origin",
+				"Requests arriving via Tailscale Funnel are forbidden.",
+			);
+		}
+		c.header("Cache-Control", "no-store");
+		if (closing.signal.aborted) {
+			return c.json({ ok: false, status: "draining" }, 503);
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			await Promise.race([
+				store.ping(),
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(
+						() => reject(new Error("healthz_ping_timeout")),
+						2_000,
+					);
+					timer.unref();
+				}),
+			]);
+			return c.json({ ok: true, status: "ok" }, 200);
+		} catch (error) {
+			log.warn("healthz.db_unavailable", { error });
+			return c.json({ ok: false, status: "db_unavailable" }, 503);
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
+		}
 	});
 
 	app.use("*", async (c, next) => {
@@ -635,6 +688,9 @@ const build = async (
 		objectStore,
 		diagnostics,
 		listen: served.listen,
+		beginDrain: () => {
+			closing.abort();
+		},
 		close: () => {
 			closed ??= shutDown();
 			return closed;
