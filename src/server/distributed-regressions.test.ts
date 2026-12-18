@@ -855,7 +855,7 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 		await gatewayB.close();
 	});
 
-	const ana = await setUpAdmin(appA);
+	const ana = await setUpAdmin(gatewayB.app);
 	const clientA = clientAt(serverA.url, ana.client.cookie);
 	const clientB = clientAt(serverB.url, ana.client.cookie);
 	const delivery = await createDelivery(clientA, { title: "Slot refill" });
@@ -1177,6 +1177,7 @@ test("10. cancelling a run while its outbox row is claimed by another node never
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const directStore = await openPostgresStore(databaseUrl);
@@ -1303,6 +1304,7 @@ test("11. headless PUPA_ROLE=worker drains stranded outbox items when control ga
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const ana = await setUpAdmin(gateway.app);
@@ -1629,6 +1631,7 @@ test("14. per-agent run claiming preserves room event order across out-of-order 
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const setupServer = await listen(setupNode.app);
@@ -3137,6 +3140,7 @@ test("25. server worker renews its run lease during room-lease contention in job
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const server = await listen(controlNode.app);

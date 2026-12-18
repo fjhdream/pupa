@@ -355,6 +355,7 @@ test("a narrow window closes the delivery list from the button in the title bar"
 		const list = window.locator(".sidebar");
 		await window.getByRole("button", { name: "打开交付列表" }).click();
 		await expect(list).toBeVisible();
+		await expect(list).toHaveCSS("transform", "none");
 		const closeButton = list.getByRole("button", { name: "关闭交付列表" });
 		await expect(closeButton).toBeVisible();
 		const bar = await readTitleBar(window);

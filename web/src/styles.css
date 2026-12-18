@@ -1132,6 +1132,7 @@ a.button {
 }
 
 .timeline {
+	position: relative;
 	flex: 1;
 	overflow-y: auto;
 	overflow-anchor: none;

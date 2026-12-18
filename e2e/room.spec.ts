@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import fc from "fast-check";
+import { pbtOptions } from "../packages/contract/src/pbt.ts";
 import { paths } from "../packages/contract/src/web-api.ts";
 import { e2e } from "./contract.ts";
 import {
@@ -417,6 +419,55 @@ test.describe("with motion on", () => {
 		).toBe(true);
 		await expect(list).toBeHidden();
 	});
+});
+
+test("wheel scrolling stays in the timeline with expanded tool steps", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createRoomWithAgent(request, "长讨论里的运行步骤");
+	await page.goto(`/d/${id}`);
+	await send(page, `@claude ${e2e.deniedTrigger}\n\n${"前文\n\n".repeat(60)}`);
+	const run = runCard(page);
+	await run.getByRole("button", { name: /1 步失败/ }).click();
+	await expect(run.getByText("rm -rf build")).toBeVisible();
+
+	const log = timeline(page);
+	function scrollTop() {
+		return log.evaluate((el) => el.scrollTop);
+	}
+	await fc.assert(
+		fc.asyncProperty(
+			fc.record({
+				width: fc.integer({ min: 320, max: 1920 }),
+				height: fc.integer({ min: 420, max: 1080 }),
+			}),
+			fc.integer({ min: -800, max: 800 }).filter((delta) => delta !== 0),
+			async (viewport, delta) => {
+				await page.setViewportSize(viewport);
+				await log.press(delta < 0 ? "End" : "Home");
+				await log.hover();
+				const start = await scrollTop();
+				await page.mouse.wheel(0, delta);
+				if (delta < 0) {
+					await expect.poll(scrollTop).toBeLessThan(start);
+				} else {
+					await expect.poll(scrollTop).toBeGreaterThan(start);
+				}
+				const overflow = await page
+					.locator("html")
+					.evaluate((el) => el.scrollHeight - el.clientHeight);
+				expect(overflow).toBe(0);
+			},
+		),
+		pbtOptions("room/timeline-wheel", {
+			runs: 16,
+			examples: [
+				[{ width: 1276, height: 819 }, -240],
+				[{ width: 320, height: 420 }, 240],
+			],
+		}),
+	);
 });
 
 test("the timeline follows the latest message when rows grow before a pending scroll", async ({
