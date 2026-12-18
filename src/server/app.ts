@@ -155,8 +155,12 @@ export type PupaApp = {
 
 const maxBodyBytes = 256 * 1024;
 const secretInPath = /\b(inv|pmt|pss|pek)_[A-Za-z0-9_-]{43}/g;
+const transferTicketInPath = /(\/object-transfer\/)[^/?#]+/gi;
 
-const withoutSecrets = (path: string) => path.replace(secretInPath, "$1_…");
+const withoutSecrets = (path: string) =>
+	path
+		.replace(transferTicketInPath, "$1[REDACTED]")
+		.replace(secretInPath, "$1_…");
 
 type Services = {
 	store: Store;

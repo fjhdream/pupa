@@ -10,7 +10,7 @@ import { scrubText } from "../../packages/contract/src/diagnostics/index.ts";
 import type { ActiveOtelContext } from "../runtime/diagnostics/index.ts";
 
 const SECRET_PATH_SEGMENT_RE =
-	/(\/(?:api\/(?:org-)?invites|invite|join|entry)\/)[^/?#]+/gi;
+	/(\/(?:api\/(?:org-)?invites|invite|join|entry|object-transfer)\/)[^/?#]+/gi;
 
 export interface UndiciSpanRequest {
 	origin: string;

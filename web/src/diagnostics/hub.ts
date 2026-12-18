@@ -51,7 +51,10 @@ const notify = (set: Set<() => void>) => {
 
 export const scrubRoutePath = (pathname: string): string =>
 	pathname
-		.replace(/\/(invite|join|entry)\/[^/?#]+/gi, "/$1/[REDACTED]")
+		.replace(
+			/\/(invite|join|entry|object-transfer)\/[^/?#]+/gi,
+			"/$1/[REDACTED]",
+		)
 		.replace(/\b(inv|pmt|pss|pek)_[A-Za-z0-9_-]{8,}/g, "$1_[REDACTED]");
 
 export function recordHttpCorrelation(

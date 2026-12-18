@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -67,9 +67,11 @@ test("isTelemetryEnabled activates only when OTel endpoint or exporter is config
 	);
 });
 
-test("span URL sanitizers redact invitation tokens, entry tokens, and secret query parameters", () => {
+test("span URL sanitizers redact invitation tokens, object-transfer tickets, entry tokens, and secret query parameters", () => {
 	const liveInvite = `inv_${"a".repeat(43)}`;
 	const liveEntry = `pek_${"b".repeat(43)}`;
+	const liveTransferTicket =
+		"eyJhY3Rpb24iOiJnZXQiLCJvYmplY3RLZXkiOiJzdGFnaW5nL2Rsdl8xL2ltZ18xIn0.0123456789abcdef0123456789abcdef";
 
 	assert.equal(
 		sanitizeSpanPath(`/api/invites/${liveInvite}/accept`),
@@ -82,6 +84,10 @@ test("span URL sanitizers redact invitation tokens, entry tokens, and secret que
 	assert.equal(sanitizeSpanPath(`/invite/${liveInvite}`), "/invite/[REDACTED]");
 	assert.equal(sanitizeSpanPath(`/join/${liveInvite}`), "/join/[REDACTED]");
 	assert.equal(sanitizeSpanPath(`/entry/${liveEntry}`), "/entry/[REDACTED]");
+	assert.equal(
+		sanitizeSpanPath(`/object-transfer/${liveTransferTicket}`),
+		"/object-transfer/[REDACTED]",
+	);
 	assert.equal(
 		sanitizeSpanPath("/api/deliveries/dlv_0123456789abcdef"),
 		"/api/deliveries/dlv_0123456789abcdef",
@@ -107,6 +113,14 @@ test("span URL sanitizers redact invitation tokens, entry tokens, and secret que
 		},
 	);
 	assert.deepEqual(
+		sanitizedIncomingHttpSpanAttributes({
+			url: `/object-transfer/${liveTransferTicket}`,
+		}),
+		{
+			"url.path": "/object-transfer/[REDACTED]",
+		},
+	);
+	assert.deepEqual(
 		sanitizedOutgoingHttpSpanAttributes({
 			protocol: "https:",
 			hostname: "app.pupa-ai.com",
@@ -120,13 +134,11 @@ test("span URL sanitizers redact invitation tokens, entry tokens, and secret que
 	assert.deepEqual(
 		sanitizedUndiciSpanAttributes({
 			origin: "https://app.pupa-ai.com",
-			path: `/api/invites/${liveInvite}?X-Amz-Signature=sig123456`,
+			path: `/object-transfer/${liveTransferTicket}`,
 		}),
 		{
-			"url.full":
-				"https://app.pupa-ai.com/api/invites/[REDACTED]?X-Amz-Signature=[REDACTED]",
-			"url.path": "/api/invites/[REDACTED]",
-			"url.query": "X-Amz-Signature=[REDACTED]",
+			"url.full": "https://app.pupa-ai.com/object-transfer/[REDACTED]",
+			"url.path": "/object-transfer/[REDACTED]",
 		},
 	);
 });
@@ -178,7 +190,7 @@ test("API requests emit structured http.request logs with requestId, traceId, Ra
 	assert.equal(missLog.status, 404);
 });
 
-test("exported HTTP invitation spans redact live delivery and org invite tokens before export", async (t) => {
+test("exported HTTP spans redact live invitation tokens and directory object-transfer tickets before export", async (t) => {
 	const pupa = await startPupa();
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -194,17 +206,22 @@ test("exported HTTP invitation spans redact live delivery and org invite tokens 
 	assert.equal(orgInviteRes.status, 201);
 	const orgInvite = CreatedOrgInvite.parse(await json(orgInviteRes));
 	const databaseUrl = pupa.databaseUrl;
+	const sessionCookie = ana.client.cookie;
+	assert.ok(sessionCookie !== undefined, "expected admin session cookie");
 	await pupa.close();
 
 	const tempDir = mkdtempSync(join(tmpdir(), "pupa-otel-redact-"));
 	t.after(() => rmSync(tempDir, { recursive: true, force: true }));
 	const tokensFile = join(tempDir, "tokens.json");
+	const transferOutFile = join(tempDir, "transfer-tickets.json");
 	const querySecret = "supersecretquerytoken123";
 	writeFileSync(
 		tokensFile,
 		JSON.stringify({
+			deliveryId: delivery.id,
 			deliveryToken: deliveryInvite.token,
 			orgToken: orgInvite.token,
+			sessionCookie,
 			querySecret,
 			contract: contractVersion.web,
 			contractHeader,
@@ -212,13 +229,14 @@ test("exported HTTP invitation spans redact live delivery and org invite tokens 
 	);
 
 	const harness = [
-		'import { readFileSync } from "node:fs";',
+		'import { readFileSync, writeFileSync } from "node:fs";',
 		'import { startServer } from "./src/server/start.ts";',
 		'import { shutdownTelemetry } from "./src/server/instrumentation.ts";',
 		"const cfg = JSON.parse(readFileSync(process.env.PUPA_SPAN_TEST_TOKENS_FILE, 'utf8'));",
 		"const server = await startServer({ port: 0, dataDir: process.env.PUPA_SPAN_TEST_DATA_DIR, mode: { host: '127.0.0.1', databaseUrl: process.env.PUPA_SPAN_TEST_DB_URL }, runners: {} });",
 		"try {",
 		"  const h = { [cfg.contractHeader]: cfg.contract };",
+		"  const authed = { ...h, cookie: cfg.sessionCookie, origin: server.url, 'content-type': 'application/json' };",
 		"  const r1 = await fetch(server.url + '/api/invites/' + cfg.deliveryToken, { headers: h });",
 		"  await r1.text();",
 		"  if (r1.status !== 200) throw new Error('delivery invite status ' + r1.status);",
@@ -227,6 +245,21 @@ test("exported HTTP invitation spans redact live delivery and org invite tokens 
 		"  if (r2.status !== 200) throw new Error('org invite status ' + r2.status);",
 		"  const r3 = await fetch(server.url + '/invite/' + cfg.deliveryToken + '?token=' + cfg.querySecret);",
 		"  await r3.text();",
+		"  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');",
+		"  const claimRes = await fetch(server.url + '/api/deliveries/' + cfg.deliveryId + '/images/uploads', { method: 'POST', headers: authed, body: JSON.stringify({ name: 'dot.png', mediaType: 'image/png', bytes: png.byteLength }) });",
+		"  if (claimRes.status !== 201) throw new Error('claim status ' + claimRes.status);",
+		"  const claim = await claimRes.json();",
+		"  const putUrl = new URL(claim.upload.url, server.url);",
+		"  const putTicket = putUrl.pathname.replace(/^\\/object-transfer\\//, '');",
+		"  const putRes = await fetch(putUrl, { method: 'PUT', headers: { ...claim.upload.headers, origin: server.url }, body: png });",
+		"  await putRes.text();",
+		"  if (putRes.status !== 200) throw new Error('put status ' + putRes.status);",
+		"  const compRes = await fetch(server.url + '/api/deliveries/' + cfg.deliveryId + '/images/' + claim.image.id + '/complete', { method: 'POST', headers: authed, body: '{}' });",
+		"  await compRes.text();",
+		"  if (compRes.status !== 201 && compRes.status !== 200) throw new Error('complete status ' + compRes.status);",
+		"  const getRes = await fetch(putUrl);",
+		"  await getRes.text();",
+		"  writeFileSync(process.env.PUPA_SPAN_TEST_TRANSFER_OUT, JSON.stringify({ putTicket }));",
 		"} finally {",
 		"  await server.close();",
 		"  await shutdownTelemetry();",
@@ -251,6 +284,7 @@ test("exported HTTP invitation spans redact live delivery and org invite tokens 
 				PUPA_SPAN_TEST_DB_URL: databaseUrl,
 				PUPA_SPAN_TEST_DATA_DIR: tempDir,
 				PUPA_SPAN_TEST_TOKENS_FILE: tokensFile,
+				PUPA_SPAN_TEST_TRANSFER_OUT: transferOutFile,
 			},
 			stdio: ["pipe", "pipe", "pipe"],
 		},
@@ -272,6 +306,11 @@ test("exported HTTP invitation spans redact live delivery and org invite tokens 
 	});
 
 	assert.equal(exitCode, 0, `child failed:\n${stderr}\n${stdout}`);
+	const { putTicket } = JSON.parse(readFileSync(transferOutFile, "utf8")) as {
+		putTicket: string;
+	};
+	assert.ok(putTicket.length > 20, "expected real signed transfer ticket");
+
 	assert.ok(
 		stdout.includes("@opentelemetry/instrumentation-http"),
 		"expected exported HTTP spans",
@@ -285,30 +324,16 @@ test("exported HTTP invitation spans redact live delivery and org invite tokens 
 	assert.ok(stdout.includes("'url.path': '/api/invites/[REDACTED]'"));
 	assert.ok(stdout.includes("'url.path': '/api/org-invites/[REDACTED]'"));
 	assert.ok(stdout.includes("'url.path': '/invite/[REDACTED]'"));
+	assert.ok(stdout.includes("'url.path': '/object-transfer/[REDACTED]'"));
 	assert.ok(stdout.includes("'url.query': 'token=[REDACTED]'"));
 
-	assert.ok(
-		!stdout.includes(deliveryInvite.token),
-		"delivery invite token leaked into exported spans",
-	);
-	assert.ok(
-		!stdout.includes(orgInvite.token),
-		"org invite token leaked into exported spans",
-	);
-	assert.ok(
-		!stdout.includes(querySecret),
-		"secret query parameter leaked into exported spans",
-	);
-	assert.ok(
-		!stderr.includes(deliveryInvite.token),
-		"delivery invite token leaked into server logs",
-	);
-	assert.ok(
-		!stderr.includes(orgInvite.token),
-		"org invite token leaked into server logs",
-	);
-	assert.ok(
-		!stderr.includes(querySecret),
-		"secret query parameter leaked into server logs",
-	);
+	for (const [label, secret] of [
+		["delivery invite token", deliveryInvite.token],
+		["org invite token", orgInvite.token],
+		["secret query parameter", querySecret],
+		["object-transfer ticket", putTicket],
+	] as const) {
+		assert.ok(!stdout.includes(secret), `${label} leaked into exported spans`);
+		assert.ok(!stderr.includes(secret), `${label} leaked into server logs`);
+	}
 });
