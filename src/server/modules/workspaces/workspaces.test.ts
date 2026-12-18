@@ -624,6 +624,7 @@ test("split control/worker deployment dispatches server workspace syncs to the w
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const worker = await startPupa({

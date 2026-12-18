@@ -397,7 +397,6 @@ test("signup through an invite joins the room, which both people then share live
 		id: bo.user.id,
 		email: "bo@example.com",
 		displayName: "Bo Chen",
-		isAdmin: false,
 	});
 	assert.deepEqual(await view(pupa.app, created.token), { state: "accepted" });
 	await expectError(
