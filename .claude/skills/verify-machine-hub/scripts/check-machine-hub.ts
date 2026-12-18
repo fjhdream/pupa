@@ -51,17 +51,18 @@ const skillDir = resolve(scriptDir, "..");
 const repoRoot = resolve(skillDir, "../../..");
 const specFile = join(skillDir, "DurableRunCoordinator.tla");
 
-export const syncCommit = "11847453dbded84761b64a1aabcc2405ea9890d9";
+export const syncCommit = "92f9d1b506340052dbfa91f05f4f0f466c1df34e";
 export const coveredPaths = [
 	"src/server/modules/runs/durable-runs.ts",
 	"src/server/full-restart.ts",
 	"src/server/store.ts",
 	"src/server/modules/runs/store.ts",
+	"src/server/modules/runs/rows.ts",
 	"src/server/modules/rooms/room.ts",
 	"src/server/modules/rooms/rooms.ts",
 	"src/server/app.ts",
+	"src/server/machine-auth.ts",
 	"src/server/modules/runs/routes/machines.ts",
-	"src/server/modules/accounts/routes/users.ts",
 	"src/server/modules/rooms/routes/deliveries.ts",
 ] as const;
 
@@ -79,13 +80,13 @@ export const invariants = [
 	{
 		name: "NoDuplicateOrUnauthorizedDispatch",
 		promise:
-			"A run is dispatched at most once unless an explicit rerun or dropped-pull release authorized another copy, a started run is fully restarted from scratch at most once, is never resent to a claiming connection, and is never dispatched after cancel or revoke.",
+			"Each durable run is dispatched at most once. An omitted dispatch cannot be retried automatically. A started but undispatched run may restart once. No dispatch follows a claim by the same connection, cancellation or revocation.",
 		harm: "Two agent copies run concurrently in one workspace (spending credits twice and corrupting files), a lost run loops full restarts forever, or a cancelled/revoked run executes anyway.",
 	},
 	{
 		name: "FencedZombieWrite",
 		promise:
-			"Once a newer lease_epoch is claimed or a rerun is requested, a stale epoch or pre-rerun result settlement never succeeds in renewing leases, recording steps, or settling the run.",
+			"A stale connection cannot settle a missing job after replacement. Old epochs cannot renew leases, record steps or settle a new attempt.",
 		harm: "A zombie machine process overwrites or terminates a newer rerun with stale steps or a stale answer.",
 	},
 	{
@@ -505,7 +506,8 @@ const wrapStoreWithGates = (rawStore: Store): Store =>
 		get(target, prop, receiver) {
 			if (
 				prop === "renewDurableRunLease" ||
-				prop === "releaseDroppedMachineRun"
+				prop === "releaseDroppedMachineRun" ||
+				prop === "settleDurableRun"
 			) {
 				return async (...args: unknown[]) => {
 					const ctx = gateScope.getStore();
@@ -718,8 +720,6 @@ const replayTraceOnRealCode = async (
 
 	let dispatchCount = 0;
 	let fullRestartDispatchCount = 0;
-	let authorizedReruns = 0;
-	let sawReranPending = false;
 	let sawCancelRequested = false;
 	let sawFinished = false;
 	let dispatchedRestartWithGrace = false;
@@ -811,11 +811,8 @@ const replayTraceOnRealCode = async (
 		const run = await rawStore.durableRun(runId);
 		const mState = await rawStore.machineState(machineId);
 		if (run !== undefined) {
-			if (run.reranPending && !sawReranPending) {
-				sawReranPending = true;
-				authorizedReruns += 1;
-			} else if (!run.reranPending) {
-				sawReranPending = false;
+			if (run.reranPending && run.dispatchedAt !== null) {
+				broken.add("NoDuplicateOrUnauthorizedDispatch");
 			}
 			if (run.cancelRequested && run.status !== "finished") {
 				sawCancelRequested = true;
@@ -920,7 +917,7 @@ const replayTraceOnRealCode = async (
 		}
 
 		if (
-			dispatchCount > 1 + authorizedReruns ||
+			dispatchCount > 1 ||
 			fullRestartDispatchCount > 1 ||
 			reranResumedCount > 1
 		) {
@@ -983,7 +980,6 @@ const replayTraceOnRealCode = async (
 					await coordinator.shutdown();
 					await rawRooms.close();
 					({ rawRooms, coordinator } = await makeRoomsAndCoord(true));
-					dispatchCount = 1;
 					break;
 				}
 				case "OutboxDrainBegin": {
@@ -1081,7 +1077,7 @@ const replayTraceOnRealCode = async (
 							: undefined;
 					const jobOnConn = connJobState.get(cIdx);
 					const runs =
-						jobOnConn !== undefined
+						jobOnConn !== undefined && to.hbPhase !== "omit_drop"
 							? [{ runId, epoch: jobOnConn.epoch, phase: jobOnConn.phase }]
 							: [];
 					if (to.hbPhase === "omit_drop") {
@@ -1159,10 +1155,12 @@ const replayTraceOnRealCode = async (
 							}
 							if (
 								item.phase === "omit_drop" &&
-								runBefore?.status === "leased" &&
-								runAfter?.status === "queued"
+								runBefore?.dispatchedAt != null &&
+								runAfter?.status !== "finished" &&
+								(runAfter?.status === "queued" ||
+									runAfter?.dispatchedAt === null)
 							) {
-								authorizedReruns += 1;
+								broken.add("NoDuplicateOrUnauthorizedDispatch");
 							}
 						}
 					}
@@ -1351,7 +1349,8 @@ const replayTraceOnRealCode = async (
 								),
 							),
 						);
-						await flushAsync();
+						// Read the lease after the claim commits, before job preparation.
+						await Promise.race([preGate.reached, promise]);
 						if (to.pullPhase === "claimed") {
 							inflight.pull = {
 								ctx,
@@ -1775,7 +1774,7 @@ const replayTraceOnRealCode = async (
 					const promise = track(
 						gateScope.run(ctx, () => coordinator.cancelRun(deliveryId, runId)),
 					);
-					await flushAsync();
+					await Promise.race([gate.reached, promise]);
 					if (gate.hit) {
 						inflight.cancel = { gate, promise };
 					} else {
@@ -2290,9 +2289,94 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 				},
 			),
 	},
+	...(["heartbeat", "reconnect", "stale heartbeat"] as const).map((source) => ({
+		label: `a ${source} that omits a dispatched job cannot authorize another delivery`,
+		run: () =>
+			runDirectLiveScenario(
+				async ({
+					coordinator,
+					machineId,
+					queueRun,
+					rawStore,
+					runId,
+					advanceClock,
+				}) => {
+					const broken = new Set<InvariantName>();
+					function register(connectionId: MachineConnectionId, epoch?: number) {
+						return coordinator.heartbeatMachine(machineId, {
+							connectionId,
+							register: true,
+							contractVersion: String(contractVersion.machine),
+							programs: readyReport(),
+							runs:
+								epoch === undefined ? [] : [{ runId, epoch, phase: "alive" }],
+						});
+					}
+					function pull(connectionId: MachineConnectionId) {
+						return coordinator.pullMachineJobs(machineId, "Curated-Box", {
+							connectionId,
+							freeSlots: 1,
+							waitMs: 0,
+						});
+					}
+					const first = newId.machineConnection();
+					await register(first);
+					await queueRun();
+					const initial = await pull(first);
+					const job = initial?.jobs[0];
+					if (job === undefined) throw new Error("missing initial dispatch");
+					const current =
+						source === "heartbeat" ? first : newId.machineConnection();
+					if (source === "reconnect") {
+						await register(current);
+					} else {
+						advanceClock(
+							Math.floor((coordinator.machineLeaseTtlMs * 2) / 3) + 10,
+						);
+						function omit() {
+							return coordinator.heartbeatMachine(machineId, {
+								connectionId: first,
+								runs: [],
+							});
+						}
+						if (source === "stale heartbeat") {
+							const preGate = newGate();
+							const pending = gateScope.run({ kind: "hb", preGate }, omit);
+							await Promise.race([preGate.reached, pending]);
+							try {
+								if (!preGate.hit) {
+									throw new Error("omission did not reach settlement");
+								}
+								await register(current, job.epoch);
+							} finally {
+								preGate.release();
+								await pending;
+							}
+						} else {
+							await omit();
+						}
+					}
+					const after = await pull(current);
+					const run = await rawStore.durableRun(runId);
+					if (after?.jobs.length !== 0) {
+						broken.add("NoDuplicateOrUnauthorizedDispatch");
+					}
+					if (source === "stale heartbeat") {
+						if (run?.status !== "leased" || run.leaseHolder !== current) {
+							broken.add("FencedZombieWrite");
+						}
+					} else if (run?.status !== "finished") {
+						broken.add("NoDuplicateOrUnauthorizedDispatch");
+					}
+					return {
+						broken,
+						summary: `run=${run?.status}, repeatedJobs=${after?.jobs.length}`,
+					};
+				},
+			),
+	})),
 	{
-		label:
-			"concurrent pull restart before noteDispatchedRestarts dispatches a second full restart",
+		label: "concurrent pulls of an interrupted job permit at most one restart",
 		run: () =>
 			runDirectLiveScenario(
 				async ({
@@ -2315,11 +2399,26 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 						runs: [],
 					});
 					await queueRun();
-					await coordinator.pullMachineJobs(machineId, "Curated-Box", {
-						connectionId: conn1,
-						freeSlots: 1,
-						waitMs: 0,
-					});
+					const abort = new AbortController();
+					const postGate = newGate();
+					const first = gateScope.run({ kind: "pull", postGate }, () =>
+						coordinator.pullMachineJobs(
+							machineId,
+							"Curated-Box",
+							{
+								connectionId: conn1,
+								freeSlots: 1,
+								waitMs: 0,
+							},
+							{ signal: abort.signal },
+						),
+					);
+					await Promise.race([postGate.reached, first]);
+					abort.abort();
+					postGate.release();
+					if (!postGate.hit || (await first)?.jobs.length !== 0) {
+						throw new Error("first pull did not abort before dispatch");
+					}
 					await coordinator.heartbeatMachine(machineId, {
 						connectionId: conn2,
 						register: true,
@@ -2335,7 +2434,8 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 							waitMs: 0,
 						}),
 					);
-					await noteGate.reached;
+					await Promise.race([noteGate.reached, pull2]);
+					if (!noteGate.hit) throw new Error("restart did not reach note gate");
 					let res2: Awaited<typeof pull2> | undefined;
 					let res3: Awaited<typeof pull2> | undefined;
 					try {

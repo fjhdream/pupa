@@ -404,7 +404,6 @@ const serverOnlyWebApiSchemas = [
 	"CreateInviteRequest",
 	"SignupWithInviteRequest",
 	"CreateMachineRequest",
-	"UpdateMachineTailscaleBindingRequest",
 	"CreateOrgRequest",
 	"CreateOrgInviteRequest",
 	"SetCapabilityRequest",

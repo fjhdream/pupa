@@ -42,11 +42,7 @@ import {
 import type { MachineMount } from "../../packages/contract/src/workspaces.ts";
 import { stageChatAssets } from "../runtime/chat-assets.ts";
 import type { Logger } from "../runtime/log.ts";
-import {
-	evaluateTailnetUrlPolicy,
-	isLoopbackHostname,
-	isTailnetHost,
-} from "../runtime/loopback.ts";
+import { isLoopbackHostname } from "../runtime/loopback.ts";
 import {
 	hidingWorkspace,
 	type RunImage,
@@ -59,7 +55,6 @@ import {
 	removeStagedImages,
 	stageImageFiles,
 } from "../runtime/staged-images.ts";
-import type { TailscalePathProbe } from "../runtime/tailscale/index.ts";
 import {
 	ensureExecutionWorkspace,
 	parseSyncDirective,
@@ -97,7 +92,6 @@ import {
 
 const minBackoffMs = 1_000;
 const maxBackoffMs = 30_000;
-const pathProbeIntervalMs = 10_000;
 const defaultRetryDelaysMs = [250, 500, 1_000, 2_000];
 const defaultMaxJobs = 8;
 const maxResultTextBytes = 128 * 1024;
@@ -126,26 +120,7 @@ export type MachineOptions = {
 	childrenDir?: string;
 	diagnostics?: MachineDiagnostics;
 	transport?: MachineTransport;
-	allowTailnetHttp?: boolean;
-	tailscaleProbe?: TailscalePathProbe;
 };
-
-export class MachineInvalidServerUrlError extends Error {
-	override name = "MachineInvalidServerUrlError";
-	readonly reason: "tailnet_https_required" | "quad100_forbidden";
-
-	constructor(
-		serverUrl: string,
-		reason: "tailnet_https_required" | "quad100_forbidden",
-	) {
-		super(
-			reason === "quad100_forbidden"
-				? `${serverUrl} targets Tailscale's Quad100 service IP (100.100.100.100), which is forbidden.`
-				: `${serverUrl} uses plain http:// on a Tailnet host. Use https:// (Tailscale Serve) or pass --allow-tailnet-http (PUPA_TAILSCALE_ALLOW_HTTP=1) to explicitly allow WireGuard-only HTTP.`,
-		);
-		this.reason = reason;
-	}
-}
 
 export class MachineTokenRejectedError extends Error {
 	override name = "MachineTokenRejectedError";
@@ -346,14 +321,8 @@ export const runMachine = async ({
 	childrenDir,
 	diagnostics,
 	transport,
-	allowTailnetHttp,
-	tailscaleProbe,
 }: MachineOptions): Promise<void> => {
 	const server = new URL(serverUrl);
-	const urlPolicy = evaluateTailnetUrlPolicy(server, { allowTailnetHttp });
-	if (!urlPolicy.allowed) {
-		throw new MachineInvalidServerUrlError(serverUrl, urlPolicy.reason);
-	}
 	const diag =
 		diagnostics ??
 		createMachineDiagnostics({
@@ -368,7 +337,6 @@ export const runMachine = async ({
 	const activeTransport =
 		transport ??
 		createPooledMachineTransport({
-			kind: isTailnetHost(server.hostname) ? "tailscale-http" : "http-pool",
 			onPoolReset: (reason) => {
 				diag.recordPoolReset(reason);
 			},
@@ -442,15 +410,7 @@ export const runMachine = async ({
 			];
 		});
 
-	if (urlPolicy.wireguardOnlyHttp) {
-		log.warn("machine.tailnet_http_without_tls", {
-			serverUrl,
-			hint: "Traffic to this Tailnet host is encrypted by WireGuard at L3, but HTTP without TLS cannot protect against local proxies or enforce Secure cookies. Prefer Tailscale Serve https:// when available.",
-		});
-	} else if (
-		server.protocol === "http:" &&
-		!isLoopbackHostname(server.hostname)
-	) {
+	if (server.protocol === "http:" && !isLoopbackHostname(server.hostname)) {
 		log.warn("machine.unencrypted_server", {
 			serverUrl,
 			hint: "The machine token and the agent's work cross the network unencrypted. Use the server's https:// address if it has one.",
@@ -1452,29 +1412,6 @@ export const runMachine = async ({
 		}
 	};
 
-	let probingTransportPath = false;
-	const sampleTransportPath = async (probeSignal: AbortSignal) => {
-		if (
-			tailscaleProbe === undefined ||
-			probingTransportPath ||
-			probeSignal.aborted
-		) {
-			return;
-		}
-		probingTransportPath = true;
-		try {
-			const state = await tailscaleProbe.probe({
-				allowActivePing: false,
-				signal: probeSignal,
-			});
-			diag.recordTransportPath(state);
-		} catch {
-			// Path probing is observational only.
-		} finally {
-			probingTransportPath = false;
-		}
-	};
-
 	const runSession = async (): Promise<SessionOutcome> => {
 		const sessionEnding = new AbortController();
 		const sessionSignal = sessionEnding.signal;
@@ -1523,15 +1460,6 @@ export const runMachine = async ({
 		clearLocalGrace();
 		sessionHealthy = true;
 		diag.setSessionState({ connectionId, online: true });
-		const sessionProbeSignal = AbortSignal.any([signal, sessionSignal]);
-		void sampleTransportPath(sessionProbeSignal);
-		const pathProbeTimer =
-			tailscaleProbe === undefined
-				? undefined
-				: setInterval(() => {
-						void sampleTransportPath(sessionProbeSignal);
-					}, pathProbeIntervalMs);
-		pathProbeTimer?.unref();
 		log.info("machine.connected", {
 			serverUrl,
 			workspacesRoot,
@@ -1816,7 +1744,6 @@ export const runMachine = async ({
 		try {
 			await Promise.all([probeAndReport, heartbeatLoop, pullLoop]);
 		} finally {
-			clearInterval(pathProbeTimer);
 			sessionHealthy = false;
 			diag.setSessionState({ online: false });
 			sessionEnding.abort();

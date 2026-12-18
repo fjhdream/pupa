@@ -3,10 +3,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../runtime/log.ts";
 import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
-import {
-	TailscaleExposureError,
-	TailscaleFunnelForbiddenError,
-} from "../runtime/tailscale/index.ts";
 import { createApp } from "./app.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { shutdownTelemetry } from "./instrumentation.ts";
@@ -36,7 +32,7 @@ const readConfig = async () => {
 	}
 };
 
-const { isolation, webDir, port, dataDir, mode } = await readConfig();
+const { isolation, webDir, port, ...config } = await readConfig();
 
 const web =
 	existsSync(join(webDir, "index.html")) || process.env.PUPA_WEB_DIR
@@ -48,21 +44,19 @@ const isPortInUse = (error: unknown) =>
 
 const start = async () => {
 	const runners = { "claude-code": createClaudeCodeRunner(isolation) };
-	if (mode.role === "worker") {
+	if (config.role === "worker") {
 		const worker = await createApp({
-			dataDir,
-			mode,
+			...config,
 			runners,
 			log,
 		});
-		log.info("server.worker_started", { dataDir });
+		log.info("server.worker_started", { dataDir: config.dataDir });
 		return worker;
 	}
 	try {
 		return await startServer({
 			port,
-			dataDir,
-			mode,
+			...config,
 			...(web === undefined ? {} : { web }),
 			runners,
 			log,
@@ -72,14 +66,6 @@ const start = async () => {
 			return refuseToStart("server.port_in_use", {
 				port,
 				hint: "Another program is listening on this port. Stop it, or set PORT to a different port.",
-			});
-		}
-		if (
-			error instanceof TailscaleExposureError ||
-			error instanceof TailscaleFunnelForbiddenError
-		) {
-			return refuseToStart("server.tailscale_failed", {
-				hint: error.message,
 			});
 		}
 		throw error;

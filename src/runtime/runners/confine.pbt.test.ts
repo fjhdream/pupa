@@ -30,8 +30,8 @@ import {
 	fileToolVerdict,
 	hiddenFromCommands,
 	isBlockedSandboxDomain,
+	protectedDaemonPaths,
 	sandboxFor,
-	tailscaleProtectedPaths,
 } from "./confine.ts";
 import { workspaceScrubber } from "./scrub.ts";
 
@@ -1386,7 +1386,7 @@ test("PBT: workspaceScrubber redacts root spellings (longest-first, regex-safe) 
 	);
 });
 
-test("PBT: sandboxFor never admits Quad100, RFC 6598, Tailnet IPv6, IPv4-mapped, *.ts.net, or loopback domains", () => {
+test("PBT: sandboxFor blocks local services, shared IPv4, IPv6 unique local and loopback addresses", () => {
 	const octetArb = fc.integer({ min: 0, max: 255 });
 	const cgnatSecondOctetArb = fc.integer({ min: 64, max: 127 });
 	const hexGroupArb = fc
@@ -1435,11 +1435,11 @@ test("PBT: sandboxFor never admits Quad100, RFC 6598, Tailnet IPv6, IPv4-mapped,
 			return `[::ffff:${hi}:${lo}]`;
 		}),
 		fc
-			.tuple(hexGroupArb, hexGroupArb, hexGroupArb)
-			.map(([a, b, c]) => `fd7a:115c:a1e0:${a}:${b}::${c}`),
+			.tuple(fc.integer({ min: 0xfc00, max: 0xfdff }), hexGroupArb, hexGroupArb)
+			.map(([a, b, c]) => `${a.toString(16)}:${b}::${c}`),
 		fc
 			.tuple(dnsLabelArb, dnsLabelArb)
-			.map(([host, tailnet]) => `${host}.${tailnet}.ts.net`),
+			.map(([host, team]) => `${host}.${team}.ts.net`),
 		fc
 			.tuple(octetArb, octetArb, octetArb)
 			.map(([b, c, d]) => `127.${b}.${c}.${d}`),
@@ -1488,7 +1488,7 @@ test("PBT: sandboxFor never admits Quad100, RFC 6598, Tailnet IPv6, IPv4-mapped,
 				}
 			},
 		),
-		pbtOptions("confine/sandbox-domain-tailscale-guard", {
+		pbtOptions("confine/sandbox-domain-guard", {
 			runs: 150,
 			examples: [
 				[
@@ -1496,7 +1496,7 @@ test("PBT: sandboxFor never admits Quad100, RFC 6598, Tailnet IPv6, IPv4-mapped,
 						"100.100.100.100",
 						"[::ffff:6464:6464]",
 						"100.64.0.1",
-						"fd7a:115c:a1e0::1",
+						"fd00::1",
 						"node.tail.ts.net",
 						"127.0.0.1",
 					],
@@ -1507,7 +1507,7 @@ test("PBT: sandboxFor never admits Quad100, RFC 6598, Tailnet IPv6, IPv4-mapped,
 	);
 });
 
-test("PBT: Tailscale protected paths (including symlinks and .. traversals) are always blocked in sandboxFor and fileToolVerdict", () => {
+test("PBT: protected daemon paths (including symlinks and .. traversals) are always blocked in sandboxFor and fileToolVerdict", () => {
 	const leafArb = fc.constantFrom(
 		"ipnport",
 		"sameuserproof-41112",
@@ -1529,10 +1529,10 @@ test("PBT: Tailscale protected paths (including symlinks and .. traversals) are 
 				mkdirSync(customTsDir, { recursive: true });
 				writeFileSync(join(customTsDir, "ipnport"), "41112");
 
-				const prev = process.env.TAILSCALE_SOCKET;
+				const prev = process.env.TS_SOCKET;
 				try {
-					process.env.TAILSCALE_SOCKET = customSocket;
-					const protectedDirs = tailscaleProtectedPaths(home);
+					process.env.TS_SOCKET = customSocket;
+					const protectedDirs = protectedDaemonPaths(home);
 					symlinkSync(customTsDir, join(workspace, "link-ts"));
 					symlinkSync("/Library/Tailscale", join(workspace, "link-mac-ts"));
 
@@ -1588,12 +1588,12 @@ test("PBT: Tailscale protected paths (including symlinks and .. traversals) are 
 						);
 					}
 				} finally {
-					if (prev === undefined) delete process.env.TAILSCALE_SOCKET;
-					else process.env.TAILSCALE_SOCKET = prev;
+					if (prev === undefined) delete process.env.TS_SOCKET;
+					else process.env.TS_SOCKET = prev;
 				}
 			});
 		}),
-		pbtOptions("confine/tailscale-paths-always-blocked", {
+		pbtOptions("confine/daemon-paths-always-blocked", {
 			runs: 40,
 			examples: [
 				["sameuserproof-41112", "Read", true],
@@ -1604,8 +1604,8 @@ test("PBT: Tailscale protected paths (including symlinks and .. traversals) are 
 	);
 });
 
-test("PBT: Tailscale env vars are never exposed in agentEnvironment or allowed past hiddenFromCommands", () => {
-	const tailscaleEnvNameArb = fc.oneof(
+test("PBT: daemon credentials are never exposed in agentEnvironment or allowed past hiddenFromCommands", () => {
+	const daemonEnvNameArb = fc.oneof(
 		validIdentifierArb.map((suffix) => `TAILSCALE_${suffix}`),
 		fc
 			.constantFrom(
@@ -1628,10 +1628,7 @@ test("PBT: Tailscale env vars are never exposed in agentEnvironment or allowed p
 	fc.assert(
 		fc.property(
 			fc.array(
-				fc.tuple(
-					tailscaleEnvNameArb,
-					fc.string({ minLength: 1, maxLength: 24 }),
-				),
+				fc.tuple(daemonEnvNameArb, fc.string({ minLength: 1, maxLength: 24 })),
 				{ minLength: 1, maxLength: 8 },
 			),
 			(secretEntries) => {
@@ -1653,7 +1650,7 @@ test("PBT: Tailscale env vars are never exposed in agentEnvironment or allowed p
 					assert.equal(
 						Object.hasOwn(env, name),
 						false,
-						`agentEnvironment leaked Tailscale var ${name}`,
+						`agentEnvironment leaked daemon variable ${name}`,
 					);
 				}
 
@@ -1662,14 +1659,14 @@ test("PBT: Tailscale env vars are never exposed in agentEnvironment or allowed p
 					assert.equal(
 						hidden.has(name),
 						true,
-						`hiddenFromCommands failed to hide Tailscale var ${name}`,
+						`hiddenFromCommands failed to hide daemon variable ${name}`,
 					);
 				}
 				assert.equal(hidden.has("TZ"), false);
 				assert.equal(hidden.has("TERM"), false);
 			},
 		),
-		pbtOptions("confine/tailscale-env-never-exposed", {
+		pbtOptions("confine/daemon-env-never-exposed", {
 			runs: 100,
 			examples: [
 				[

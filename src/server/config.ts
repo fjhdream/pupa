@@ -1,13 +1,11 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { evaluateTailnetUrlPolicy } from "../runtime/loopback.ts";
 import {
 	AllowedDomain,
 	type Isolation,
 	ReadablePath,
 	VariableName,
 } from "../runtime/runners/confine.ts";
-import type { TailscaleOverlayConfig } from "./mode.ts";
 import type { S3ObjectStoreOptions } from "./modules/images/index.ts";
 import type { CoordinatorRole } from "./modules/runs/index.ts";
 
@@ -34,26 +32,13 @@ const httpUrlString = z
 	.url({ protocol: /^https?$/ })
 	.transform((url) => url.trim());
 
-const common = {
+const Environment = z.object({
 	PORT: z.coerce.number().int().min(1).max(65535).optional(),
 	PUPA_DATA_DIR: z.string().min(1).optional(),
 	PUPA_WEB_DIR: z.string().min(1).optional(),
 	PUPA_AGENT_ALLOW_READ: commaList.pipe(z.array(ReadablePath)),
 	PUPA_AGENT_ALLOW_DOMAINS: commaList.pipe(z.array(AllowedDomain)),
 	PUPA_AGENT_ALLOW_ENV: commaList.pipe(z.array(VariableName)),
-	PUPA_TAILSCALE_MODE: z.enum(["off", "serve", "direct"]).optional(),
-	PUPA_TAILSCALE_HTTPS_PORT: z.coerce
-		.number()
-		.int()
-		.min(1)
-		.max(65535)
-		.optional(),
-	PUPA_TAILSCALE_ALLOW_HTTP: z.enum(["1", "true", "0", "false"]).optional(),
-	PUPA_TAILSCALE_PREFER_IPV6: z.enum(["1", "true", "0", "false"]).optional(),
-};
-
-const Environment = z.object({
-	...common,
 	DATABASE_URL: postgresUrl,
 	PUPA_HOST: z.string().trim().min(1).default("127.0.0.1"),
 	PUPA_PUBLIC_URL: z
@@ -112,10 +97,6 @@ const expected = {
 		"host names such as registry.example.com or *.example.com, separated by commas",
 	PUPA_AGENT_ALLOW_ENV:
 		"names of environment variables, separated by commas, and not DATABASE_URL, NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable",
-	PUPA_TAILSCALE_MODE: "off, serve, or direct",
-	PUPA_TAILSCALE_HTTPS_PORT: "a whole number from 1 to 65535",
-	PUPA_TAILSCALE_ALLOW_HTTP: "1, true, 0, or false",
-	PUPA_TAILSCALE_PREFER_IPV6: "1, true, 0, or false",
 } satisfies Record<keyof z.infer<typeof Environment>, string>;
 
 export class ConfigError extends Error {
@@ -124,66 +105,21 @@ export class ConfigError extends Error {
 
 type Defaults = { port: number; dataDir: string; webDir: string };
 
-type Common = {
-	port: number;
+export type ServerConfig = {
+	databaseUrl: string;
 	dataDir: string;
-	webDir: string;
-	isolation: Isolation;
-};
-
-export type ServerConfig = Common & {
-	mode: {
-		databaseUrl: string;
-		host: string;
-		publicUrl: URL | undefined;
-		role?: CoordinatorRole;
-		s3?: S3ObjectStoreOptions;
-		orgSignup: boolean;
-		serverAgents: boolean;
-		pgPoolMax?: number;
-		pgStreamPoolMax?: number;
-		reconcileIntervalMs?: number;
-		shutdownDrainMs?: number;
-		signupRateLimitPerHour?: number;
-		trustProxy?: boolean;
-		tailscale?: TailscaleOverlayConfig;
-	};
-};
-
-const parse = <Schema extends z.ZodType>(
-	schema: Schema,
-	rules: Readonly<Record<string, string>>,
-	env: NodeJS.ProcessEnv,
-	advice = "",
-): z.output<Schema> => {
-	const parsed = schema.safeParse(env);
-	if (parsed.success) return parsed.data;
-	const rejected = Object.entries(rules).filter(([name]) =>
-		parsed.error.issues.some((issue) => issue.path[0] === name),
-	);
-	throw new ConfigError(
-		[...rejected.map(([name, rule]) => `${name} must be ${rule}.`), advice]
-			.filter((sentence) => sentence !== "")
-			.join(" "),
-	);
-};
-
-const commonOf = (
-	parsed: z.output<z.ZodObject<typeof common>>,
-	defaults: Defaults,
-): Common => {
-	const dataDir = resolve(parsed.PUPA_DATA_DIR ?? defaults.dataDir);
-	return {
-		port: parsed.PORT ?? defaults.port,
-		dataDir,
-		webDir: resolve(parsed.PUPA_WEB_DIR ?? defaults.webDir),
-		isolation: {
-			denyRead: [dataDir],
-			allowRead: parsed.PUPA_AGENT_ALLOW_READ,
-			allowDomains: parsed.PUPA_AGENT_ALLOW_DOMAINS,
-			allowEnv: parsed.PUPA_AGENT_ALLOW_ENV,
-		},
-	};
+	host: string;
+	publicUrl: URL | undefined;
+	role?: CoordinatorRole;
+	s3?: S3ObjectStoreOptions;
+	orgSignup?: boolean;
+	serverAgents?: boolean;
+	pgPoolMax?: number;
+	pgStreamPoolMax?: number;
+	reconcileIntervalMs?: number;
+	shutdownDrainMs?: number;
+	signupRateLimitPerHour?: number;
+	trustProxy?: boolean;
 };
 
 const parseS3Options = (
@@ -227,101 +163,65 @@ const parseS3Options = (
 	};
 };
 
-const parseEnvBoolean = (
-	value: "1" | "true" | "0" | "false" | undefined,
-): boolean => value === "1" || value === "true";
-
-const parseTailscaleConfig = (
-	parsed: z.output<z.ZodObject<typeof common>>,
-): TailscaleOverlayConfig | undefined => {
-	const mode = parsed.PUPA_TAILSCALE_MODE;
-	if (mode === undefined || mode === "off") return undefined;
-	if (mode === "serve") {
-		return {
-			mode: "serve",
-			httpsPort: parsed.PUPA_TAILSCALE_HTTPS_PORT ?? 443,
-		};
-	}
-	return {
-		mode: "direct",
-		allowTailnetHttp: parseEnvBoolean(parsed.PUPA_TAILSCALE_ALLOW_HTTP),
-		preferIpv6: parseEnvBoolean(parsed.PUPA_TAILSCALE_PREFER_IPV6),
-	};
-};
-
-const validateTailnetUrl = (
-	varName: "PUPA_PUBLIC_URL" | "PUPA_S3_PUBLIC_ENDPOINT",
-	url: URL,
-	allowTailnetHttp: boolean,
-): void => {
-	const verdict = evaluateTailnetUrlPolicy(url, { allowTailnetHttp });
-	if (verdict.allowed) return;
-	if (verdict.reason === "quad100_forbidden") {
-		throw new ConfigError(
-			`${varName} must not use Tailscale's Quad100 address (100.100.100.100).`,
-		);
-	}
-	throw new ConfigError(
-		`${varName} must use https:// for Tailnet hosts, or set PUPA_TAILSCALE_ALLOW_HTTP=1 to allow WireGuard-only http://.`,
-	);
-};
-
 export function loadConfig(
 	env: NodeJS.ProcessEnv,
 	defaults: Defaults,
-): ServerConfig {
-	const parsed = parse(Environment, expected, env);
-	const allowTailnetHttp = parseEnvBoolean(parsed.PUPA_TAILSCALE_ALLOW_HTTP);
-	if (parsed.PUPA_PUBLIC_URL !== undefined) {
-		validateTailnetUrl(
-			"PUPA_PUBLIC_URL",
-			parsed.PUPA_PUBLIC_URL,
-			allowTailnetHttp,
+): ServerConfig & { port: number; webDir: string; isolation: Isolation } {
+	const result = Environment.safeParse(env);
+	if (!result.success) {
+		const rejected = Object.entries(expected).filter(([name]) =>
+			result.error.issues.some((issue) => issue.path[0] === name),
+		);
+		throw new ConfigError(
+			rejected.map(([name, rule]) => `${name} must be ${rule}.`).join(" "),
 		);
 	}
-	if (parsed.PUPA_S3_PUBLIC_ENDPOINT !== undefined) {
-		validateTailnetUrl(
-			"PUPA_S3_PUBLIC_ENDPOINT",
-			new URL(parsed.PUPA_S3_PUBLIC_ENDPOINT),
-			allowTailnetHttp,
-		);
-	}
+	const parsed = result.data;
+	const dataDir = resolve(parsed.PUPA_DATA_DIR ?? defaults.dataDir);
 	const s3 = parseS3Options(parsed);
-	const tailscale = parseTailscaleConfig(parsed);
 	return {
-		...commonOf(parsed, defaults),
-		mode: {
-			databaseUrl: parsed.DATABASE_URL,
-			host: parsed.PUPA_HOST,
-			publicUrl: parsed.PUPA_PUBLIC_URL,
-			...(parsed.PUPA_ROLE === undefined ? {} : { role: parsed.PUPA_ROLE }),
-			...(s3 === undefined ? {} : { s3 }),
-			orgSignup: parsed.PUPA_ORG_SIGNUP !== "closed",
-			serverAgents:
-				parsed.PUPA_SERVER_AGENTS === "all"
-					? true
-					: parsed.PUPA_SERVER_AGENTS === "none"
-						? false
-						: parsed.PUPA_ROLE !== "control",
-			...(parsed.PUPA_PG_POOL_MAX === undefined
-				? {}
-				: { pgPoolMax: parsed.PUPA_PG_POOL_MAX }),
-			...(parsed.PUPA_PG_STREAM_POOL_MAX === undefined
-				? {}
-				: { pgStreamPoolMax: parsed.PUPA_PG_STREAM_POOL_MAX }),
-			...(parsed.PUPA_RECONCILE_INTERVAL_MS === undefined
-				? {}
-				: { reconcileIntervalMs: parsed.PUPA_RECONCILE_INTERVAL_MS }),
-			...(parsed.PUPA_SHUTDOWN_DRAIN_MS === undefined
-				? {}
-				: { shutdownDrainMs: parsed.PUPA_SHUTDOWN_DRAIN_MS }),
-			...(parsed.PUPA_SIGNUP_RATE_LIMIT === undefined
-				? {}
-				: { signupRateLimitPerHour: parsed.PUPA_SIGNUP_RATE_LIMIT }),
-			...(parsed.PUPA_TRUST_PROXY === undefined
-				? {}
-				: { trustProxy: parseEnvBoolean(parsed.PUPA_TRUST_PROXY) }),
-			...(tailscale === undefined ? {} : { tailscale }),
+		port: parsed.PORT ?? defaults.port,
+		dataDir,
+		webDir: resolve(parsed.PUPA_WEB_DIR ?? defaults.webDir),
+		isolation: {
+			denyRead: [dataDir],
+			allowRead: parsed.PUPA_AGENT_ALLOW_READ,
+			allowDomains: parsed.PUPA_AGENT_ALLOW_DOMAINS,
+			allowEnv: parsed.PUPA_AGENT_ALLOW_ENV,
 		},
+		databaseUrl: parsed.DATABASE_URL,
+		host: parsed.PUPA_HOST,
+		publicUrl: parsed.PUPA_PUBLIC_URL,
+		...(parsed.PUPA_ROLE === undefined ? {} : { role: parsed.PUPA_ROLE }),
+		...(s3 === undefined ? {} : { s3 }),
+		orgSignup: parsed.PUPA_ORG_SIGNUP !== "closed",
+		serverAgents:
+			parsed.PUPA_SERVER_AGENTS === "all"
+				? true
+				: parsed.PUPA_SERVER_AGENTS === "none"
+					? false
+					: parsed.PUPA_ROLE !== "control",
+		...(parsed.PUPA_PG_POOL_MAX === undefined
+			? {}
+			: { pgPoolMax: parsed.PUPA_PG_POOL_MAX }),
+		...(parsed.PUPA_PG_STREAM_POOL_MAX === undefined
+			? {}
+			: { pgStreamPoolMax: parsed.PUPA_PG_STREAM_POOL_MAX }),
+		...(parsed.PUPA_RECONCILE_INTERVAL_MS === undefined
+			? {}
+			: { reconcileIntervalMs: parsed.PUPA_RECONCILE_INTERVAL_MS }),
+		...(parsed.PUPA_SHUTDOWN_DRAIN_MS === undefined
+			? {}
+			: { shutdownDrainMs: parsed.PUPA_SHUTDOWN_DRAIN_MS }),
+		...(parsed.PUPA_SIGNUP_RATE_LIMIT === undefined
+			? {}
+			: { signupRateLimitPerHour: parsed.PUPA_SIGNUP_RATE_LIMIT }),
+		...(parsed.PUPA_TRUST_PROXY === undefined
+			? {}
+			: {
+					trustProxy:
+						parsed.PUPA_TRUST_PROXY === "true" ||
+						parsed.PUPA_TRUST_PROXY === "1",
+				}),
 	};
 }

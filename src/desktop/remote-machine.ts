@@ -494,22 +494,17 @@ export const serverSessionCookie = (
 ): string | undefined =>
 	value === undefined || value === "" ? undefined : `${sessionCookie}=${value}`;
 
-export const serverSessionInPartition = async (
-	partition: string,
+export const serverSession = (
+	{ cookies }: Electron.Session,
 	origin: string,
-): Promise<{
-	readCookie(): Promise<string | undefined>;
-	watch(refresh: () => void): () => void;
-}> => {
-	const { session } = await import("electron");
-	const cookies = session.fromPartition(partition).cookies;
+) => {
 	const url = `${origin}/`;
 	return {
 		readCookie: async () => {
 			const found = await cookies.get({ url, name: sessionCookie });
 			return serverSessionCookie(found[0]?.value);
 		},
-		watch: (refresh) => {
+		watch: (refresh: () => void) => {
 			const onChange = (_event: Electron.Event, cookie: Electron.Cookie) => {
 				if (cookie.name === sessionCookie) refresh();
 			};

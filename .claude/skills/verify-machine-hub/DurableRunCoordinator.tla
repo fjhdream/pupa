@@ -109,6 +109,8 @@ SettleEligible(epochArg, ifExpiredArg, reqUncancelled, reqNotReran) ==
   /\ (epochArg = -1 \/ rEpoch = epochArg \/ rEpoch = 0)
   /\ (
        ifExpiredArg = "none"
+       \/ (ifExpiredArg = "omitted" /\ rStatus \in {"leased", "waiting"} /\ rDispatched
+           /\ ~mRevoked /\ mConn = hbConn)
        \/ (ifExpiredArg = "lease" /\ rStatus = "leased" /\ rLeaseSet /\ rLeaseExpired)
        \/ (ifExpiredArg = "grace" /\ rStatus \in {"waiting", "queued"} /\ rGraceSet /\ rGraceExpired)
        \/ (ifExpiredArg = "settling" /\ rStatus = "settling"
@@ -330,7 +332,7 @@ AdoptStarted ==
   /\ rReranPending' = FALSE
   /\ rFullRestarts' = 0
   /\ roomStatus' = "waiting"
-  /\ dispatchCredit' = 0  \* 1 copy already dispatched before restart
+  /\ UNCHANGED dispatchCredit  \* Epoch-zero adoption has no durable dispatch record.
   /\ violation' = "none"
   /\ UNCHANGED <<
        mMode, nextConn, mRevoked, mConn, mProg, mFresh, openPullConn,
@@ -343,7 +345,7 @@ AdoptStarted ==
      >>
 
 \* ---------------------------------------------------------------------------
-\* 2. Pull-consumer heartbeats & registrations (durable-runs.ts:2201-2506, store.ts:2780-2855)
+\* 2. Pull-consumer heartbeats & registrations (durable-runs.ts:heartbeatMachine, store.ts:heartbeatMachine)
 \* ---------------------------------------------------------------------------
 
 CanCarryOver(prevState) ==
@@ -377,7 +379,8 @@ PullRegisterBegin ==
                   ELSE IF rCancelReq THEN "omit_cancel"
                   ELSE IF rGraceSet /\ rGraceExpired THEN "omit_expire"
                   ELSE IF rStarted /\ rHolder /= c /\ rStatus /= "settling" THEN
-                    IF ~rGraceSet /\ ~hadPriorGrace THEN "omit_expire_unbounded"
+                    IF rDispatched THEN "omit_drop"
+                    ELSE IF ~rGraceSet /\ ~hadPriorGrace THEN "omit_expire_unbounded"
                     ELSE "omit_rerun"
                   ELSE "none"
             IN
@@ -414,7 +417,7 @@ PullRegisterBegin ==
      >>
 
 \* Non-register heartbeat or program report from an existing pull-consumer connection c
-\* (heartbeatMachine with register = false, durable-runs.ts:2201-2506, store.ts:2800-2860)
+\* (heartbeatMachine with register = false)
 \* Rejects any !register heartbeat when connection_id /= c.
 PullHeartbeatBegin(c) ==
   /\ mMode = "pull"
@@ -425,9 +428,10 @@ PullHeartbeatBegin(c) ==
   /\ mConn = c
   /\ LET hadPriorGrace == mGraceActive
      IN
-       \E progArg \in (IF mProg = "none" THEN {"none", "ready", "not_ready"} ELSE {"none"}) :
-         LET rep == connHasJob[c]
-             repEp == connJobEpoch[c]
+       \* The client can omit a dispatched job after the reporting deadline.
+       \E progArg \in (IF mProg = "none" THEN {"none", "ready", "not_ready"} ELSE {"none"}),
+          rep \in (IF rDispatched THEN {connHasJob[c], "none"} ELSE {connHasJob[c]}) :
+         LET repEp == IF rep = "none" THEN 0 ELSE connJobEpoch[c]
              nextHbPhase ==
                IF rStatus \in {"none", "finished"} THEN "none"
                ELSE IF rep = "alive" THEN "alive"
@@ -438,7 +442,8 @@ PullHeartbeatBegin(c) ==
                  IF rCancelReq THEN "omit_cancel"
                  ELSE IF rGraceSet /\ rGraceExpired THEN "omit_expire"
                  ELSE IF rStarted /\ rHolder /= c /\ rStatus /= "settling" THEN
-                   IF ~rGraceSet /\ ~hadPriorGrace THEN "omit_expire_unbounded"
+                   IF rDispatched THEN "omit_drop"
+                   ELSE IF ~rGraceSet /\ ~hadPriorGrace THEN "omit_expire_unbounded"
                    ELSE "omit_rerun"
                  ELSE "none"
                ELSE "none"
@@ -475,7 +480,7 @@ PullHeartbeatBegin(c) ==
      >>
 
 \* Second half of heartbeatMachine / claimLegacyHeld / reportLegacyPrograms
-\* (durable-runs.ts:2245-2489, 2977-3056, 3073-3160)
+\* (durable-runs.ts:failMissingDispatch, store.ts:settleDurableRun and renewDurableRunLease)
 HeartbeatApply ==
   /\ hbPhase \notin {"none", "alive_append_resumed"}
   /\ LET connOwned == (~mRevoked /\ mConn = hbConn)
@@ -556,24 +561,10 @@ HeartbeatApply ==
                           rDispatched, connClaimed, dispatchCredit>>
        ELSE IF hbPhase = "omit_drop" THEN
          /\ ClearHb
-         /\ IF rFullRestarts > 0 THEN
-              /\ ApplyFailureOrAbort("failed_disconnected", hbEpoch, "none")
-              /\ UNCHANGED <<rHolder, rStarted, rDispatched, dispatchCredit>>
-            ELSE IF rStatus = "leased" /\ rEpoch = hbEpoch /\ rHolder = hbConn /\ rFullRestarts = 0 THEN
-              /\ violation' = "none"
-              /\ rStatus' = "queued"
-              /\ rHolder' = 0
-              /\ rLeaseSet' = FALSE
-              /\ rLeaseExpired' = FALSE
-              /\ rStarted' = FALSE
-              /\ rDispatched' = FALSE
-              /\ dispatchCredit' = IF dispatchCredit < 1 THEN dispatchCredit + 1 ELSE 1
-              /\ UNCHANGED <<roomStatus, roomOutcome>>
-            ELSE
-              /\ violation' = "none"
-              /\ UNCHANGED <<rStatus, rHolder, rLeaseSet, rLeaseExpired, rStarted, rDispatched,
-                             roomStatus, roomOutcome, dispatchCredit>>
-         /\ UNCHANGED <<rGraceSet, rGraceExpired, rStaleGrace, rReranPending, connClaimed>>
+         /\ ApplyFailureOrAbortWithViol("failed_disconnected", hbEpoch, "omitted",
+                                      IF connOwned THEN "none" ELSE "zombie_write")
+         /\ UNCHANGED <<rHolder, rGraceSet, rGraceExpired, rStaleGrace, rReranPending, rStarted,
+                        rDispatched, connClaimed, dispatchCredit>>
        ELSE IF hbPhase = "omit_cancel" THEN
          /\ ClearHb
          /\ ApplySettle("cancelled", -1, "none", FALSE, FALSE, "none")
@@ -596,10 +587,10 @@ HeartbeatApply ==
          /\ UNCHANGED <<rHolder, rGraceSet, rGraceExpired, rStaleGrace, rReranPending, rStarted,
                         rDispatched, connClaimed, dispatchCredit>>
        ELSE
-         \* hbPhase = "omit_rerun" (durable-runs.ts:3093-3104, 3987-3998)
+         \* Only an undispatched run can be made available on the replacement connection.
          /\ ClearHb
          /\ violation' = "none"
-         /\ IF connOwned /\ epochMatch THEN
+         /\ IF connOwned /\ epochMatch /\ ~rDispatched THEN
               /\ rStatus' = "waiting"
               /\ rHolder' = hbConn
               /\ rLeaseSet' = FALSE
@@ -607,9 +598,7 @@ HeartbeatApply ==
               /\ rReranPending' = TRUE
               /\ rGraceSet' = TRUE
               /\ rGraceExpired' = (IF rGraceSet THEN rGraceExpired ELSE FALSE)
-              /\ dispatchCredit' =
-                   IF ~rReranPending /\ dispatchCredit < 1 THEN dispatchCredit + 1
-                   ELSE dispatchCredit
+              /\ UNCHANGED dispatchCredit
             ELSE
               UNCHANGED <<rStatus, rHolder, rLeaseSet, rLeaseExpired, rReranPending,
                           rGraceSet, rGraceExpired, dispatchCredit>>
@@ -723,7 +712,7 @@ LegacyReportProgramsBegin(c) ==
              ELSE IF rCancelReq THEN "omit_cancel"
              ELSE IF rHolder /= c /\ rGraceSet /\ rGraceExpired THEN "omit_expire"
              ELSE IF rStarted /\ rHolder /= c /\ rStatus /= "settling" THEN
-               IF rGraceSet /\ rGraceExpired THEN "omit_expire_unbounded"
+               IF rDispatched THEN "omit_drop"
                ELSE "omit_rerun"
              ELSE "none"
        IN /\ (nextHbPhase = "none" \/ ActiveInflight < MaxInflight)
@@ -820,6 +809,7 @@ PullClaim(c) ==
      ELSE
        /\ mProg = "ready"
        /\ ~rCancelReq
+       /\ ~rDispatched
        /\ (rStatus = "queued" \/ (rStatus = "waiting" /\ (rReranPending \/ ~rStarted)))
        /\ (~rGraceSet \/ ~rGraceExpired)
        /\ rEpoch < MaxEpoch
@@ -896,7 +886,7 @@ PullBuildStart ==
          /\ IF rCancelReq THEN
               /\ ApplySettle("cancelled", -1, "none", FALSE, FALSE, "none")
               /\ UNCHANGED <<rHolder, rGraceSet, rGraceExpired, rStarted, rDispatched, rReranPending>>
-            ELSE IF rStatus = "leased" /\ rHolder = pullConn /\ rEpoch = pullEpoch THEN
+            ELSE IF rStatus = "leased" /\ rHolder = pullConn /\ rEpoch = pullEpoch /\ ~rDispatched THEN
               /\ violation' = "none"
               /\ IF ~pullWasStarted THEN
                    /\ rStatus' = "queued"
@@ -1689,7 +1679,7 @@ ReconcileApply ==
      >>
 
 \* ---------------------------------------------------------------------------
-\* 8. User cancel and revoke (durable-runs.ts:2656-2726, 3590-3606)
+\* 8. User cancel and revoke (durable-runs.ts:cancelRun and revokeMachine)
 \* ---------------------------------------------------------------------------
 
 CancelRunBegin ==
@@ -1755,8 +1745,8 @@ CancelRunSettle ==
        fullRestarts
      >>
 
-\* DELETE /api/machines/:id or POST /api/users/:id/revoke-machines -> store.revokeMachine + coordinator.revokeMachine
-\* (routes/machines.ts:185-189, routes/users.ts:116-124, durable-runs.ts:3590-3606)
+\* DELETE /api/machines/:id -> store.revokeMachine + coordinator.revokeMachine
+\* (routes/machines.ts:153-162, durable-runs.ts:3646)
 RevokeMachine ==
   /\ rStatus /= "finished"
   /\ ~mRevoked
@@ -1829,13 +1819,15 @@ ValidLeaseOwnership ==
   /\ (rStatus = "leased" => (rHolder \in Conns /\ rLeaseSet))
   /\ violation /= "stale_disconnect"
 
-\* 2. A run is dispatched at most once unless rerun/drop-release was authorized,
+\* 2. A durable run is dispatched at most once, even if a client omits it
+\*    (src/server/modules/runs/rerun-stop.test.ts and src/server/distributed-regressions.test.ts),
 \*    a started run is fully restarted from scratch at most once (PR #84:
 \*    d5b88a3, 9e40cd4, src/server/full-restart.ts, rerun-stop.test.ts),
 \*    never resent to a claiming connection, and never dispatched after cancel
 \*    or revoke.
 NoDuplicateOrUnauthorizedDispatch ==
   /\ dispatchCredit >= 0
+  /\ (rDispatched => (dispatchCredit = 0 /\ ~rReranPending))
   /\ fullRestarts <= 1
   /\ violation \notin {"dup_dispatch", "repeated_full_restart", "claimed_resent", "dispatched_cancelled", "dispatched_stopped"}
 

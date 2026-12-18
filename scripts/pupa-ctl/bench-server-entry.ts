@@ -93,11 +93,9 @@ let server: Awaited<ReturnType<typeof startServer>>;
 try {
 	server = await startServer({
 		dataDir,
-		mode: {
-			databaseUrl,
-			host: "127.0.0.1",
-			publicUrl: undefined,
-		},
+		databaseUrl,
+		host: "127.0.0.1",
+		publicUrl: undefined,
 		port,
 		runners: benchRunners({ steps, intervalMs }),
 		web: { root: webRoot },

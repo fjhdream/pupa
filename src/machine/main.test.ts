@@ -126,3 +126,20 @@ test("machine --help documents --dir and --mount flags", () => {
 	assert.match(help.stdout, /PUPA_MACHINE_MOUNTS/);
 	assert.match(help.stdout, /machine-workspaces/);
 });
+
+test("machine validates the server before reading credentials and prints only its origin", () => {
+	const result = runCli([
+		"--dry-run",
+		"--server",
+		"https://pupa.example.org/?token=secret",
+	]);
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(JSON.parse(result.stdout).server, "https://pupa.example.org");
+	assert.doesNotMatch(result.stdout + result.stderr, /secret/);
+	for (const url of ["ftp://host", "https://name:secret@host"]) {
+		const invalid = runCli(["--server", url]);
+		assert.equal(invalid.status, 1);
+		assert.match(invalid.stderr, /machine\.invalid_settings/);
+		assert.doesNotMatch(invalid.stdout + invalid.stderr, /secret/);
+	}
+});

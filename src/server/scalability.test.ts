@@ -47,7 +47,7 @@ import {
 	tempDir,
 } from "./testing.ts";
 
-test("GET /healthz bypasses Host guard, rejects Funnel, and reports 503 while draining", async (t) => {
+test("GET /healthz bypasses Host guard and reports 503 while draining", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
 
@@ -56,12 +56,6 @@ test("GET /healthz bypasses Host guard, rejects Funnel, and reports 503 while dr
 	);
 	assert.equal(okRes.status, 200);
 	assert.deepEqual(await okRes.json(), { ok: true, status: "ok" });
-
-	const funnelRes = await pupa.app.request(
-		"http://healthcheck.railway.app/healthz",
-		{ headers: { "tailscale-funnel-request": "?1" } },
-	);
-	assert.equal(funnelRes.status, 403);
 
 	pupa.beginDrain();
 	const drainingRes = await pupa.app.request(
@@ -88,12 +82,10 @@ test("startServer drains an in-flight HTTP request before closing", async () => 
 		dataDir: tempDir(),
 		runners: { "claude-code": createScriptedRunner() },
 		log: quietLog,
-		mode: {
-			databaseUrl,
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			shutdownDrainMs: 2_000,
-		},
+		databaseUrl,
+		host: "127.0.0.1",
+		publicUrl: undefined,
+		shutdownDrainMs: 2_000,
 		wrapFetch: (inner) => async (request, env) => {
 			if (new URL(request.url).pathname === "/__slow_test") {
 				enterSlow();
@@ -237,14 +229,14 @@ test("maintenance pruning deletes expired sessions and expired rate limits while
 test("signup and team creation rate limits coordinate across replicas and resist X-Forwarded-For spoofing", async (t) => {
 	const databaseUrl = await createTestDatabase();
 
-	const sharedMode = {
+	const sharedOptions = {
 		host: "0.0.0.0",
 		publicUrl: new URL("https://app.pupa.example"),
 		signupRateLimitPerHour: 2,
 		trustProxy: true,
 	};
-	const replicaA = await startPupa({ databaseUrl, mode: sharedMode });
-	const replicaB = await startPupa({ databaseUrl, mode: sharedMode });
+	const replicaA = await startPupa({ databaseUrl, ...sharedOptions });
+	const replicaB = await startPupa({ databaseUrl, ...sharedOptions });
 	t.after(async () => {
 		await replicaA.close();
 		await replicaB.close();
@@ -322,16 +314,14 @@ test("direct S3 transfer works end-to-end for web artifacts and machine workspac
 	t.after(() => s3.close());
 
 	const pupa = await startPupa({
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			s3: {
-				endpoint: s3.endpoint,
-				bucket: s3.bucket,
-				region: s3.region,
-				accessKeyId: s3.accessKeyId,
-				secretAccessKey: s3.secretAccessKey,
-			},
+		host: "127.0.0.1",
+		publicUrl: undefined,
+		s3: {
+			endpoint: s3.endpoint,
+			bucket: s3.bucket,
+			region: s3.region,
+			accessKeyId: s3.accessKeyId,
+			secretAccessKey: s3.secretAccessKey,
 		},
 	});
 	t.after(() => pupa.close());
@@ -386,19 +376,19 @@ test("direct S3 transfer works end-to-end for web artifacts and machine workspac
 		assert.equal(uploaded.artifact.source.sha256, expectedSha);
 	}
 
-	// 2. Contract 4.2.0 download redirects 307 to presigned S3 URL; contract 4.1.0 streams bytes.
-	const dlV41 = await ana.client.get(
+	// 2. Web downloads redirect to a presigned S3 URL.
+	const download = await ana.client.get(
 		paths.downloadArtifact(delivery.id, uploaded.artifact.id),
 	);
-	assert.equal(dlV41.status, 307);
-	const redirectUrl = dlV41.headers.get("location");
+	assert.equal(download.status, 307);
+	const redirectUrl = download.headers.get("location");
 	assert.ok(redirectUrl);
 	assert.ok(redirectUrl.startsWith(s3.endpoint));
 	const directGet = await fetch(redirectUrl);
 	assert.equal(directGet.status, 200);
 	assert.deepEqual(Buffer.from(await directGet.arrayBuffer()), bytes);
 
-	const dlV40 = await pupa.app.request(
+	const outdated = await pupa.app.request(
 		`http://127.0.0.1${paths.downloadArtifact(delivery.id, uploaded.artifact.id)}`,
 		{
 			headers: {
@@ -407,8 +397,7 @@ test("direct S3 transfer works end-to-end for web artifacts and machine workspac
 			},
 		},
 	);
-	assert.equal(dlV40.status, 200);
-	assert.deepEqual(Buffer.from(await dlV40.arrayBuffer()), bytes);
+	assert.equal(outdated.status, 426);
 
 	// 3. Machine direct workspace blob push, pull, outbox publish, and room artifact staging.
 	const { machine, token } = await createMachine(ana.client);
@@ -571,12 +560,10 @@ test("direct deployments without PUPA_TRUST_PROXY ignore forged X-Forwarded-For 
 		dataDir: tempDir(),
 		runners: { "claude-code": createScriptedRunner() },
 		log: quietLog,
-		mode: {
-			databaseUrl,
-			host: "127.0.0.1",
-			publicUrl: new URL("http://127.0.0.1:8787"),
-			signupRateLimitPerHour: 1,
-		},
+		databaseUrl,
+		host: "127.0.0.1",
+		publicUrl: new URL("http://127.0.0.1:8787"),
+		signupRateLimitPerHour: 1,
 	});
 	t.after(() => server.close());
 

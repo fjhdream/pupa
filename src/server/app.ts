@@ -41,18 +41,12 @@ import {
 	runWithRequestTrace,
 } from "../runtime/diagnostics/index.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
-import { evaluateTailnetUrlPolicy } from "../runtime/loopback.ts";
 import type { Runners } from "../runtime/runner.ts";
-import type { ServerExposure } from "../runtime/tailscale/index.ts";
 import { type Callers, callersOver } from "./callers.ts";
-import {
-	createLocalEventStream,
-	createPostgresEventStream,
-	type EventStream,
-} from "./event-stream.ts";
+import type { ServerConfig } from "./config.ts";
+import { createPostgresEventStream, type EventStream } from "./event-stream.ts";
 import { createGuard, isMachinePath } from "./guard.ts";
 import { fail, notFound } from "./http.ts";
-import type { ServerMode } from "./mode.ts";
 import {
 	accountRoutes,
 	BusyError,
@@ -127,10 +121,8 @@ const defaultLimits: Limits = {
 	stagingTtlMs: 24 * 60 * 60 * 1000,
 };
 
-export type AppOptions = {
-	dataDir: string;
+export type AppOptions = ServerConfig & {
 	runners: Runners;
-	mode: ServerMode;
 	log?: Logger;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
@@ -138,8 +130,6 @@ export type AppOptions = {
 	web?: { root: string };
 	deliveryInvitesAdmitGuests?: boolean;
 	deliveryInviteSignupJoinsOrg?: boolean;
-	sharedStore?: Store;
-	exposure?: ServerExposure;
 };
 
 export type PupaApp = {
@@ -148,7 +138,7 @@ export type PupaApp = {
 	coordinator: DurableRunCoordinator;
 	objectStore: ObjectStore;
 	readonly diagnostics: ServerDiagnostics;
-	listen: { host: string; publicUrl: URL | undefined };
+	store: Store;
 	beginDrain(): void;
 	close(): Promise<void>;
 };
@@ -185,7 +175,6 @@ type Served = {
 	store: Store;
 	eventStream: EventStream;
 	objectStore: ObjectStore;
-	listen: PupaApp["listen"];
 };
 
 const closingOnFailure = async (
@@ -201,56 +190,44 @@ const closingOnFailure = async (
 };
 
 const serve = async (
-	mode: ServerMode,
 	{
+		databaseUrl,
+		publicUrl,
 		dataDir,
-		limits,
-		log,
-		sharedStore,
-		exposure,
-	}: {
-		dataDir: string;
-		limits: Limits;
-		log: Logger;
-		sharedStore: Store | undefined;
-		exposure: ServerExposure | undefined;
-	},
+		s3,
+		pgPoolMax,
+		pgStreamPoolMax,
+	}: ServerConfig,
+	limits: Limits,
+	log: Logger,
 ): Promise<Served> => {
-	const effectiveHost = exposure?.bindHost ?? mode.host;
-	const effectivePublicUrl = exposure?.publicUrl ?? mode.publicUrl;
-	const store =
-		sharedStore ??
-		(await openPostgresStore(mode.databaseUrl, { poolMax: mode.pgPoolMax }));
+	const store = await openPostgresStore(databaseUrl, { poolMax: pgPoolMax });
 	return closingOnFailure(store, async () => {
-		const eventStream =
-			sharedStore === undefined
-				? await createPostgresEventStream({
-						databaseUrl: mode.databaseUrl,
-						store,
-						log,
-						publisherPoolMax: mode.pgStreamPoolMax,
-					})
-				: createLocalEventStream({ store });
+		const eventStream = await createPostgresEventStream({
+			databaseUrl,
+			store,
+			log,
+			publisherPoolMax: pgStreamPoolMax,
+		});
 		let objectStore: ObjectStore | undefined;
 		try {
 			objectStore =
-				mode.s3 === undefined
+				s3 === undefined
 					? createDirectoryObjectStore({
 							dataDir,
 							stagingTtlMs: limits.stagingTtlMs,
-							publicBaseUrl: effectivePublicUrl?.href,
+							publicBaseUrl: publicUrl?.href,
 						})
 					: await createS3ObjectStore({
-							...mode.s3,
+							...s3,
 							dataDir,
-							...(effectivePublicUrl === undefined
+							...(publicUrl === undefined
 								? {}
-								: { allowedOrigins: [effectivePublicUrl.origin] }),
+								: { allowedOrigins: [publicUrl.origin] }),
 						});
 			return {
 				eventStream,
 				objectStore,
-				listen: { host: effectiveHost, publicUrl: effectivePublicUrl },
 			};
 		} catch (error) {
 			await objectStore?.close();
@@ -265,16 +242,9 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 	const limits = { ...defaultLimits, ...options.limits };
 	mkdirSync(options.dataDir, { recursive: true });
 	const passwords = options.passwords ?? createPasswords(limits.hashing);
-	const exposure = options.exposure ?? options.mode.exposure;
-	const served = await serve(options.mode, {
-		dataDir: options.dataDir,
-		limits,
-		log,
-		sharedStore: options.sharedStore,
-		exposure,
-	});
+	const served = await serve(options, limits, log);
 	try {
-		return await build(options, log, limits, passwords, served, exposure);
+		return await build(options, log, limits, passwords, served);
 	} catch (error) {
 		await served.objectStore.close();
 		await served.eventStream.close();
@@ -289,10 +259,9 @@ const build = async (
 	limits: Limits,
 	passwords: Passwords,
 	served: Served,
-	exposure: ServerExposure | undefined,
 ): Promise<PupaApp> => {
 	const { store, eventStream, objectStore } = served;
-	const role = options.mode.role ?? "all";
+	const role = options.role ?? "all";
 	let coordinatorRef: DurableRunCoordinator | undefined;
 	const rooms = await openRooms({
 		dataDir: options.dataDir,
@@ -318,37 +287,21 @@ const build = async (
 		role,
 		graceMs: limits.disconnectGraceMs,
 		heartbeatMs: limits.heartbeatMs,
-		reconcileIntervalMs: options.mode.reconcileIntervalMs,
+		reconcileIntervalMs: options.reconcileIntervalMs,
 	});
 	coordinatorRef = coordinator;
 	await coordinator.ready();
 	const closing = new AbortController();
-	if (served.listen.publicUrl !== undefined) {
-		const urlPolicy = evaluateTailnetUrlPolicy(served.listen.publicUrl, {
-			allowTailnetHttp: true,
-		});
-		if (urlPolicy.allowed && urlPolicy.wireguardOnlyHttp) {
-			log.warn("server.tailnet_http_without_tls", {
-				url: served.listen.publicUrl.origin,
-				hint: "Serving Pupa over plain HTTP on the Tailnet without TLS. Session cookies omit the Secure attribute; enable MagicDNS HTTPS for production.",
-			});
-		}
-	}
-	const guard = createGuard(
-		served.listen.publicUrl,
-		exposure === undefined
-			? undefined
-			: { allowedHosts: exposure.allowedHosts },
-	);
+	const guard = createGuard(options.publicUrl);
 	const sessions = createSessions({
 		store,
-		secure: served.listen.publicUrl?.protocol === "https:",
+		secure: options.publicUrl?.protocol === "https:",
 		eventStream,
 	});
-	const serverAgents = options.mode.serverAgents ?? role !== "control";
+	const serverAgents = options.serverAgents ?? role !== "control";
 	const signupRateLimitPerHour =
-		options.mode.signupRateLimitPerHour ??
-		(served.listen.publicUrl !== undefined ? 20 : 0);
+		options.signupRateLimitPerHour ??
+		(options.publicUrl !== undefined ? 20 : 0);
 	const services: Services = {
 		store,
 		rooms,
@@ -364,12 +317,12 @@ const build = async (
 		signupRateLimit: createSignupRateLimiter({
 			store,
 			maxPerHour: signupRateLimitPerHour,
-			trustProxyHeaders: options.mode.trustProxy === true,
+			trustProxyHeaders: options.trustProxy === true,
 		}),
 		heartbeatMs: limits.heartbeatMs,
 		log,
 		closing: closing.signal,
-		callers: callersOver(store, options.mode.orgSignup !== false, serverAgents),
+		callers: callersOver(store, options.orgSignup !== false, serverAgents),
 		serverAgents,
 		deliveryInvitesAdmitGuests:
 			options.deliveryInvitesAdmitGuests ?? deliveryInvitesAdmitGuests,
@@ -539,15 +492,6 @@ const build = async (
 	});
 
 	app.get("/healthz", async (c) => {
-		const funnelHeader = c.req.header("tailscale-funnel-request");
-		if (funnelHeader !== undefined && funnelHeader.trim() !== "") {
-			return fail(
-				c,
-				403,
-				"forbidden_origin",
-				"Requests arriving via Tailscale Funnel are forbidden.",
-			);
-		}
 		c.header("Cache-Control", "no-store");
 		if (closing.signal.aborted) {
 			return c.json({ ok: false, status: "draining" }, 503);
@@ -580,7 +524,6 @@ const build = async (
 			host: c.req.header("host") ?? new URL(c.req.url).host,
 			origin: c.req.header("origin"),
 			contentType: c.req.header("content-type"),
-			funnelHeader: c.req.header("tailscale-funnel-request"),
 		});
 		if (rejection !== null) {
 			return fail(c, rejection.status, rejection.code, rejection.message);
@@ -703,16 +646,12 @@ const build = async (
 		...services,
 		dataDir: options.dataDir,
 		runsServerWorkspaces: role === "all" || role === "worker",
-		peerIdentityResolver: exposure?.peerIdentityResolver,
-		onMachineFence: (record) => diagnostics.recordMachineFence(record),
 		onSyncFailure: (record) => diagnostics.recordWorkspaceSyncFailure(record),
 	});
 	orgRoutes(app, services);
 	machineRoutes(app, {
 		...services,
 		dataDir: options.dataDir,
-		peerIdentityResolver: exposure?.peerIdentityResolver,
-		onFence: (record) => diagnostics.recordMachineFence(record),
 	});
 	app.all("/api/*", notFound);
 
@@ -744,7 +683,7 @@ const build = async (
 		coordinator,
 		objectStore,
 		diagnostics,
-		listen: served.listen,
+		store,
 		beginDrain: () => {
 			closing.abort();
 		},

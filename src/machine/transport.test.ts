@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
@@ -7,7 +6,6 @@ import net from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { newId, type RunId } from "../../packages/contract/src/ids.ts";
 import {
 	type MachineHeartbeatRequest,
@@ -24,10 +22,6 @@ import {
 } from "../../packages/contract/src/workspaces.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
-import type {
-	TailscalePathProbe,
-	TailscalePathState,
-} from "../runtime/tailscale/index.ts";
 import { executionWorkspace } from "../runtime/workspace.ts";
 import {
 	addAgent,
@@ -51,7 +45,7 @@ import {
 	refuseOnServer,
 	waitUntil,
 } from "./machine-test-helpers.ts";
-import { MachineInvalidServerUrlError, runMachine } from "./run-machine.ts";
+import { runMachine } from "./run-machine.ts";
 import {
 	createFetchMachineTransport,
 	createPooledMachineTransport,
@@ -62,12 +56,10 @@ import {
 } from "./transport.ts";
 import { classifyMachineSyncError, pullRemoteDesk } from "./workspace-sync.ts";
 
-const machineEntry = fileURLToPath(new URL("./main.ts", import.meta.url));
-
 const sha256Of = (value: string | Uint8Array): Sha256 =>
 	Sha256.parse(createHash("sha256").update(value).digest("hex"));
 
-type DerpImpairment = Readonly<{
+type Impairment = Readonly<{
 	rttMs: number;
 	jitterMs: number;
 	mtuBytes: number;
@@ -89,7 +81,7 @@ const createFaultTcpProxy = async (targetPort: number) => {
 	let nextId = 0;
 	let totalConnections = 0;
 	let blackholeActive = false;
-	let impairment: DerpImpairment | undefined;
+	let impairment: Impairment | undefined;
 	let nextFreezeBodyAfterBytes: number | undefined;
 	const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -255,7 +247,7 @@ const createFaultTcpProxy = async (targetPort: number) => {
 		freezeNextResponseAfterBytes: (bytes: number) => {
 			nextFreezeBodyAfterBytes = bytes;
 		},
-		setDerpImpairment: (next: DerpImpairment | undefined) => {
+		setImpairment: (next: Impairment | undefined) => {
 			impairment = next;
 		},
 		close: async () => {
@@ -754,7 +746,7 @@ test("half-open zombie keep-alive sockets trigger pool eviction on first timeout
 	);
 });
 
-test("direct <-> DERP path switch (220ms RTT + jitter + 1280B MTU chunking) causes zero false timeouts and delivers multi-MTU payloads", {
+test("variable latency and small TCP chunks do not cause false timeouts or duplicate jobs", {
 	timeout: 25_000,
 }, async (t) => {
 	const pupa = await startPupa({
@@ -776,27 +768,14 @@ test("direct <-> DERP path switch (220ms RTT + jitter + 1280B MTU chunking) caus
 
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
-	const created = await createMachine(ana.client, "DERP Switch Machine");
+	const created = await createMachine(ana.client, "Slow Link Machine");
 	const workspacesRoot = tempDir();
 	const diagnostics = createMachineDiagnostics({
 		mountCount: 0,
 		workspaceRoots: [workspacesRoot],
 	});
 
-	let pathState: TailscalePathState = {
-		kind: "direct",
-		isCustomDerp: false,
-		latencyMs: 8,
-		probedVia: "status",
-		observedAt: new Date().toISOString(),
-	};
-	const stubProbe: TailscalePathProbe = {
-		probe: async () => pathState,
-		current: () => pathState,
-		reset: () => {},
-	};
-
-	const largeReply = `DERP-PAYLOAD-${"A".repeat(12_000)}-END`;
+	const largeReply = `PAYLOAD-${"A".repeat(12_000)}-END`;
 	let runCount = 0;
 
 	running = runMachine({
@@ -807,12 +786,11 @@ test("direct <-> DERP path switch (220ms RTT + jitter + 1280B MTU chunking) caus
 			"claude-code": async (_req, emit) => {
 				runCount += 1;
 				emit({ kind: "note", text: `Step ${runCount}: ${"S".repeat(3_000)}` });
-				return { reply: runCount === 1 ? largeReply : "Back on direct!" };
+				return { reply: runCount === 1 ? largeReply : "Recovered!" };
 			},
 		},
 		log: quietLog,
 		diagnostics,
-		tailscaleProbe: stubProbe,
 		signal: stopping.signal,
 		probe: async () => readyReport(),
 		childrenDir: workspacesRoot,
@@ -827,7 +805,7 @@ test("direct <-> DERP path switch (220ms RTT + jitter + 1280B MTU chunking) caus
 			machine?.online === true &&
 			machine.programs["claude-code"].state === "ready"
 		);
-	}, "machine online over direct path");
+	}, "machine online");
 
 	await addAgent(ana.client, delivery.id, "claude", {
 		kind: "machine",
@@ -835,20 +813,8 @@ test("direct <-> DERP path switch (220ms RTT + jitter + 1280B MTU chunking) caus
 		acceptsRoomCommands: true,
 	});
 
-	// Switch live from Direct to DERP (220ms RTT + 40ms jitter + 1280B MTU chunking).
-	proxy.setDerpImpairment({ rttMs: 220, jitterMs: 40, mtuBytes: 1280 });
-	pathState = {
-		kind: "derp",
-		derpRegionId: 1,
-		derpRegionCode: "nyc",
-		isCustomDerp: false,
-		latencyMs: 220,
-		probedVia: "ping",
-		observedAt: new Date().toISOString(),
-	};
-	diagnostics.recordTransportPath(pathState);
-
-	await say(ana.client, delivery.id, "@claude send large payload over DERP");
+	proxy.setImpairment({ rttMs: 220, jitterMs: 40, mtuBytes: 1280 });
+	await say(ana.client, delivery.id, "@claude send large payload");
 	const firstEvents = await readEvents(
 		ana.client,
 		delivery.id,
@@ -860,21 +826,11 @@ test("direct <-> DERP path switch (220ms RTT + jitter + 1280B MTU chunking) caus
 		firstEvents.some(
 			(e) => e.kind === "message.posted" && e.message.body === largeReply,
 		),
-		"multi-MTU reply delivered intact over DERP",
+		"multi-MTU reply delivered intact",
 	);
 
-	// Switch back from DERP to Direct.
-	proxy.setDerpImpairment(undefined);
-	pathState = {
-		kind: "direct",
-		isCustomDerp: false,
-		latencyMs: 9,
-		probedVia: "status",
-		observedAt: new Date().toISOString(),
-	};
-	diagnostics.recordTransportPath(pathState);
-
-	await say(ana.client, delivery.id, "@claude confirm direct recovery");
+	proxy.setImpairment(undefined);
+	await say(ana.client, delivery.id, "@claude confirm recovery");
 	const secondEvents = await readEvents(
 		ana.client,
 		delivery.id,
@@ -889,24 +845,21 @@ test("direct <-> DERP path switch (220ms RTT + jitter + 1280B MTU chunking) caus
 			visibility: "silent",
 			faultClass: "system",
 			code: "heartbeat_expired",
-			surfaceMessage: "DERP switch check",
+			surfaceMessage: "Slow link check",
 			primarySlice: "machine_runs",
 		},
 	});
 	assert.equal(
 		snap.raw.slices.transport?.poolResetCount,
 		0,
-		"expected zero false timeouts across Direct <-> DERP switch",
+		"expected zero false timeouts during slowdown",
 	);
 	assert.equal(
 		snap.raw.slices.machine_runs?.reconnectCount,
 		0,
-		"expected continuous session across Direct <-> DERP switch",
+		"expected continuous session during slowdown",
 	);
-	assert.ok(
-		(snap.raw.slices.transport?.pathSwitchCount as number) >= 2,
-		"expected direct -> derp -> direct transitions recorded",
-	);
+	assert.equal(runCount, 2);
 });
 
 test("mid-stream blob sync interruption hits bodyIdleMs fast, evicts pool, retries cleanly with SHA-256 verification, and steady slow streams succeed", async (t) => {
@@ -1074,20 +1027,11 @@ test("true outage exceeding graceMs aborts held job cleanly, converges on server
 	const server = await listen(pupa.app);
 	const serverPort = Number(new URL(server.url).port);
 	const proxy = await createFaultTcpProxy(serverPort);
-	const transport = createPooledMachineTransport({
-		timeouts: {
-			heartbeat: { connectMs: 200, headersMs: 250, totalMs: 250 },
-			"heartbeat-retry": { connectMs: 200, headersMs: 250, totalMs: 250 },
-			pull: { connectMs: 200, headersMs: 400, totalMs: 450 },
-			hurry: { connectMs: 150, headersMs: 200, totalMs: 200 },
-		},
-	});
 	const stopping = new AbortController();
 	let running: Promise<void> | undefined;
 	t.after(async () => {
 		stopping.abort();
 		await running?.catch(() => {});
-		await transport.close();
 		await proxy.close();
 		server.close();
 		await pupa.close();
@@ -1132,7 +1076,6 @@ test("true outage exceeding graceMs aborts held job cleanly, converges on server
 		graceMs: 400,
 		retryDelaysMs: [5, 5],
 		probe: async () => readyReport(),
-		transport,
 		childrenDir: workspacesRoot,
 	});
 	running.catch(() => {});
@@ -1162,11 +1105,10 @@ test("true outage exceeding graceMs aborts held job cleanly, converges on server
 			firstAborted &&
 			lines.some((line) => line.includes("machine.grace_elapsed")),
 		"local grace elapsed and aborted held job",
-		5_000,
+		12_000,
 	);
 	await sleep(700);
 
-	// Network returns!
 	proxy.stopBlackhole({ keepOldSocketsFrozen: true });
 
 	const eventsAfterOutage = await readEvents(
@@ -1192,6 +1134,7 @@ test("true outage exceeding graceMs aborts held job cleanly, converges on server
 		);
 	}, "machine reconnected after true outage");
 
+	assert.equal(runCount, 1);
 	await say(ana.client, delivery.id, "@claude post-outage check");
 	const finalEvents = await readEvents(
 		ana.client,
@@ -1202,131 +1145,10 @@ test("true outage exceeding graceMs aborts held job cleanly, converges on server
 		outcomeOf(finalEvents, queuedRunIds(finalEvents)[1])?.kind,
 		"succeeded",
 	);
+	assert.equal(runCount, 2);
 });
 
-test("Tailnet HTTP policy enforcement rejects plain Tailnet HTTP and Quad100 by default and allows opt-in Tailnet HTTP with warning", async () => {
-	const token = MachineToken.parse(`pmt_${"t".repeat(43)}`);
-	const workspacesRoot = tempDir();
-
-	for (const url of [
-		"http://100.64.1.2:8787",
-		"http://node.tail1234.ts.net:8787",
-		"http://[fd7a:115c:a1e0::1]:8787",
-	]) {
-		await assert.rejects(
-			() =>
-				runMachine({
-					serverUrl: url,
-					token,
-					workspacesRoot,
-					runners: { "claude-code": createScriptedRunner() },
-					log: quietLog,
-					signal: AbortSignal.abort(),
-					childrenDir: workspacesRoot,
-				}),
-			(error: unknown) => {
-				assert.ok(error instanceof MachineInvalidServerUrlError);
-				assert.equal(error.reason, "tailnet_https_required");
-				return true;
-			},
-		);
-	}
-
-	for (const allowTailnetHttp of [false, true]) {
-		await assert.rejects(
-			() =>
-				runMachine({
-					serverUrl: "http://100.100.100.100:8787",
-					token,
-					workspacesRoot,
-					runners: { "claude-code": createScriptedRunner() },
-					log: quietLog,
-					signal: AbortSignal.abort(),
-					allowTailnetHttp,
-					childrenDir: workspacesRoot,
-				}),
-			(error: unknown) => {
-				assert.ok(error instanceof MachineInvalidServerUrlError);
-				assert.equal(error.reason, "quad100_forbidden");
-				return true;
-			},
-		);
-	}
-
-	const lines: string[] = [];
-	await runMachine({
-		serverUrl: "http://100.64.1.2:8787",
-		token,
-		workspacesRoot,
-		runners: { "claude-code": createScriptedRunner() },
-		log: createLogger((line) => lines.push(line)),
-		signal: AbortSignal.abort(),
-		allowTailnetHttp: true,
-		childrenDir: workspacesRoot,
-	});
-	assert.equal(lines.length, 1);
-	assert.match(lines[0] ?? "", /"event":"machine\.tailnet_http_without_tls"/);
-	assert.equal(lines[0]?.includes("machine.unencrypted_server"), false);
-
-	// CLI --dry-run enforcement & opt-in via flag and env var.
-	const runCli = (
-		args: readonly string[],
-		env?: Record<string, string | undefined>,
-	) => {
-		const inherited = Object.fromEntries(
-			Object.entries(process.env).filter(
-				([name]) => !name.startsWith("PUPA_") && name !== "INIT_CWD",
-			),
-		);
-		return spawnSync(process.execPath, [machineEntry, ...args], {
-			env: { ...inherited, ...env },
-			encoding: "utf8",
-		});
-	};
-
-	const refusedTailnet = runCli([
-		"--dry-run",
-		"--server",
-		"http://100.64.1.2:8787",
-	]);
-	assert.equal(refusedTailnet.status, 1);
-	assert.match(refusedTailnet.stderr, /machine\.invalid_settings/);
-
-	const refusedQuad100 = runCli([
-		"--dry-run",
-		"--server",
-		"http://100.100.100.100:8787",
-		"--allow-tailnet-http",
-	]);
-	assert.equal(refusedQuad100.status, 1);
-	assert.match(refusedQuad100.stderr, /machine\.invalid_settings/);
-
-	const allowedByFlag = runCli([
-		"--dry-run",
-		"--server",
-		"http://100.64.1.2:8787",
-		"--allow-tailnet-http",
-	]);
-	assert.equal(allowedByFlag.status, 0, allowedByFlag.stderr);
-	assert.equal(
-		(JSON.parse(allowedByFlag.stdout) as { allowTailnetHttp: boolean })
-			.allowTailnetHttp,
-		true,
-	);
-
-	const allowedByEnv = runCli(
-		["--dry-run", "--server", "http://100.64.1.2:8787"],
-		{ PUPA_TAILSCALE_ALLOW_HTTP: "1" },
-	);
-	assert.equal(allowedByEnv.status, 0, allowedByEnv.stderr);
-	assert.equal(
-		(JSON.parse(allowedByEnv.stdout) as { allowTailnetHttp: boolean })
-			.allowTailnetHttp,
-		true,
-	);
-});
-
-test("MachineTransport contract: defaults, custom createConnection hook, redirect error, streaming body/cancel, and fetch wrapper timeout", async (t) => {
+test("MachineTransport contract: defaults, redirect error, streaming body/cancel, and fetch wrapper timeout", async (t) => {
 	assert.deepEqual(defaultMachineTimeouts.heartbeat, {
 		connectMs: 2_500,
 		headersMs: 3_500,
@@ -1354,7 +1176,6 @@ test("MachineTransport contract: defaults, custom createConnection hook, redirec
 		totalMs: 60_000,
 	});
 
-	let customDialCalls = 0;
 	const backend = await listenHttp(async (req, res) => {
 		if (req.url === "/redirect") {
 			res.writeHead(307, { location: "/target" });
@@ -1387,28 +1208,18 @@ test("MachineTransport contract: defaults, custom createConnection hook, redirec
 		res.end("ok");
 	});
 
-	const transport = createPooledMachineTransport({
-		kind: "tailscale-http",
-		createConnection: (opts) => {
-			customDialCalls += 1;
-			return net.createConnection({
-				host: opts.host ?? "127.0.0.1",
-				port: Number(opts.port),
-			});
-		},
-	});
+	const transport = createPooledMachineTransport();
 	t.after(async () => {
 		await transport.close();
 		await backend.close();
 	});
 
-	assert.equal(transport.kind, "tailscale-http");
+	assert.equal(transport.kind, "http-pool");
 
-	// Custom createConnection hook + ReadableStream request body.
 	const streamBody = new ReadableStream<Uint8Array>({
 		start(controller) {
 			controller.enqueue(new TextEncoder().encode("hello "));
-			controller.enqueue(new TextEncoder().encode("tsnet-ready"));
+			controller.enqueue(new TextEncoder().encode("world"));
 			controller.close();
 		},
 	});
@@ -1418,8 +1229,7 @@ test("MachineTransport contract: defaults, custom createConnection hook, redirec
 		requestClass: "control-post",
 	});
 	assert.equal(echoRes.status, 200);
-	assert.equal(await echoRes.text(), "hello tsnet-ready");
-	assert.ok(customDialCalls >= 1);
+	assert.equal(await echoRes.text(), "hello world");
 
 	// Default redirect: "error" rejects 3xx with TypeError("Redirect is not allowed").
 	await assert.rejects(
@@ -1501,7 +1311,7 @@ test("createPooledMachineTransport connects cleanly to IPv6 literal server URLs"
 	const address = server.address();
 	assert.ok(address !== null && typeof address === "object");
 
-	const transport = createPooledMachineTransport({ kind: "tailscale-http" });
+	const transport = createPooledMachineTransport();
 	t.after(async () => {
 		await transport.close();
 		await new Promise<void>((resolve) => {

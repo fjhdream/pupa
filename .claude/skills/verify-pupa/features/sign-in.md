@@ -10,7 +10,7 @@ A person signs in to the server with an email and a password, works under that a
 - `auth-sign-out` ends the session, resets the client's account diagnostics, and returns to the sign-in form, which a reload keeps. While signing out is in flight, the button shows `正在退出…`; on failure, `账号菜单` stays open with `没能退出：<error>`.
 - `auth-session-ends` returns a page to the sign-in form on the same URL. Sidebar `退出登录` tells the other tabs of this browser at once (and signing in broadcasts sign-in too), so each tab updates on its own URL without a reload. A session ended without that broadcast, including by `request.post("/api/logout")`, also closes the room's event stream (and any `401 unauthenticated` API response or returning to a hidden tab re-checks the session), so an open room shows the form within a few seconds without any action.
 - `auth-signup` opens the `创建团队` form from the sign-in card (`团队名称`, `邮箱`, `名字`, `密码`, submit `创建团队并进入`), which creates the account and its team and opens `/o/<team id>`. Its `登录` link returns to the sign-in form. See [Teams and orgs](./teams.md) for the team itself.
-- `auth-unreachable` shows `连不上 Pupa` with `重试` and `复制诊断信息` when `GET /api/session` fails to load. `重试` loads it again.
+- `auth-unreachable` shows `连不上 Pupa` with `重试` and `复制诊断信息` when `GET /api/session` fails or times out after 10 seconds. `重试` loads it again.
 
 ## How to get to it (user POV)
 

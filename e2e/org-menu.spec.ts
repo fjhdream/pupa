@@ -120,12 +120,10 @@ test.describe("team menu when sign-up is closed", () => {
 
 		const seedServer = await startServer({
 			dataDir,
-			mode: {
-				databaseUrl,
-				host: "127.0.0.1",
-				publicUrl: undefined,
-				orgSignup: true,
-			},
+			databaseUrl,
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			orgSignup: true,
 			port: 0,
 			runners: scriptedRunners,
 			log: createLogger(() => {}),

@@ -113,7 +113,6 @@ export type WorkspacesStore = RoomsStore &
 		| "workspaceByMember"
 		| "durableRun"
 		| "machineByToken"
-		| "bindMachineTailscaleNodeIfUnbound"
 	>;
 
 export const workspacesStoreOver = (

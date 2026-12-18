@@ -20,7 +20,6 @@ import {
 	snapshotTrackedProcesses,
 } from "./bench-collect.ts";
 import {
-	type DesktopBenchMode,
 	type DesktopBenchResult,
 	type DesktopBenchScenario,
 	runDesktopBench,
@@ -50,7 +49,6 @@ import { findLeakedSecrets, sanitizeText } from "./sanitize.ts";
 import { repoRoot } from "./session.ts";
 
 type BenchTarget = "web" | "desktop" | "all" | "bundle";
-type DesktopModeFilter = "remote";
 
 type BenchConfig = {
 	target: BenchTarget;
@@ -58,7 +56,6 @@ type BenchConfig = {
 	rounds: number;
 	label: string;
 	outDir: string;
-	desktopModes: readonly DesktopBenchMode[];
 	webScenarios: readonly WebScenario[] | undefined;
 	desktopScenarios: readonly DesktopBenchScenario[] | undefined;
 	trace: boolean;
@@ -81,7 +78,6 @@ type RecordedArtifact = {
 class BenchInputError extends Error {}
 
 const VALID_TARGETS = new Set<BenchTarget>(["web", "desktop", "all", "bundle"]);
-const VALID_MODES = new Set<DesktopModeFilter>(["remote"]);
 const VALID_SCENARIOS = new Set<WebScenario>(["cold", "stream", "switch"]);
 const DESKTOP_SCENARIOS = new Set<DesktopBenchScenario>(["cold", "stream"]);
 
@@ -148,14 +144,6 @@ const parseTarget = (args: readonly string[]): BenchTarget => {
 		);
 	}
 	return raw as BenchTarget;
-};
-
-const parseModeFilter = (flags: Flags): readonly DesktopBenchMode[] => {
-	const raw = stringFlag(flags, "mode") ?? "remote";
-	if (!VALID_MODES.has(raw as DesktopModeFilter)) {
-		throw new BenchInputError(`Invalid --mode "${raw}". Expected: remote.`);
-	}
-	return ["remote"];
 };
 
 const parseScenarios = (
@@ -252,7 +240,6 @@ const parseBenchConfig = (
 	const rounds = parseIntFlag(flags, "rounds", { min: 1 }) ?? 5;
 	const label = parseLabel(flags);
 	const outDir = parseOutDir(flags, label);
-	const desktopModes = parseModeFilter(flags);
 	const { webScenarios, desktopScenarios } = parseScenarios(flags, target);
 	const presetName = stringFlag(flags, "profile") ?? "standard";
 	const overrides: Partial<Omit<FixtureProfile, "name">> = {
@@ -285,7 +272,6 @@ const parseBenchConfig = (
 		rounds,
 		label,
 		outDir,
-		desktopModes,
 		webScenarios,
 		desktopScenarios,
 		trace: flags.trace === true,
@@ -540,7 +526,6 @@ export const runBenchCommand = async (
 				desktopResult = await runDesktopBench({
 					profile: config.profile,
 					rounds: config.rounds,
-					modes: config.desktopModes,
 					scenarios: config.desktopScenarios,
 					webRoot,
 					artifactsDir,

@@ -20,13 +20,6 @@ import {
 	type UploadedWorkspaceBlob,
 } from "../../../../../packages/contract/src/machine-api.ts";
 import {
-	compareVersions,
-	contractHeader,
-	contractQuery,
-	version,
-	versionOf,
-} from "../../../../../packages/contract/src/version.ts";
-import {
 	AcceptArtifactRequest,
 	type AcceptedArtifactResponse,
 	RequestWorkspaceSyncRequest,
@@ -48,7 +41,6 @@ import {
 	type WorkspaceManifest,
 } from "../../../../../packages/contract/src/workspaces.ts";
 import type { Logger } from "../../../../runtime/log.ts";
-import type { PeerIdentityResolver } from "../../../../runtime/tailscale/index.ts";
 import { executionWorkspace } from "../../../../runtime/workspace.ts";
 import type { EventStream } from "../../../event-stream.ts";
 import {
@@ -59,10 +51,7 @@ import {
 	refuse,
 	withBody,
 } from "../../../http.ts";
-import {
-	createMachineAuthenticator,
-	type MachineFenceEvent,
-} from "../../../machine-tailscale.ts";
+import { createMachineAuthenticator } from "../../../machine-auth.ts";
 import type { MachineRecord } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import type { ObjectStore } from "../../images/index.ts";
@@ -137,8 +126,6 @@ export const workspaceRoutes = (
 		dataDir,
 		log,
 		onSyncFailure,
-		peerIdentityResolver,
-		onMachineFence,
 		runsServerWorkspaces = true,
 	}: {
 		store: WorkspacesStore;
@@ -149,8 +136,6 @@ export const workspaceRoutes = (
 		dataDir: string;
 		log?: Logger;
 		onSyncFailure?: (record: WorkspaceSyncFailureRecord) => void;
-		peerIdentityResolver?: PeerIdentityResolver;
-		onMachineFence?: (event: MachineFenceEvent) => void;
 		runsServerWorkspaces?: boolean;
 	},
 ) => {
@@ -177,8 +162,6 @@ export const workspaceRoutes = (
 		});
 	};
 
-	const artifactRedirectAt = version("4.2.0");
-
 	const downloadArtifact = async (
 		c: Context,
 		deliveryId: DeliveryId,
@@ -203,12 +186,7 @@ export const workspaceRoutes = (
 		});
 	};
 
-	const authenticatedMachine = createMachineAuthenticator({
-		store,
-		peerIdentityResolver,
-		log,
-		onFence: onMachineFence,
-	});
+	const authenticatedMachine = createMachineAuthenticator(store);
 
 	const ownedWorkspace = (
 		handler: (
@@ -274,12 +252,7 @@ export const workspaceRoutes = (
 	mount(
 		app,
 		webApi.downloadArtifact,
-		readSeated((c, { delivery }) => {
-			const sent = c.req.header(contractHeader) ?? c.req.query(contractQuery);
-			const allowRedirect =
-				compareVersions(versionOf(sent), artifactRedirectAt) >= 0;
-			return downloadArtifact(c, delivery.id, allowRedirect);
-		}),
+		readSeated((c, { delivery }) => downloadArtifact(c, delivery.id, true)),
 	);
 
 	mountPromoteImageRoute(app, { store, objectStore, dataDir, seated });

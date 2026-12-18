@@ -233,7 +233,7 @@ test("exported HTTP spans redact live invitation tokens and directory object-tra
 		'import { startServer } from "./src/server/start.ts";',
 		'import { shutdownTelemetry } from "./src/server/instrumentation.ts";',
 		"const cfg = JSON.parse(readFileSync(process.env.PUPA_SPAN_TEST_TOKENS_FILE, 'utf8'));",
-		"const server = await startServer({ port: 0, dataDir: process.env.PUPA_SPAN_TEST_DATA_DIR, mode: { host: '127.0.0.1', databaseUrl: process.env.PUPA_SPAN_TEST_DB_URL }, runners: {} });",
+		"const server = await startServer({ port: 0, dataDir: process.env.PUPA_SPAN_TEST_DATA_DIR, host: '127.0.0.1', databaseUrl: process.env.PUPA_SPAN_TEST_DB_URL, runners: {} });",
 		"try {",
 		"  const h = { [cfg.contractHeader]: cfg.contract };",
 		"  const authed = { ...h, cookie: cfg.sessionCookie, origin: server.url, 'content-type': 'application/json' };",

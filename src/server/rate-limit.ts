@@ -1,6 +1,6 @@
+import type { Http2Bindings, HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
 import { fail } from "./http.ts";
-import { requestPeerInfo } from "./machine-tailscale.ts";
 import type { MaintenanceStore } from "./maintenance-store.ts";
 
 const hourMs = 60 * 60 * 1000;
@@ -45,7 +45,8 @@ export function clientIpFromContext(
 			return normalizeClientIp(realIp);
 		}
 	}
-	return normalizeClientIp(requestPeerInfo.get(c.req.raw)?.remoteAddress);
+	const bindings: HttpBindings | Http2Bindings | undefined = c.env;
+	return normalizeClientIp(bindings?.incoming?.socket.remoteAddress);
 }
 
 export function createSignupRateLimiter({

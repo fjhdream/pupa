@@ -9,7 +9,7 @@ This directory is the maintained source for verifying what a user can do in Pupa
 - `launch` signs up `Operator`, with the handle `@operator`, the email `operator@example.com`, and the password `operator-password`. That sign-up creates a team named `默认团队` with a generated id, and Operator is its `owner`. Read the id with `request.get("/api/orgs")`, then `.orgs[0].id`. The seeded `org_0000000000000000`, also named `默认团队`, exists but Operator is not in it. A new instance has no other account and no deliveries.
 - Pupa has no platform administrator. Server agents are on for every instance, and a team `owner` or `admin` may place an agent on the server. Operator, as `owner`, may.
 - Every journey starts signed in as Operator. `page` and the `request` fixture carry Operator's session cookie, saved in `.verify/<run>/admin.json`.
-- Use scripted mode unless the feature file says live. Both modes allow self-serve team sign-up (`orgSignup: true`). Scripted instances shorten the machine disconnect grace window to 4 seconds; live instances use the 2-minute grace window. The desktop app (`e2e/desktop.spec.ts`) and Tailscale mesh mode (`pnpm mesh`) are outside `pupa-verify`.
+- Use scripted mode unless the feature file says live. Both modes allow self-serve team sign-up (`orgSignup: true`). Scripted instances shorten the machine disconnect grace window to 4 seconds; live instances use the 2-minute grace window. Use `e2e/desktop.spec.ts` to verify the desktop app.
 
 ## Driving conventions
 

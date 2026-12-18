@@ -35,7 +35,6 @@ import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 import {
 	changeServerMenuId,
 	copyDiagnosticsMenuId,
-	tailnetMenuId,
 	updateMenuId,
 } from "../src/desktop/menu-template.ts";
 import {
@@ -45,7 +44,6 @@ import {
 	releaseManifestName,
 } from "../src/desktop/release.ts";
 import { sessionPartition } from "../src/desktop/session-partition.ts";
-import { startMeshNode } from "../src/mesh/index.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { startServer } from "../src/server/start.ts";
 import {
@@ -122,7 +120,7 @@ const launch = async (
 const writeServerChoice = (profile: Profile, serverUrl: string) => {
 	writeFileSync(
 		join(profile.dir, "data-choice.json"),
-		`${JSON.stringify({ data: "server", serverUrl })}\n`,
+		`${JSON.stringify({ serverUrl })}\n`,
 	);
 };
 
@@ -262,11 +260,9 @@ const startTestService = async (prefix: string) => {
 		runners: scriptedRunners,
 		web: { root: fileURLToPath(new URL("../dist/web", import.meta.url)) },
 		log: createLogger(() => {}),
-		mode: {
-			databaseUrl,
-			host: "127.0.0.1",
-			publicUrl: undefined,
-		},
+		databaseUrl,
+		host: "127.0.0.1",
+		publicUrl: undefined,
 	});
 	const created = await fetch(new URL(paths.signup, server.url), {
 		method: "POST",
@@ -556,21 +552,17 @@ test("starting Pupa a second time exits at once and brings back the first one's 
 
 test("language follows the system until selected and survives a restart before sign-in", async () => {
 	const profile = createProfile("pupa-desktop-e2e-language-", "system");
+	writeServerChoice(profile, origin);
 	let started = await launch(profile);
 	try {
-		const mode = await started.app.firstWindow();
-		const picker = mode.getByRole("combobox");
+		const first = await pageAt(started.app, origin);
+		const picker = first.getByRole("combobox", { name: /^(语言|Language)$/ });
 		await expect(picker).toHaveValue("system");
 		await picker.selectOption("en");
-		await mode.evaluate('window.pupaLanguage.set("fr")');
-		await expect(
-			mode.getByRole("button", { name: "Connect via Tailscale" }),
-		).toBeVisible();
+		await first.evaluate('window.pupaLanguage.set("fr")');
+		await expect(first.getByRole("region", { name: "Sign in" })).toBeVisible();
 		expect((await menuItem(started, "language-en")).checked).toBe(true);
 		await close(started);
-		expect(existsSync(join(profile.dir, "data-choice.json"))).toBe(false);
-
-		writeServerChoice(profile, origin);
 		started = await launch(profile);
 		const page = await pageAt(started.app, origin);
 		await expect(page.getByRole("combobox", { name: "Language" })).toHaveValue(
@@ -689,20 +681,11 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 		await expect(page.getByRole("region", { name: "Sign in" })).toBeVisible();
 		const englishAddress = dialog.getByLabel("Server address");
 		await expect(englishAddress).toHaveValue("postgres://pupa:pupa@db/pupa");
-		await englishAddress.fill("http://pupa.example.ts.net");
-		await dialog.getByRole("button", { name: "Connect", exact: true }).click();
-		await expect(dialog.getByRole("alert")).toContainText("WireGuard");
-		await dialog.getByRole("checkbox").check();
-		await expect(dialog.locator("#warn")).toContainText("TLS");
-		await englishAddress.focus();
+		await englishAddress.fill("http://203.0.113.10:8787/x");
+		await expect(dialog.locator("#warn")).toContainText("Plain HTTP");
 		await choose(started, "language-zh-CN");
 		await expect(address).toBeFocused();
-		await expect(address).toHaveValue("http://pupa.example.ts.net");
-		await expect(dialog.getByRole("checkbox")).toBeChecked();
-		await expect(dialog.locator("#warn")).toContainText("可信");
-		await dialog.getByRole("checkbox").uncheck();
-
-		await address.fill("http://203.0.113.10:8787/x");
+		await expect(address).toHaveValue("http://203.0.113.10:8787/x");
 		await expect(dialog.locator("#warn")).toBeVisible();
 		await expect(dialog.locator("#warn")).toContainText("明文 HTTP");
 
@@ -712,10 +695,31 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 		await address.fill(server.url);
 		await dialog.getByRole("button", { name: "连接" }).click();
 		const serviceOrigin = new URL(server.url).origin;
-		await pageAt(started.app, serviceOrigin);
+		const second = await pageAt(started.app, serviceOrigin);
 		expect(
 			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
-		).toEqual({ data: "server", serverUrl: serviceOrigin });
+		).toEqual({ serverUrl: serviceOrigin });
+		await signInAsAdmin(second);
+		const cookie = await windowCookie(started.app, serviceOrigin);
+		expect(cookie).toBeTruthy();
+
+		const reopen = started.app.waitForEvent("window");
+		await choose(started, changeServerMenuId);
+		const change = await reopen;
+		const next = change.getByLabel("服务地址");
+		await expect(next).toHaveValue(serviceOrigin);
+		await next.fill(home);
+		await change.getByRole("button", { name: "连接" }).click();
+		const original = await pageAt(started.app, home);
+		await expect(signInForm(original)).toBeVisible();
+		expect(await windowCookie(started.app, home)).toBeUndefined();
+		expect(
+			await partitionCookie(
+				started.app,
+				sessionPartition(serviceOrigin),
+				serviceOrigin,
+			),
+		).toEqual(cookie);
 	} finally {
 		if (started !== undefined) await close(started);
 		await server.close();
@@ -723,10 +727,11 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 	}
 });
 
-test("the bundled UI reloads deep links, keeps per-origin session partitions, and directs outdated clients to update", async () => {
+test("the bundled UI retries a disconnected server, reloads deep links, keeps per-origin cookies, and directs outdated clients to update", async () => {
 	const outsideApi: string[] = [];
 	const versions = new Set<string | string[] | undefined>();
 	let sessions = 0;
+	let unavailable = true;
 	let outdated = false;
 	const cookie = "pupa_session=from-the-service";
 	const probe = createServer((req, res) => {
@@ -738,6 +743,10 @@ test("the bundled UI reloads deep links, keeps per-origin session partitions, an
 		}
 		if (req.url !== paths.session) {
 			res.writeHead(404).end();
+			return;
+		}
+		if (unavailable) {
+			req.socket.destroy();
 			return;
 		}
 		if (outdated) {
@@ -777,6 +786,13 @@ test("the bundled UI reloads deep links, keeps per-origin session partitions, an
 		const service = await pageAt(app, serviceOrigin);
 		const marker = service.locator('meta[name="pupa-desktop"]');
 		await expect(marker).toHaveAttribute("content", "bundled");
+		await expect(
+			service.getByRole("heading", { name: "连不上 Pupa" }),
+		).toBeVisible();
+		await expect(readyButton(service)).toHaveCount(0);
+		await expect(service).toHaveURL(`${serviceOrigin}/`);
+		unavailable = false;
+		await service.getByRole("button", { name: "重试" }).click();
 		await expect(signInForm(service)).toBeVisible();
 
 		const deepLink = `${serviceOrigin}/d/dlv_0123456789abcdef`;
@@ -795,10 +811,7 @@ test("the bundled UI reloads deep links, keeps per-origin session partitions, an
 		expect(outsideApi).toEqual([]);
 		expect(sessions).toBeGreaterThan(beforeReload);
 		expect([...versions]).toEqual([versionHeaders("web")[contractHeader]]);
-		const servicePartition = sessionPartition({
-			data: "server",
-			serverUrl: serviceOrigin,
-		});
+		const servicePartition = sessionPartition(serviceOrigin);
 		await expect
 			.poll(() => partitionCookie(app, servicePartition, serviceOrigin))
 			.toBe("from-the-service");
@@ -916,38 +929,35 @@ test("bundled image redirects and direct uploads cannot share or overwrite servi
 	}
 });
 
-test("legacy this-computer and database choices prompt for a server address", async () => {
-	const cachedProfile = createProfile("pupa-desktop-e2e-legacy-cached-");
-	const cached = "https://pupa.example.com";
-	writeFileSync(
-		join(cachedProfile.dir, "data-choice.json"),
-		`${JSON.stringify({ data: "database", serverUrl: cached })}\n`,
-	);
+test("upgrading preserves local files and uses a previously configured service directly", async () => {
+	const profile = createProfile("pupa-desktop-e2e-upgrade-");
+	const preference = join(profile.dir, "data-choice.json");
+	const data = join(profile.dir, "data");
+	mkdirSync(data);
+	const database = join(data, "pupa.sqlite");
+	writeFileSync(database, "old local data");
+	const saved = JSON.stringify({ data: "database", serverUrl: origin });
+	writeFileSync(preference, saved);
 	let started: Launched | undefined;
 	try {
-		started = await launch(cachedProfile);
-		const dialog = await started.app.firstWindow();
-		await expect(dialog.getByLabel("服务地址")).toHaveValue(cached);
+		started = await launch(profile, "postgres://db/pupa");
+		const page = await pageAt(started.app, origin);
+		await expect(signInForm(page)).toBeVisible();
+		expect(started.app.windows()).toHaveLength(1);
+		await close(started);
+		expect(readFileSync(database, "utf8")).toBe("old local data");
+		expect(readFileSync(preference, "utf8")).toBe(saved);
+
+		const local = JSON.stringify({ data: "this-computer" });
+		writeFileSync(preference, local);
+		started = await launch(profile);
+		await pageAt(started.app, "https://app.pupa-ai.com");
+		await close(started);
+		expect(readFileSync(database, "utf8")).toBe("old local data");
+		expect(readFileSync(preference, "utf8")).toBe(local);
 	} finally {
 		if (started !== undefined) await close(started);
-		await removeProfile(cachedProfile);
-	}
-
-	const legacyLocal = createProfile("pupa-desktop-e2e-legacy-local-");
-	writeFileSync(
-		join(legacyLocal.dir, "data-choice.json"),
-		`${JSON.stringify({ data: "this-computer" })}\n`,
-	);
-	let startedLocal: Launched | undefined;
-	try {
-		startedLocal = await launch(legacyLocal);
-		const picker = await startedLocal.app.firstWindow();
-		await expect(
-			picker.getByRole("button", { name: "连接默认服务", exact: true }),
-		).toBeVisible();
-	} finally {
-		if (startedLocal !== undefined) await close(startedLocal);
-		await removeProfile(legacyLocal);
+		await removeProfile(profile);
 	}
 });
 
@@ -976,10 +986,7 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 		await openAccountMenu(page);
 		await accountMenu(page).getByRole("button", { name: "退出登录" }).click();
 		await expect(signInForm(page)).toBeVisible();
-		const partition = sessionPartition({
-			data: "server",
-			serverUrl: serviceOrigin,
-		});
+		const partition = sessionPartition(serviceOrigin);
 		await expect
 			.poll(() => partitionCookie(app, partition, serviceOrigin))
 			.toBeUndefined();
@@ -1004,66 +1011,49 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 	}
 });
 
-test("连接默认服务 opens https://app.pupa-ai.com and the next launch does not ask", async () => {
+test("a fresh install opens the default service directly despite unrelated database settings", async () => {
 	const profile = createProfile("pupa-desktop-e2e-online-");
+	const started = await launch(profile, "postgres://db/pupa");
+	try {
+		const page = await started.app.firstWindow();
+		await expect(page).toHaveURL("https://app.pupa-ai.com/");
+		await expect(page.locator('meta[name="pupa-desktop"]')).toHaveAttribute(
+			"content",
+			"bundled",
+		);
+		expect(started.app.windows()).toHaveLength(1);
+		expect(existsSync(join(profile.dir, "data"))).toBe(false);
+	} finally {
+		await close(started);
+		await removeProfile(profile);
+	}
+});
+
+test("invalid saved credentials require correction before connecting to any service", async () => {
+	const profile = createProfile("pupa-desktop-e2e-invalid-");
+	writeServerChoice(profile, "https://user:secret@pupa.example.com");
 	const started = await launch(profile);
 	try {
-		const picker = await started.app.firstWindow();
-		await expect(
-			picker.getByRole("button", { name: "连接默认服务", exact: true }),
-		).toBeVisible();
-		await expect(
-			picker.getByRole("button", { name: "Tailscale 联机", exact: true }),
-		).toBeVisible();
-		await expect(picker.getByRole("button", { name: "本地" })).toHaveCount(0);
-		await expect(picker.getByLabel("服务地址")).toHaveCount(0);
-		const opened = started.app.waitForEvent("window");
-		await picker
-			.getByRole("button", { name: "连接默认服务", exact: true })
-			.click();
-		const page = await opened;
-		await expect
-			.poll(() => openedServerUrl(started.app))
-			.toBe("https://app.pupa-ai.com/");
-		await expect(page.getByLabel("服务地址")).toHaveCount(0);
+		const dialog = await started.app.firstWindow();
+		await expect(dialog.getByRole("alert")).toContainText("账号或密码");
+		const address = dialog.getByLabel("服务地址");
+		await expect(address).toHaveValue("");
+		expect(await openedServerUrl(started.app)).toBe("");
+		await address.fill(origin);
+		await dialog.keyboard.down("Enter");
+		const page = await pageAt(started.app, origin);
+		await page.keyboard.up("Enter");
+		await expect(signInForm(page)).toBeVisible();
 		expect(
 			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
-		).toEqual({ data: "server", serverUrl: "https://app.pupa-ai.com" });
+		).toEqual({ serverUrl: origin });
+	} finally {
 		await close(started);
-		const again = await launch(profile);
-		try {
-			await expect
-				.poll(() => openedServerUrl(again.app))
-				.toBe("https://app.pupa-ai.com/");
-			expect(again.app.windows()).toHaveLength(1);
-		} finally {
-			await close(again);
-		}
-	} finally {
-		if (started.child.exitCode === null) await close(started);
 		await removeProfile(profile);
 	}
 });
 
-test("closing 选择模式 without a choice exits cleanly without writing data-choice.json", async () => {
-	const profile = createProfile("pupa-desktop-e2e-dismiss-");
-	const started = await launch(profile);
-	try {
-		const picker = await started.app.firstWindow();
-		await expect(
-			picker.getByRole("button", { name: "连接默认服务", exact: true }),
-		).toBeVisible();
-		const exited = once(started.child, "exit");
-		await picker.close();
-		expect(await exited).toEqual([0, null]);
-		expect(existsSync(join(profile.dir, "data-choice.json"))).toBe(false);
-	} finally {
-		if (started.child.exitCode === null) await close(started);
-		await removeProfile(profile);
-	}
-});
-
-test("a saved service address opens that service, attaches this computer online, and runs an agent", async () => {
+test("a saved service address opens that service, attaches this computer, and runs server and desktop agents", async () => {
 	const { server, cookie } = await startTestService(
 		"pupa-desktop-e2e-service-",
 	);
@@ -1115,6 +1105,22 @@ test("a saved service address opens that service, attaches this computer online,
 		await expect(
 			timeline(page).locator('article[data-author="agent"]'),
 		).toContainText("hello.txt");
+		await page
+			.locator(".room-header")
+			.getByRole("button", { name: "添加 Agent" })
+			.click();
+		const add = page.getByRole("dialog", { name: "添加 Agent" });
+		await add.getByRole("radio", { name: "Codex", exact: true }).check();
+		await add.getByRole("radio", { name: computerName }).check();
+		const consent = add.getByRole("checkbox", {
+			name: /我同意交付里的所有人让它在/,
+		});
+		await expect(consent).not.toBeChecked();
+		await consent.check();
+		await add.getByRole("button", { name: "添加 Agent" }).click();
+		await expect(add).toBeHidden();
+		await send(page, "@codex 查看工作目录");
+		await expect(timeline(page)).toContainText(e2e.localCodexReply);
 		await quit(started);
 	} finally {
 		if (started !== undefined) await close(started);
@@ -1487,122 +1493,4 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	expect(snapshotPair.routineIncluded).toBe(false);
 	expect(snapshotPair.severeIncluded).toBe(true);
 	expect(findLeakedSecrets(snapshotPair.severeTailText)).toEqual([]);
-});
-
-test("Tailscale 联机 starts embedded multi-master mesh node without central server, discovers remote peer, and runs remote agent", async () => {
-	const profile = createProfile("pupa-desktop-e2e-tailnet-");
-	const peerDir = createProfile("pupa-desktop-e2e-tailnet-peer-");
-	const silentLog = createLogger(() => {});
-	const remotePeer = await startMeshNode({
-		dataDir: join(peerDir.dir, "data"),
-		workspacesRoot: join(peerDir.dir, "workspaces"),
-		machineName: "Remote Linux Box",
-		userEmail: "tailnet@example.com",
-		userDisplayName: "Tailnet User",
-		meshHost: "127.0.0.1",
-		meshPort: 0,
-		enableUi: false,
-		localApi: false,
-		discoveryPollMs: 0,
-		antiEntropyIntervalMs: 1_000,
-		probe: async () => ({
-			"claude-code": { installed: true, loggedIn: true, hint: null },
-			codex: { installed: true, loggedIn: true, hint: null },
-			cursor: { installed: true, loggedIn: true, hint: null },
-			antigravity: { installed: true, loggedIn: true, hint: null },
-		}),
-		runners: {
-			"claude-code": async () => ({ reply: "remote claude" }),
-			codex: async (_req, emit) => {
-				emit({ kind: "note", text: "running on Remote Linux Box" });
-				return { reply: "来自远程 Tailscale 节点的回复" };
-			},
-			cursor: async () => ({ reply: "remote grok" }),
-			antigravity: async () => ({ reply: "remote agy" }),
-		},
-		log: silentLog,
-	});
-
-	async function launchMeshDesktop(): Promise<Launched> {
-		const app = await _electron.launch({
-			args: launchArgs(profile),
-			colorScheme: null,
-			env: {
-				...launchEnv(),
-				PUPA_MESH_PEERS: remotePeer.meshUrl,
-				PUPA_MESH_PORT: "0",
-				PUPA_MESH_DISABLE_TAILSCALE: "1",
-			},
-		});
-		return { app, child: app.process() };
-	}
-
-	let started: Launched | undefined;
-	let relaunched: Launched | undefined;
-	try {
-		started = await launchMeshDesktop();
-		const picker = await started.app.firstWindow();
-		await expect(
-			picker.getByRole("button", { name: "Tailscale 联机", exact: true }),
-		).toBeVisible();
-		const opened = started.app.waitForEvent("window");
-		await picker
-			.getByRole("button", { name: "Tailscale 联机", exact: true })
-			.click();
-		const page = await opened;
-
-		// No login wall or server address dialog: straight into the workspace.
-		await expect(readyButton(page)).toBeVisible();
-		await expect(page.getByLabel("服务地址")).toHaveCount(0);
-		expect(
-			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
-		).toEqual({ data: "tailnet" });
-		expect(await menuItem(started, tailnetMenuId)).toEqual({
-			checked: true,
-			enabled: true,
-		});
-
-		// Remote peer appears in "我的机器".
-		const machines = await openMachinesDialog(page);
-		await expect(machines).toContainText("Remote Linux Box");
-		await machines.getByRole("button", { name: "完成" }).click();
-		await expect(machines).toBeHidden();
-
-		// Create a delivery and add Codex on the remote Tailscale peer.
-		await createDeliveryHere(page, "Tailscale 双机联机");
-		await page.getByRole("button", { name: "添加 Agent" }).click();
-		const addDialog = page.getByRole("dialog", { name: "添加 Agent" });
-		await addDialog.getByRole("radio", { name: "Codex" }).check();
-		await addDialog.getByRole("radio", { name: /Remote Linux Box/ }).check();
-		await addDialog
-			.getByRole("checkbox", { name: /我同意交付里的所有人让它在/ })
-			.check();
-		await addDialog.getByRole("button", { name: "添加 Agent" }).click();
-		await expect(addDialog).toBeHidden();
-
-		// Send @codex -> remote Linux box runs it and streams the reply back to Electron!
-		await send(page, "@codex 请汇报远程节点状态");
-		await expect(timeline(page)).toContainText(
-			"来自远程 Tailscale 节点的回复",
-			{
-				timeout: 15_000,
-			},
-		);
-
-		await close(started);
-		started = undefined;
-
-		// Relaunch remembers { data: "tailnet" } and restores the replicated delivery!
-		relaunched = await launchMeshDesktop();
-		const secondPage = await relaunched.app.firstWindow();
-		await expect(
-			secondPage.getByRole("navigation", { name: "交付" }),
-		).toContainText("Tailscale 双机联机");
-	} finally {
-		if (started !== undefined) await close(started);
-		if (relaunched !== undefined) await close(relaunched);
-		await remotePeer.close();
-		await removeProfile(profile);
-		await removeProfile(peerDir);
-	}
 });

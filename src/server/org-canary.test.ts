@@ -72,7 +72,6 @@ import {
 	sessionCookieOf,
 	setUpAdmin,
 	startPupa,
-	type TestMode,
 } from "./testing.ts";
 
 const markerKinds = [
@@ -106,12 +105,6 @@ const png = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
 	"base64",
 );
-
-const signupOpen: TestMode = {
-	host: "127.0.0.1",
-	publicUrl: undefined,
-	orgSignup: true,
-};
 
 const streamWindowMs = 500;
 
@@ -312,9 +305,6 @@ const webRecipes: {
 	machines: () => [{}],
 	createMachine: () => [{ body: { name: ink } }],
 	revokeMachine: (s) => [{ params: { id: s.b.machineId } }],
-	updateMachineTailscaleBinding: (s) => [
-		{ params: { id: s.b.machineId }, body: { mode: "off" as const } },
-	],
 	orgs: () => [{}],
 	createOrg: () => [{ body: { name: ink } }],
 	orgDeliveries: (s) => [{ params: { orgId: s.b.orgId } }],
@@ -780,7 +770,7 @@ const drivers: ReadonlyArray<{
 	{
 		name: "PostgreSQL",
 		start: async (runner) => {
-			const pupa = await startPupa({ mode: signupOpen, runner });
+			const pupa = await startPupa({ orgSignup: true, runner });
 			const store = await openPostgresStore(pupa.databaseUrl);
 			return {
 				pupa,

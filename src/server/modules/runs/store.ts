@@ -40,8 +40,6 @@ export type RunsStore = WorkspacesStore &
 		| "jobImageAccess"
 		| "machine"
 		| "machineByToken"
-		| "setMachineTailscaleBinding"
-		| "bindMachineTailscaleNodeIfUnbound"
 		| "machineState"
 		| "machineStatesOf"
 		| "markMachineRunsDispatched"
@@ -373,6 +371,7 @@ export const runsStoreOver = ({
 			  AND machine_id = $1
 			  AND runner = ANY($2::text[])
 			  AND NOT cancel_requested
+			  AND dispatched_at IS NULL
 			  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
 			  AND (grace_deadline IS NULL OR grace_deadline > $4)
 			  AND NOT EXISTS (
@@ -432,6 +431,7 @@ export const runsStoreOver = ({
 			  AND machine_id = $1
 			  AND runner = ANY($2::text[])
 			  AND NOT cancel_requested
+			  AND dispatched_at IS NULL
 			  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
 			  AND (grace_deadline IS NULL OR grace_deadline > $4)
 			  AND NOT EXISTS (
@@ -478,6 +478,7 @@ export const runsStoreOver = ({
 				  AND host_kind = 'machine'
 				  AND machine_id = $5
 				  AND NOT cancel_requested
+				  AND dispatched_at IS NULL
 				  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
 				  AND (grace_deadline IS NULL OR grace_deadline > $4)
 				  AND EXISTS (
@@ -719,7 +720,7 @@ export const runsStoreOver = ({
 				dispatched_at = NULL,
 				job_json = NULL,
 				updated_at = $4
-			WHERE id = $1 AND lease_epoch = $2 AND lease_holder = $3 AND status = 'leased' AND full_restarts = 0`,
+			WHERE id = $1 AND lease_epoch = $2 AND lease_holder = $3 AND status = 'leased' AND dispatched_at IS NULL AND full_restarts = 0`,
 			[runId, epoch, connectionId, updatedAt],
 		),
 	requestDurableRunCancel: (runId, updatedAt) =>
@@ -800,7 +801,14 @@ export const runsStoreOver = ({
 			params.push(epoch);
 			conditions.push(`(lease_epoch = $${params.length} OR lease_epoch = 0)`);
 		}
-		if (ifExpired !== undefined) {
+		if (ifExpired?.kind === "omitted") {
+			params.push(ifExpired.connectionId);
+			conditions.push(`status IN ('leased', 'waiting') AND dispatched_at IS NOT NULL
+				AND EXISTS (
+					SELECT 1 FROM machines m WHERE m.id = durable_runs.machine_id
+					  AND m.revoked_at IS NULL AND m.connection_id = $${params.length}
+				)`);
+		} else if (ifExpired !== undefined) {
 			params.push(ifExpired.at);
 			const idx = params.length;
 			if (ifExpired.kind === "lease") {

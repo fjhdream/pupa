@@ -26,22 +26,12 @@ import {
 	sessionCookieOf,
 	signUp,
 	startPupa,
-	type TestMode,
 } from "../../testing.ts";
 
 const standings = ["owner", "admin", "member", "guest", "outsider"] as const;
 type Standing = (typeof standings)[number];
 
 type Scope = "own" | "other" | "none";
-
-const signupOpen: TestMode = {
-	host: "127.0.0.1",
-	publicUrl: undefined,
-	orgSignup: true,
-};
-const signupClosed: TestMode = { ...signupOpen, orgSignup: false };
-const serverAgentsDisabled: TestMode = { ...signupOpen, serverAgents: false };
-const serverAgentsEnabled: TestMode = { ...signupOpen, serverAgents: true };
 
 type Person = { client: Client; user: User };
 
@@ -282,7 +272,7 @@ const signupBody = (name: string) => ({
 });
 
 test("each standing gets what the brief says at every org action", async (t: TestContext) => {
-	const pupa = await startPupa({ mode: serverAgentsDisabled });
+	const pupa = await startPupa({ serverAgents: false });
 	t.after(() => pupa.close());
 	const world = await buildWorld(pupa.app);
 	const { owner, admin, member } = world;
@@ -321,7 +311,7 @@ test("each standing gets what the brief says at every org action", async (t: Tes
 	);
 
 	const enabled = await startPupa({
-		mode: serverAgentsEnabled,
+		serverAgents: true,
 		databaseUrl: pupa.databaseUrl,
 	});
 	t.after(() => enabled.close());
@@ -346,7 +336,7 @@ test("each standing gets what the brief says at every org action", async (t: Tes
 	);
 
 	const closed = await startPupa({
-		mode: signupClosed,
+		orgSignup: false,
 		databaseUrl: pupa.databaseUrl,
 	});
 	t.after(() => closed.close());
@@ -373,7 +363,7 @@ test("each standing gets what the brief says at every org action", async (t: Tes
 
 test("with delivery invites admitting no guests, an existing account outside the org cannot join a delivery", async (t) => {
 	const pupa = await startPupa({
-		mode: signupOpen,
+		orgSignup: true,
 		deliveryInvitesAdmitGuests: false,
 	});
 	t.after(() => pupa.close());
@@ -413,7 +403,7 @@ test("with delivery invites admitting no guests, an existing account outside the
 });
 
 test("with sign-ups kept out of the org and no guests, an invite made before the switch signs no one up", async (t) => {
-	const before = await startPupa({ mode: signupOpen });
+	const before = await startPupa({ orgSignup: true });
 	t.after(() => before.close());
 	const owner = await startTeam(before.app, "Owen", "Acme");
 	const delivery = await startDelivery(
@@ -424,7 +414,7 @@ test("with sign-ups kept out of the org and no guests, an invite made before the
 	const { token } = await invite(owner.client, delivery, emailOf("Gail"));
 
 	const after = await startPupa({
-		mode: signupOpen,
+		orgSignup: true,
 		databaseUrl: before.databaseUrl,
 		deliveryInvitesAdmitGuests: false,
 		deliveryInviteSignupJoinsOrg: false,

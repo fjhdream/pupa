@@ -12,13 +12,11 @@ test("uses the host's defaults when the environment sets nothing but the databas
 		port: 8787,
 		dataDir: resolve("./data"),
 		webDir: resolve("./dist/web"),
-		mode: {
-			databaseUrl,
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			orgSignup: true,
-			serverAgents: true,
-		},
+		databaseUrl,
+		host: "127.0.0.1",
+		publicUrl: undefined,
+		orgSignup: true,
+		serverAgents: true,
 		isolation: {
 			denyRead: [resolve("./data")],
 			allowRead: [],
@@ -57,13 +55,11 @@ test("lets the environment override every default", () => {
 			port: 4100,
 			dataDir: "/tmp/pupa-elsewhere",
 			webDir: "/srv/pupa-web",
-			mode: {
-				databaseUrl: "postgresql://pupa:secret@db.example.com:5432/pupa",
-				host: "0.0.0.0",
-				publicUrl: new URL("https://pupa.example.com"),
-				orgSignup: false,
-				serverAgents: false,
-			},
+			databaseUrl: "postgresql://pupa:secret@db.example.com:5432/pupa",
+			host: "0.0.0.0",
+			publicUrl: new URL("https://pupa.example.com"),
+			orgSignup: false,
+			serverAgents: false,
 			isolation: {
 				denyRead: ["/tmp/pupa-elsewhere"],
 				allowRead: ["/opt/shared", join(homedir(), "notes")],
@@ -167,12 +163,12 @@ test("says which variable it rejects and what that variable must be", () => {
 test("parses PUPA_ROLE and S3 object store settings and rejects partial S3 config", () => {
 	assert.equal(
 		loadConfig({ DATABASE_URL: databaseUrl, PUPA_ROLE: "control" }, defaults)
-			.mode.role,
+			.role,
 		"control",
 	);
 	assert.equal(
 		loadConfig({ DATABASE_URL: databaseUrl, PUPA_ROLE: "worker" }, defaults)
-			.mode.role,
+			.role,
 		"worker",
 	);
 	assert.throws(
@@ -196,17 +192,17 @@ test("parses PUPA_ROLE and S3 object store settings and rejects partial S3 confi
 		},
 	);
 	assert.equal(
-		loadConfig({ DATABASE_URL: databaseUrl }, defaults).mode.serverAgents,
+		loadConfig({ DATABASE_URL: databaseUrl }, defaults).serverAgents,
 		true,
 	);
 	assert.equal(
 		loadConfig({ DATABASE_URL: databaseUrl, PUPA_ROLE: "control" }, defaults)
-			.mode.serverAgents,
+			.serverAgents,
 		false,
 	);
 	assert.equal(
 		loadConfig({ DATABASE_URL: databaseUrl, PUPA_ROLE: "worker" }, defaults)
-			.mode.serverAgents,
+			.serverAgents,
 		true,
 	);
 	assert.equal(
@@ -217,7 +213,7 @@ test("parses PUPA_ROLE and S3 object store settings and rejects partial S3 confi
 				PUPA_SERVER_AGENTS: "all",
 			},
 			defaults,
-		).mode.serverAgents,
+		).serverAgents,
 		true,
 	);
 	assert.equal(
@@ -228,7 +224,7 @@ test("parses PUPA_ROLE and S3 object store settings and rejects partial S3 confi
 				PUPA_SERVER_AGENTS: "none",
 			},
 			defaults,
-		).mode.serverAgents,
+		).serverAgents,
 		false,
 	);
 	assert.throws(
@@ -255,7 +251,7 @@ test("parses PUPA_ROLE and S3 object store settings and rejects partial S3 confi
 				PUPA_S3_SECRET_ACCESS_KEY: "sk",
 			},
 			defaults,
-		).mode.s3,
+		).s3,
 		{
 			endpoint: "http://s3.internal:9000",
 			publicEndpoint: "https://objects.example.com",
@@ -279,171 +275,6 @@ test("parses PUPA_ROLE and S3 object store settings and rejects partial S3 confi
 		},
 	);
 });
-
-test("supports orthogonal Tailscale overlay config", () => {
-	assert.equal(
-		loadConfig(
-			{ DATABASE_URL: databaseUrl, PUPA_TAILSCALE_MODE: "off" },
-			defaults,
-		).mode.tailscale,
-		undefined,
-	);
-	assert.deepEqual(
-		loadConfig(
-			{ DATABASE_URL: databaseUrl, PUPA_TAILSCALE_MODE: "serve" },
-			defaults,
-		).mode.tailscale,
-		{ mode: "serve", httpsPort: 443 },
-	);
-	assert.deepEqual(
-		loadConfig(
-			{
-				DATABASE_URL: databaseUrl,
-				PUPA_TAILSCALE_MODE: "serve",
-				PUPA_TAILSCALE_HTTPS_PORT: "8443",
-			},
-			defaults,
-		).mode.tailscale,
-		{ mode: "serve", httpsPort: 8443 },
-	);
-	assert.deepEqual(
-		loadConfig(
-			{
-				DATABASE_URL: databaseUrl,
-				PUPA_TAILSCALE_MODE: "direct",
-				PUPA_TAILSCALE_ALLOW_HTTP: "1",
-				PUPA_TAILSCALE_PREFER_IPV6: "true",
-			},
-			defaults,
-		).mode.tailscale,
-		{ mode: "direct", allowTailnetHttp: true, preferIpv6: true },
-	);
-	assert.throws(
-		() =>
-			loadConfig(
-				{ DATABASE_URL: databaseUrl, PUPA_TAILSCALE_MODE: "funnel" },
-				defaults,
-			),
-		{
-			name: "ConfigError",
-			message: "PUPA_TAILSCALE_MODE must be off, serve, or direct.",
-		},
-	);
-});
-
-test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL and PUPA_S3_PUBLIC_ENDPOINT", () => {
-	assert.equal(
-		loadConfig(
-			{
-				DATABASE_URL: databaseUrl,
-				PUPA_PUBLIC_URL: "https://pupa.tail1234.ts.net",
-			},
-			defaults,
-		).mode.publicUrl?.href,
-		"https://pupa.tail1234.ts.net/",
-	);
-	assert.equal(
-		loadConfig(
-			{
-				DATABASE_URL: databaseUrl,
-				PUPA_PUBLIC_URL: "http://pupa.example.com",
-			},
-			defaults,
-		).mode.publicUrl?.href,
-		"http://pupa.example.com/",
-	);
-	for (const tailnetHttp of [
-		"http://pupa.tail1234.ts.net",
-		"http://100.64.0.10:8787",
-		"http://[fd7a:115c:a1e0::1]:8787",
-	]) {
-		assert.throws(
-			() =>
-				loadConfig(
-					{ DATABASE_URL: databaseUrl, PUPA_PUBLIC_URL: tailnetHttp },
-					defaults,
-				),
-			{ name: "ConfigError" },
-		);
-		assert.equal(
-			loadConfig(
-				{
-					DATABASE_URL: databaseUrl,
-					PUPA_PUBLIC_URL: tailnetHttp,
-					PUPA_TAILSCALE_ALLOW_HTTP: "1",
-				},
-				defaults,
-			).mode.publicUrl?.href,
-			new URL(tailnetHttp).href,
-		);
-	}
-	for (const quad100 of [
-		"http://100.100.100.100:8787",
-		"https://100.100.100.100",
-	]) {
-		assert.throws(
-			() =>
-				loadConfig(
-					{
-						DATABASE_URL: databaseUrl,
-						PUPA_PUBLIC_URL: quad100,
-						PUPA_TAILSCALE_ALLOW_HTTP: "1",
-					},
-					defaults,
-				),
-			{ name: "ConfigError" },
-		);
-	}
-	const baseS3 = {
-		DATABASE_URL: databaseUrl,
-		PUPA_S3_ENDPOINT: "http://127.0.0.1:9000",
-		PUPA_S3_BUCKET: "pupa-blobs",
-		PUPA_S3_ACCESS_KEY_ID: "ak",
-		PUPA_S3_SECRET_ACCESS_KEY: "sk",
-	};
-	assert.throws(
-		() =>
-			loadConfig(
-				{ ...baseS3, PUPA_S3_PUBLIC_ENDPOINT: "http://100.64.0.2:9000" },
-				defaults,
-			),
-		{ name: "ConfigError" },
-	);
-	assert.equal(
-		loadConfig(
-			{
-				...baseS3,
-				PUPA_S3_PUBLIC_ENDPOINT: "http://100.64.0.2:9000",
-				PUPA_TAILSCALE_ALLOW_HTTP: "1",
-			},
-			defaults,
-		).mode.s3?.publicEndpoint,
-		"http://100.64.0.2:9000",
-	);
-	assert.equal(
-		loadConfig(
-			{
-				...baseS3,
-				PUPA_S3_PUBLIC_ENDPOINT: "https://s3.tail1234.ts.net",
-			},
-			defaults,
-		).mode.s3?.publicEndpoint,
-		"https://s3.tail1234.ts.net",
-	);
-	assert.throws(
-		() =>
-			loadConfig(
-				{
-					...baseS3,
-					PUPA_S3_PUBLIC_ENDPOINT: "http://100.100.100.100:9000",
-					PUPA_TAILSCALE_ALLOW_HTTP: "1",
-				},
-				defaults,
-			),
-		{ name: "ConfigError" },
-	);
-});
-
 test("parses scalability pool, reconcile, shutdown drain, and signup rate-limit settings", () => {
 	const parsed = loadConfig(
 		{
@@ -457,18 +288,18 @@ test("parses scalability pool, reconcile, shutdown drain, and signup rate-limit 
 		},
 		defaults,
 	);
-	assert.equal(parsed.mode.pgPoolMax, 12);
-	assert.equal(parsed.mode.pgStreamPoolMax, 3);
-	assert.equal(parsed.mode.reconcileIntervalMs, 2500);
-	assert.equal(parsed.mode.shutdownDrainMs, 8000);
-	assert.equal(parsed.mode.signupRateLimitPerHour, 15);
-	assert.equal(parsed.mode.trustProxy, true);
+	assert.equal(parsed.pgPoolMax, 12);
+	assert.equal(parsed.pgStreamPoolMax, 3);
+	assert.equal(parsed.reconcileIntervalMs, 2500);
+	assert.equal(parsed.shutdownDrainMs, 8000);
+	assert.equal(parsed.signupRateLimitPerHour, 15);
+	assert.equal(parsed.trustProxy, true);
 
 	const disabled = loadConfig(
 		{ DATABASE_URL: databaseUrl, PUPA_SIGNUP_RATE_LIMIT: "0" },
 		defaults,
 	);
-	assert.equal(disabled.mode.signupRateLimitPerHour, 0);
+	assert.equal(disabled.signupRateLimitPerHour, 0);
 
 	for (const env of [
 		{ PUPA_PG_POOL_MAX: "0" },

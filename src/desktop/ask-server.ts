@@ -7,21 +7,12 @@ import {
 } from "./language-picker.ts";
 import {
 	parseServerUrl,
-	tailnetHttpWarning,
+	type ServerAddress,
+	type ServerOrigin,
 	unencryptedWarning,
 } from "./server-url.ts";
 
-export type AskServerUrlOptions = {
-	tailnet?: boolean;
-	allowTailnetHttp?: boolean;
-};
-
-const page = (current: string, options: AskServerUrlOptions) => {
-	const tailnet = options.tailnet === true;
-	const initialAllowTailnetHttp = options.allowTailnetHttp === true;
-	const showCheckboxInitially = tailnet || initialAllowTailnetHttp;
-
-	return `<!doctype html>
+const page = (current: ServerAddress) => `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -96,23 +87,6 @@ input[type="url"] {
 }
 input[type="url"]::placeholder { color: var(--ink-muted); }
 input[type="url"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
-.check-row {
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-  font-size: 13px;
-  color: var(--ink-muted);
-  cursor: pointer;
-}
-.check-row[hidden] { display: none; }
-.check-row input[type="checkbox"] {
-  margin: 0;
-  accent-color: var(--accent-fill);
-  flex-shrink: 0;
-}
-.check-row input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #warn, #error {
   margin: 10px 0 0;
   font-size: 13px;
@@ -164,11 +138,7 @@ ${pickerStyle}
 <label class="field-label" for="url"></label>
 ${languagePicker}
 </div>
-<input id="url" type="url" autofocus value=${JSON.stringify(current)} placeholder="${tailnet ? "https://a.ts.net" : "https://app.test"}" autocomplete="off">
-<label id="tailnet-http-row" class="check-row" for="allow-tailnet-http"${showCheckboxInitially ? "" : " hidden"}>
-  <input id="allow-tailnet-http" type="checkbox"${initialAllowTailnetHttp ? " checked" : ""}>
-  <span></span>
-</label>
+<input id="url" type="url" autofocus placeholder="https://app.test" autocomplete="off" aria-describedby="warn error">
 <p id="warn" aria-live="polite" hidden></p>
 <p id="error" role="alert"></p>
 <div class="actions">
@@ -176,48 +146,30 @@ ${languagePicker}
 <button id="ok" class="primary" type="button"></button>
 </div>
 <script>
-const tailnetMode = ${JSON.stringify(tailnet)};
-let validationError;
+let validationError = ${JSON.stringify(current.ok ? null : current.messages)};
 function localize() {
-  document.title = tailnetMode ? t("连接到 Tailnet 服务", "Connect to a tailnet server") : t("连接到服务", "Connect to a server");
-  document.querySelector(".field-label").textContent = tailnetMode ? t("Tailnet 服务地址", "Tailnet server address") : t("服务地址", "Server address");
-  document.querySelector("#tailnet-http-row span").textContent = t("允许通过 WireGuard 使用 HTTP（无 TLS 和 Secure Cookie）", "Allow HTTP over WireGuard (no TLS or secure cookies)");
+  document.title = t("连接到服务", "Connect to a server");
+  document.querySelector(".field-label").textContent = t("服务地址", "Server address");
   document.getElementById("cancel").textContent = t("取消", "Cancel");
   document.getElementById("ok").textContent = t("连接", "Connect");
   refresh();
 }
 const url = document.getElementById("url");
-const checkboxRow = document.getElementById("tailnet-http-row");
-const allowTailnetHttp = document.getElementById("allow-tailnet-http");
+url.value = ${JSON.stringify(current.ok ? current.origin : "")};
 const warn = document.getElementById("warn");
 const errorEl = document.getElementById("error");
 const send = (kind, payload) => console.log("pupa-server\\t" + kind + "\\t" + payload);
 const loopback = (host) => host === "localhost" || host === "::1" || host === "[::1]" || /^127(\\.\\d{1,3}){3}$/.test(host);
-const isTailnetHost = (rawHost) => {
-  const host = rawHost.replace(/^\\[|\\]$/g, "").replace(/\\.$/, "").toLowerCase();
-  if (host === "100.100.100.100" || host === "::ffff:100.100.100.100" || host === "::ffff:6464:6464") return false;
-  if (host.endsWith(".ts.net") && host.split(".").length >= 3) return true;
-  if (/^100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d{1,3}\\.\\d{1,3}$/.test(host)) return true;
-  if (/^::ffff:100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d{1,3}\\.\\d{1,3}$/.test(host)) return true;
-  if (/^::ffff:64(?:[4-7][0-9a-f]):[0-9a-f]{1,4}$/.test(host)) return true;
-  if (/^fd7a:115c:a1e0(?::|$)/.test(host)) return true;
-  return false;
-};
-const submit = () => send("submit", JSON.stringify({ url: url.value, allowTailnetHttp: allowTailnetHttp.checked }));
+const submit = () => send("submit", url.value);
 const refresh = () => {
   errorEl.textContent = validationError ? t(...validationError) : "";
   let showWarn = "";
-  let tailnetHttp = false;
   try {
     const parsed = new URL(url.value.trim());
-    if (parsed.protocol === "http:" && isTailnetHost(parsed.hostname)) {
-      tailnetHttp = true;
-      if (allowTailnetHttp.checked) showWarn = t(...${JSON.stringify(tailnetHttpWarning)});
-    } else if (!tailnetMode && parsed.protocol === "http:" && !loopback(parsed.hostname)) {
+    if (parsed.protocol === "http:" && !loopback(parsed.hostname)) {
       showWarn = t(...${JSON.stringify(unencryptedWarning)});
     }
   } catch {}
-  checkboxRow.hidden = !(tailnetMode || tailnetHttp || allowTailnetHttp.checked);
   warn.hidden = showWarn === "";
   warn.textContent = showWarn;
 };
@@ -225,51 +177,25 @@ url.addEventListener("input", () => {
   validationError = undefined;
   refresh();
 });
-allowTailnetHttp.addEventListener("change", () => {
-  validationError = undefined;
-  refresh();
-});
 document.getElementById("ok").addEventListener("click", submit);
 document.getElementById("cancel").addEventListener("click", () => send("cancel", ""));
 url.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") submit();
+  if (!event.isComposing && event.key === "Enter") submit();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") send("cancel", "");
+  if (!event.isComposing && event.key === "Escape") send("cancel", "");
 });
 ${languageScript}
 </script>
 </body>
 </html>`;
-};
 
 const messagePrefix = "pupa-server\t";
 
-const parseSubmitPayload = (
-	payload: string,
-): { url: string; allowTailnetHttp: boolean } => {
-	try {
-		const decoded = JSON.parse(payload) as unknown;
-		if (
-			decoded !== null &&
-			typeof decoded === "object" &&
-			typeof (decoded as { url?: unknown }).url === "string"
-		) {
-			return {
-				url: (decoded as { url: string }).url,
-				allowTailnetHttp:
-					(decoded as { allowTailnetHttp?: unknown }).allowTailnetHttp === true,
-			};
-		}
-	} catch {}
-	return { url: payload, allowTailnetHttp: false };
-};
-
 export const askServerUrl = (
 	language: DesktopLanguage,
-	current: string | undefined,
-	options: AskServerUrlOptions = {},
-): Promise<string | undefined> =>
+	current: ServerAddress,
+): Promise<ServerOrigin | undefined> =>
 	new Promise((resolve) => {
 		const parent =
 			BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -292,10 +218,10 @@ export const askServerUrl = (
 			},
 		});
 		let settled = false;
-		const finish = (origin: string | undefined) => {
+		const finish = (server: ServerOrigin | undefined) => {
 			if (settled) return;
 			settled = true;
-			resolve(origin);
+			resolve(server);
 			if (!win.isDestroyed()) win.close();
 		};
 		const showError = (message: readonly [string, string]) => {
@@ -317,22 +243,18 @@ export const askServerUrl = (
 				return;
 			}
 			if (kind !== "submit") return;
-			const submitted = parseSubmitPayload(payload);
-			const parsed = parseServerUrl(submitted.url, {
-				allowTailnetHttp: submitted.allowTailnetHttp,
-				tailnetOnly: options.tailnet,
-			});
+			const parsed = parseServerUrl(payload);
 			if (!parsed.ok) {
 				showError(parsed.messages);
 				return;
 			}
-			finish(parsed.origin);
+			finish(parsed);
 		});
 		win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 		win.webContents.on("will-navigate", (event) => {
 			event.preventDefault();
 		});
-		const url = `data:text/html;charset=utf-8,${encodeURIComponent(page(current ?? "", options))}`;
+		const url = `data:text/html;charset=utf-8,${encodeURIComponent(page(current))}`;
 		language.bind(win, (target) => target === url);
 		void win.loadURL(url);
 		win.once("ready-to-show", () => win.show());

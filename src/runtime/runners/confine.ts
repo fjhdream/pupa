@@ -25,13 +25,7 @@ import {
 	VariableName,
 	variableNamePattern,
 } from "../../../packages/contract/src/permissions.ts";
-import {
-	isLoopbackHostname,
-	isTailnetFqdn,
-	isTailnetIp,
-	isTailscaleQuad100,
-	normalizeHostname,
-} from "../loopback.ts";
+import { isLoopbackHostname, normalizeHostname } from "../loopback.ts";
 
 export { AllowedDomain, unsandboxedStartupVariables, VariableName };
 
@@ -249,7 +243,7 @@ const sharedSocketParents = (home: string): Set<string> => {
 	return dirs;
 };
 
-export const tailscaleProtectedPaths = (
+export const protectedDaemonPaths = (
 	home: string,
 	env: Record<string, string | undefined> = process.env,
 ): string[] => {
@@ -263,10 +257,11 @@ export const tailscaleProtectedPaths = (
 		"/etc/tailscale",
 	];
 	const socketCandidates = new Set<string>();
-	for (const raw of [process.env.TAILSCALE_SOCKET, env.TAILSCALE_SOCKET]) {
-		const trimmed = raw?.trim();
-		if (trimmed !== undefined && trimmed !== "" && isAbsolute(trimmed)) {
-			socketCandidates.add(resolve(trimmed));
+	for (const source of [process.env, env]) {
+		for (const [name, raw] of Object.entries(source)) {
+			if (!name.endsWith("_SOCKET") || !isDaemonVariable(name)) continue;
+			const socket = raw?.trim();
+			if (socket && isAbsolute(socket)) socketCandidates.add(resolve(socket));
 		}
 	}
 	const sharedParents = sharedSocketParents(home);
@@ -287,12 +282,9 @@ export const tailscaleProtectedPaths = (
 	return paths;
 };
 
-const tailscaleRoots = (
-	home: string,
-	env: Record<string, string | undefined> = process.env,
-) =>
+const daemonRoots = (paths: readonly string[]) =>
 	unique(
-		tailscaleProtectedPaths(home, env).flatMap((candidate) => {
+		paths.flatMap((candidate) => {
 			const real = realOf(candidate);
 			return real !== undefined && real !== candidate
 				? [candidate, real]
@@ -300,8 +292,8 @@ const tailscaleRoots = (
 		}),
 	);
 
-const inTailscaleProtected = (path: string) =>
-	tailscaleRoots(homedir()).some((root) =>
+const inProtectedDaemonPath = (path: string) =>
+	daemonRoots(protectedDaemonPaths(homedir())).some((root) =>
 		withinDir(root, path, caseInsensitiveFs),
 	);
 
@@ -361,7 +353,7 @@ const reopensDeniedRead = (path: string, shield: ReadShield) => {
 	});
 };
 
-const blocksTailscaleRead = (
+const blocksDaemonRead = (
 	path: string,
 	shields: readonly ReadShield[],
 ): boolean => {
@@ -450,12 +442,7 @@ export const isBlockedSandboxDomain = (domain: string): boolean => {
 		if (norm === "" || norm === "*" || norm === "0.0.0.0" || norm === "::") {
 			return true;
 		}
-		if (
-			isLoopbackHostname(candidate) ||
-			isTailscaleQuad100(candidate) ||
-			isTailnetIp(candidate, { allowQuad100: true }) ||
-			isTailnetFqdn(candidate)
-		) {
+		if (isLoopbackHostname(candidate) || /^f[cd][0-9a-f]{2}:/.test(norm)) {
 			return true;
 		}
 		if (
@@ -501,9 +488,9 @@ export const sandboxFor = ({
 	protectedRead?: readonly string[];
 	enabled?: boolean;
 }): SandboxSettings => {
-	const tailscalePaths = tailscaleProtectedPaths(home, env);
-	const tailscaleDeny = tailscaleRoots(home, env);
-	const tailscaleShields: ReadShield[] = tailscalePaths.map((root) => ({
+	const daemonPaths = protectedDaemonPaths(home, env);
+	const daemonDeny = daemonRoots(daemonPaths);
+	const daemonShields: ReadShield[] = daemonPaths.map((root) => ({
 		root,
 		blockInside: true,
 		foldCase: caseInsensitiveFs,
@@ -511,7 +498,7 @@ export const sandboxFor = ({
 	const denyRead = unique([
 		home,
 		...isolation.denyRead.map(realOrSelf),
-		...tailscaleDeny,
+		...daemonDeny,
 	]);
 	const needsScratchRead =
 		!withinDir(rootPath, scratchDir) &&
@@ -531,14 +518,14 @@ export const sandboxFor = ({
 				...(needsScratchRead ? [scratchDir] : []),
 				...toolInstalls.map((dir) => join(home, dir)).filter(existsSync),
 				...isolation.allowRead
-					.filter((path) => !blocksTailscaleRead(path, tailscaleShields))
+					.filter((path) => !blocksDaemonRead(path, daemonShields))
 					.map(realOrSelf),
 				...agentReadPaths(
 					agentAllowRead,
 					home,
 					isolation.denyRead,
 					protectedRead,
-					tailscaleShields,
+					daemonShields,
 				),
 			],
 			allowWrite: [scratchDir],
@@ -615,7 +602,7 @@ export const prepareScratchDir = (scratchDir: string) => {
 	createIfMissing(settings.npm_config_userconfig, "");
 };
 
-const tailscaleExactEnvVars = new Set([
+const daemonVariables = new Set([
 	"TS_AUTHKEY",
 	"TS_SOCKET",
 	"TS_STATE_DIR",
@@ -630,13 +617,13 @@ const tailscaleExactEnvVars = new Set([
 	"TS_OAUTH_CLIENT_SECRET",
 ]);
 
-const isTailscaleEnvVar = (name: string): boolean => {
+const isDaemonVariable = (name: string): boolean => {
 	const upper = name.toUpperCase();
 	return (
 		upper.startsWith("TAILSCALE_") ||
 		upper.startsWith("TS_STATE") ||
 		upper.startsWith("TS_CERT") ||
-		tailscaleExactEnvVars.has(upper)
+		daemonVariables.has(upper)
 	);
 };
 
@@ -651,7 +638,7 @@ export const agentEnvironment = (
 				!proxyVariables.has(name) &&
 				!name.startsWith("PUPA_") &&
 				name.toUpperCase() !== "DATABASE_URL" &&
-				!isTailscaleEnvVar(name),
+				!isDaemonVariable(name),
 		),
 	),
 	...toolSettings(scratchDir),
@@ -704,7 +691,7 @@ export const hiddenFromCommands = (
 	Object.keys(env).filter(
 		(name) =>
 			name.toUpperCase() === "DATABASE_URL" ||
-			isTailscaleEnvVar(name) ||
+			isDaemonVariable(name) ||
 			(!commandVariables.has(name) &&
 				!name.startsWith("LC_") &&
 				!allowEnv.includes(name)),
@@ -851,11 +838,11 @@ const verdictFor = (
 				"Pupa does not let the agent change the program that checks its file tools.",
 		};
 	}
-	if (visited.some((name) => inTailscaleProtected(name))) {
+	if (visited.some((name) => inProtectedDaemonPath(name))) {
 		return {
 			allowed: false,
 			reason:
-				"Pupa does not let the agent access Tailscale sockets or daemon credentials.",
+				"Pupa does not let the agent access daemon sockets or credentials.",
 		};
 	}
 	const realWorkspace = realOf(workspace);

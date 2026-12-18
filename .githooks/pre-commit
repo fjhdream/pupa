@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-set -- web/src web/package.json src/desktop/app-icon.svg src/desktop/ask-mode.ts src/desktop/ask-server.ts
+set -- web/src web/package.json src/desktop/app-icon.svg src/desktop/ask-server.ts
 if ! git diff --cached --quiet -- "$@"; then
 	snapshot=$(mktemp -d "$PWD/web/.print-XXXXXX")
 	trap 'rm -rf "$snapshot"' EXIT

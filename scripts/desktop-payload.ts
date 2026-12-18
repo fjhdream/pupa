@@ -37,7 +37,13 @@ export const compileDesktop = (dir: string, extraEntry?: string) => {
 	const main = manifest.main.replace(/\.ts$/, ".js");
 	writeFileSync(
 		join(dir, "package.json"),
-		JSON.stringify({ ...manifest, main }),
+		JSON.stringify({
+			name: manifest.name,
+			version: manifest.version,
+			type: manifest.type,
+			private: true,
+			main,
+		}),
 	);
 	const hookSources = [
 		...closureOf(join(repo, "src/runtime/runners/confine-hook.ts")),
@@ -65,18 +71,13 @@ export const buildDesktop = (dir: string, extraEntry?: string) => {
 	}
 };
 
-// The payload installs only what the server and the desktop app run. The page
-// is already built into dist/web, so the web package and its dependencies stay
-// out of the payload's workspace and lockfile. The workspace file also makes
-// the payload its own workspace root, so pnpm does not climb into the
-// checkout it was built in.
 export const payloadWorkspace = "packages:\n  - packages/*\n";
 
-export const withoutImporter = (lockfile: string, importer: string) => {
+export function desktopLockfile(lockfile: string) {
 	const kept: string[] = [];
 	let skipping = false;
 	for (const line of lockfile.split("\n")) {
-		if (line === `  ${importer}:`) {
+		if (line === "  .:" || line === "  web:") {
 			skipping = true;
 			continue;
 		}
@@ -84,4 +85,4 @@ export const withoutImporter = (lockfile: string, importer: string) => {
 		if (!skipping) kept.push(line);
 	}
 	return kept.join("\n");
-};
+}

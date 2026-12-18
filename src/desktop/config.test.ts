@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { loadDesktopConfig } from "./config.ts";
-import {
-	asksForServerAddress,
-	rememberChoice,
-	rememberedChoice,
-	startupChoice,
-} from "./data-choice.ts";
+import { loadDesktopConfig, saveServerAddress } from "./config.ts";
 
 const userData = "/tmp/pupa-fake-profile";
 const databaseUrl = "postgres://pupa:pupa@127.0.0.1:5432/pupa";
@@ -19,7 +13,7 @@ after(() => {
 	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-test("uses the profile data dir and bundled web dir, ignoring server-only env vars", () => {
+test("protects the profile, uses the bundled web UI and ignores server settings", () => {
 	for (const [PORT, PUPA_HOST, PUPA_PUBLIC_URL, DATABASE_URL] of [
 		["4100", "0.0.0.0", "https://pupa.example.com", databaseUrl],
 		["http", "", "not a url", "mysql://nowhere"],
@@ -37,19 +31,26 @@ test("uses the profile data dir and bundled web dir, ignoring server-only env va
 			},
 			userData,
 		);
-		assert.equal(config.dataDir, "/tmp/pupa-fake-profile/data");
+		assert.deepEqual(config.isolation.denyRead, [userData]);
+		assert.deepEqual(config.server, {
+			ok: true,
+			origin: "https://app.pupa-ai.com",
+			unencrypted: false,
+		});
 		assert.match(config.webDir, /[/\\]dist[/\\]web$/);
 	}
 });
 
-test("lets the environment move the data directory, which the agent may not read", () => {
+test("protects an old external data directory as well as the profile", () => {
 	const config = loadDesktopConfig(
 		{ PUPA_DATA_DIR: "/tmp/pupa-elsewhere" },
 		userData,
 	);
 
-	assert.equal(config.dataDir, "/tmp/pupa-elsewhere");
-	assert.deepEqual(config.isolation.denyRead, ["/tmp/pupa-elsewhere"]);
+	assert.deepEqual(config.isolation.denyRead, [
+		userData,
+		"/tmp/pupa-elsewhere",
+	]);
 });
 
 test("widens what the agent may read and reach as the environment says", () => {
@@ -65,107 +66,48 @@ test("widens what the agent may read and reach as the environment says", () => {
 	assert.deepEqual(config.isolation.allowDomains, ["registry.example.com"]);
 });
 
-test("a first launch with no saved choice asks for online or Tailnet", () => {
-	assert.deepEqual(startupChoice(undefined, {}), { kind: "ask-mode" });
-	assert.deepEqual(startupChoice(undefined, { DATABASE_URL: " " }), {
-		kind: "ask-mode",
-	});
-	assert.equal(asksForServerAddress(undefined), false);
-	assert.equal(asksForServerAddress(undefined, { DATABASE_URL: " " }), false);
-});
-
-test("a legacy this-computer choice prompts for a server mode instead of failing", () => {
-	assert.deepEqual(startupChoice({ data: "this-computer" }, {}), {
-		kind: "ask-mode",
-	});
-	assert.deepEqual(
-		startupChoice(
-			{ data: "this-computer", serverUrl: "https://pupa.example.com" },
-			{},
-		),
-		{ kind: "ask-mode" },
-	);
-});
-
-test("a previously saved service address opens directly unless askAgain is set", () => {
-	assert.deepEqual(startupChoice({ data: "tailnet" }, {}), {
-		kind: "open",
-		choice: { data: "tailnet" },
-	});
-	assert.deepEqual(startupChoice({ data: "tailnet" }, {}, true), {
-		kind: "ask-mode",
-	});
-	assert.deepEqual(
-		startupChoice({ data: "server", serverUrl: "https://pupa-ai.com" }, {}),
-		{
-			kind: "open",
-			choice: { data: "server", serverUrl: "https://pupa-ai.com" },
-		},
-	);
-	assert.deepEqual(
-		startupChoice(
-			{ data: "server", serverUrl: "https://pupa-ai.com" },
-			{},
-			true,
-		),
-		{ kind: "ask-mode" },
-	);
-});
-
-test("a leftover database still asks for an address, not for a mode", () => {
-	assert.deepEqual(startupChoice(undefined, { DATABASE_URL: databaseUrl }), {
-		kind: "ask-address",
-		current: undefined,
-	});
-	assert.deepEqual(startupChoice({ data: "database" }, {}), {
-		kind: "ask-address",
-		current: undefined,
-	});
-	assert.deepEqual(
-		startupChoice(
-			{ data: "database", serverUrl: "https://pupa.example.com" },
-			{},
-		),
-		{ kind: "ask-address", current: "https://pupa.example.com" },
-	);
-	assert.equal(
-		asksForServerAddress(undefined, { DATABASE_URL: databaseUrl }),
-		true,
-	);
-	assert.equal(
-		asksForServerAddress(
-			{ data: "server", serverUrl: "https://pupa.example.com" },
-			{ DATABASE_URL: databaseUrl },
-		),
-		false,
-	);
-});
-
-test("a pick is remembered in its file, and legacy or damaged files are handled safely", () => {
-	const dir = mkdtempSync(join(tmpdir(), "pupa-data-choice-"));
+test("a profile keeps its server address across upgrades without rewriting old preferences", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-server-"));
 	tempDirs.push(dir);
 	const file = join(dir, "data-choice.json");
+	const origin = "https://pupa.example.com";
+	function read() {
+		return loadDesktopConfig({ DATABASE_URL: databaseUrl }, dir).server;
+	}
+	for (const data of ["server", "database", "this-computer"]) {
+		const saved = JSON.stringify({ data, serverUrl: `${origin}/room` });
+		writeFileSync(file, saved);
+		assert.deepEqual(read(), { ok: true, origin, unencrypted: false });
+		assert.equal(readFileSync(file, "utf8"), saved);
+	}
 
-	assert.equal(rememberedChoice(file), undefined);
-	rememberChoice(file, {
-		data: "server",
-		serverUrl: "https://pupa.example.com/room",
+	writeFileSync(file, JSON.stringify({ data: "this-computer" }));
+	assert.deepEqual(read(), {
+		ok: true,
+		origin: "https://app.pupa-ai.com",
+		unencrypted: false,
 	});
-	assert.deepEqual(rememberedChoice(file), {
-		data: "server",
-		serverUrl: "https://pupa.example.com",
+
+	saveServerAddress(dir, origin);
+	assert.deepEqual(read(), { ok: true, origin, unencrypted: false });
+	assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {
+		serverUrl: origin,
 	});
-	rememberChoice(file, { data: "tailnet" });
-	assert.deepEqual(rememberedChoice(file), { data: "tailnet" });
-	writeFileSync(file, `${JSON.stringify({ data: "this-computer" })}\n`);
-	assert.deepEqual(rememberedChoice(file), { data: "this-computer" });
-	writeFileSync(file, `${JSON.stringify({ data: "database" })}\n`);
-	assert.deepEqual(rememberedChoice(file), { data: "database" });
-	writeFileSync(
-		file,
-		`${JSON.stringify({ data: "server", serverUrl: "postgres://pupa:pupa@db/pupa" })}\n`,
-	);
-	assert.equal(rememberedChoice(file), undefined);
-	writeFileSync(file, "{ not json");
-	assert.equal(rememberedChoice(file), undefined);
+});
+
+test("a damaged preference or invalid server URL needs correction before connecting", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-invalid-server-"));
+	tempDirs.push(dir);
+	const file = join(dir, "data-choice.json");
+	for (const saved of [
+		"{",
+		"null",
+		JSON.stringify({ serverUrl: 42 }),
+		JSON.stringify({ serverUrl: databaseUrl }),
+		JSON.stringify({ serverUrl: "https://user:secret@pupa.example.com" }),
+	]) {
+		writeFileSync(file, saved);
+		assert.equal(loadDesktopConfig({}, dir).server.ok, false);
+		assert.equal(readFileSync(file, "utf8"), saved);
+	}
 });

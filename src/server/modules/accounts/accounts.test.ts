@@ -91,10 +91,7 @@ test("signup creates an account and team and signs the person in", async (t) => 
 
 test("the session cookie is Secure when the public URL is https", async (t) => {
 	const pupa = await startPupa({
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: new URL("https://pupa.example.com"),
-		},
+		publicUrl: new URL("https://pupa.example.com"),
 	});
 	t.after(() => pupa.close());
 

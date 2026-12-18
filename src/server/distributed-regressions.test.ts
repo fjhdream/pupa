@@ -98,22 +98,14 @@ test("1. warm room actors synchronize tail events across gateways for member adm
 	const gatewayA = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const gatewayB = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const worker = await startPupa({
 		databaseUrl,
@@ -122,11 +114,7 @@ test("1. warm room actors synchronize tail events across gateways for member adm
 			await blockWorker.promise;
 			return { reply: "ok" };
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "worker",
-		},
+		role: "worker",
 	});
 	const serverA = await listen(gatewayA.app);
 	const serverB = await listen(gatewayB.app);
@@ -258,22 +246,14 @@ test("2. pull-consumer machine on Gateway A executes second and subsequent runs 
 	const gatewayA = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const gatewayB = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const serverA = await listen(gatewayA.app);
 	const serverB = await listen(gatewayB.app);
@@ -603,12 +583,8 @@ test("6. claim-check promotes to immutable committed key on completeImageUpload,
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "all",
-			s3: s3Config,
-		},
+		role: "all",
+		s3: s3Config,
 	});
 	const dirGateway = await startPupa({
 		databaseUrl: await createTestDatabase(),
@@ -721,11 +697,7 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 		databaseUrl,
 		dataDir: sharedDir,
 		limits: { disconnectGraceMs: 10_000 },
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 
 	const storeA = await openPostgresStore(databaseUrl);
@@ -993,9 +965,7 @@ test("8. zombie machine holders are fenced when omitting epoch or immediately up
 			body: JSON.stringify({ connectionId: conn2, freeSlots: 1, waitMs: 0 }),
 		})
 	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
-	const job1Rerun = pull2.jobs[0];
-	assert.ok(job1Rerun);
-	assert.equal(job1Rerun.epoch, 2);
+	assert.deepEqual(pull2.jobs, []);
 
 	const run1Id = job1.runId as ReturnType<typeof queuedRunIds>[number];
 	const noEpochStep = await pupa.app.request(machinePaths.steps(run1Id), {
@@ -1014,16 +984,16 @@ test("8. zombie machine holders are fenced when omitting epoch or immediately up
 	assert.equal(noEpochStep.status, 404);
 	assert.equal(noEpochResult.status, 404);
 
-	const validSettle1 = await pupa.app.request(machinePaths.result(run1Id), {
+	const lateResult = await pupa.app.request(machinePaths.result(run1Id), {
 		method: "POST",
 		headers,
 		body: JSON.stringify({
-			epoch: job1Rerun.epoch,
+			epoch: job1.epoch,
 			kind: "replied",
 			reply: "conn2 done",
 		}),
 	});
-	assert.equal(validSettle1.status, 204);
+	assert.equal(lateResult.status, 404);
 
 	await say(ana.client, delivery.id, "@bot two");
 	const pullTask2 = (await (
@@ -1173,12 +1143,8 @@ test("10. cancelling a run while its outbox row is claimed by another node never
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const directStore = await openPostgresStore(databaseUrl);
 	t.after(async () => {
@@ -1277,11 +1243,7 @@ test("10. cancelling a run while its outbox row is claimed by another node never
 			workerExecutions += 1;
 			return { reply: "should never run" };
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "worker",
-		},
+		role: "worker",
 	});
 	t.after(() => worker.close());
 
@@ -1300,12 +1262,8 @@ test("11. headless PUPA_ROLE=worker drains stranded outbox items when control ga
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const ana = await setUpAdmin(gateway.app);
 	const delivery = await createDelivery(ana.client, { title: "Worker outbox" });
@@ -1327,11 +1285,7 @@ test("11. headless PUPA_ROLE=worker drains stranded outbox items when control ga
 			workerRuns += 1;
 			return { reply: "Drained by worker" };
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "worker",
-		},
+		role: "worker",
 	});
 	const directStore = await openPostgresStore(databaseUrl);
 	t.after(async () => {
@@ -1401,7 +1355,7 @@ test("11. headless PUPA_ROLE=worker drains stranded outbox items when control ga
 	assert.deepEqual(await directStore.pendingOutboxRunIds(), []);
 });
 
-test("12. machine reruns refresh seenContext", async (t) => {
+test("12. a new machine process cannot execute an interrupted run twice", async (t) => {
 	const sharedPupa = await startPupa({ limits: { disconnectGraceMs: 10_000 } });
 	const sharedServer = await listen(sharedPupa.app);
 	t.after(async () => {
@@ -1455,6 +1409,7 @@ test("12. machine reruns refresh seenContext", async (t) => {
 	});
 	assert.equal(patchRes.status, 204);
 
+	let executions = 0;
 	const stop2 = new AbortController();
 	const loop2 = runMachine({
 		serverUrl: sharedServer.url,
@@ -1466,10 +1421,10 @@ test("12. machine reruns refresh seenContext", async (t) => {
 		log: quietLog,
 		signal: stop2.signal,
 		runners: {
-			"claude-code": async () => ({
-				reply:
-					'Done.\n```pupa-context\n{"patches":[{"op":"set","field":"goal","value":"Final goal"}]}\n```',
-			}),
+			"claude-code": async () => {
+				executions++;
+				return { reply: "duplicate" };
+			},
 		},
 	});
 	t.after(async () => {
@@ -1478,13 +1433,8 @@ test("12. machine reruns refresh seenContext", async (t) => {
 	});
 
 	const evs = await readEvents(client, delivery.id, finishedRuns(1));
-	const replies = evs.flatMap((e) =>
-		e.kind === "message.posted" ? [e.message.body] : [],
-	);
-	assert.equal(
-		replies.some((b) => b.includes("这次没有改约定")),
-		false,
-	);
+	assert.equal(executions, 0);
+	assert.equal(outcomeOf(evs, queuedRunIds(evs)[0])?.kind, "failed");
 });
 
 test("13. runMachine exits promptly with MachineReplacedError when an exited job is retrying settle against a 503 server", async (t) => {
@@ -1627,12 +1577,8 @@ test("14. per-agent run claiming preserves room event order across out-of-order 
 	const setupNode = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const setupServer = await listen(setupNode.app);
 	const ana = await setUpAdmin(setupNode.app);
@@ -1726,11 +1672,7 @@ test("14. per-agent run claiming preserves room event order across out-of-order 
 			if (requestLine.includes("second-task")) executedOrder.push("second");
 			return { reply: "ok" };
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "worker",
-		},
+		role: "worker",
 	});
 	t.after(() => worker.close());
 
@@ -1759,12 +1701,8 @@ test("15. expired image sweep atomically deletes unbound claims before removing 
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "all",
-			s3: s3Config,
-		},
+		role: "all",
+		s3: s3Config,
 	});
 	const server = await listen(gateway.app);
 
@@ -2055,11 +1993,7 @@ test("17. reconcileOnce atomically verifies lease expiration so a concurrent wor
 			await finishJob.promise;
 			return { reply: "renewed-and-replied" };
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "all",
-		},
+		role: "all",
 	});
 	const server = await listen(node.app);
 
@@ -2164,17 +2098,13 @@ test("18. legacy pre-1.10 machine clients receive 200 image bytes instead of 307
 		contract: {
 			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "all",
-			s3: {
-				endpoint: s3.endpoint,
-				bucket: s3.bucket,
-				region: s3.region,
-				accessKeyId: s3.accessKeyId,
-				secretAccessKey: s3.secretAccessKey,
-			},
+		role: "all",
+		s3: {
+			endpoint: s3.endpoint,
+			bucket: s3.bucket,
+			region: s3.region,
+			accessKeyId: s3.accessKeyId,
+			secretAccessKey: s3.secretAccessKey,
 		},
 	});
 	const server = await listen(gateway.app);
@@ -2285,17 +2215,13 @@ test("19. completeImageUpload releases completion claims on S3 failures and reco
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "all",
-			s3: {
-				endpoint: s3.endpoint,
-				bucket: s3.bucket,
-				region: s3.region,
-				accessKeyId: s3.accessKeyId,
-				secretAccessKey: s3.secretAccessKey,
-			},
+		role: "all",
+		s3: {
+			endpoint: s3.endpoint,
+			bucket: s3.bucket,
+			region: s3.region,
+			accessKeyId: s3.accessKeyId,
+			secretAccessKey: s3.secretAccessKey,
 		},
 	});
 	const server = await listen(gateway.app);
@@ -2360,7 +2286,7 @@ test("19. completeImageUpload releases completion claims on S3 failures and reco
 	assert.equal(recoveredComplete.status, 200);
 });
 
-test("20. a pull-consumer heartbeat that omits a leased run releases it while a pull is open", {
+test("20. a pull-consumer heartbeat that omits a dispatched run cannot trigger a second execution", {
 	timeout: 20_000,
 }, async (t) => {
 	const pupa = await startPupa({ limits: { disconnectGraceMs: 10_000 } });
@@ -2433,10 +2359,7 @@ test("20. a pull-consumer heartbeat that omits a leased run releases it while a 
 			body: JSON.stringify({ connectionId, freeSlots: 1, waitMs: 0 }),
 		})
 	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
-	const again = second.jobs[0];
-	assert.ok(again);
-	assert.equal(again.runId, dropped.runId);
-	assert.equal(again.epoch, dropped.epoch + 1);
+	assert.deepEqual(second.jobs, []);
 	await pupa.close();
 	await Promise.resolve(openPull).catch(() => undefined);
 });
@@ -2630,21 +2553,13 @@ test("22. concurrent signup requests for the same email across gateways create o
 		databaseUrl,
 		dataDir: sharedDir,
 		passwords: barrierPasswords,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const gatewayB = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
 		passwords: barrierPasswords,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const directStore = await openPostgresStore(databaseUrl);
 	t.after(async () => {
@@ -3018,18 +2933,15 @@ test("24. createS3ObjectStore preserves existing bucket lifecycle and CORS polic
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: tempDir(),
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: new URL("https://pupa.example.com"),
-			role: "all",
-			s3: {
-				endpoint: s3.endpoint,
-				publicEndpoint: s3.endpoint,
-				bucket: s3.bucket,
-				region: s3.region,
-				accessKeyId: s3.accessKeyId,
-				secretAccessKey: s3.secretAccessKey,
-			},
+		publicUrl: new URL("https://pupa.example.com"),
+		role: "all",
+		s3: {
+			endpoint: s3.endpoint,
+			publicEndpoint: s3.endpoint,
+			bucket: s3.bucket,
+			region: s3.region,
+			accessKeyId: s3.accessKeyId,
+			secretAccessKey: s3.secretAccessKey,
 		},
 	});
 	t.after(async () => {
@@ -3136,12 +3048,8 @@ test("25. server worker renews its run lease during room-lease contention in job
 	const controlNode = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const server = await listen(controlNode.app);
 	const directStore = await openPostgresStore(databaseUrl);
@@ -3195,11 +3103,7 @@ test("25. server worker renews its run lease during room-lease contention in job
 		databaseUrl,
 		dataDir: sharedDir,
 		runner: async () => ({ reply: "survived-prep-contention" }),
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "worker",
-		},
+		role: "worker",
 	});
 
 	t.after(async () => {
@@ -3229,11 +3133,7 @@ test("26. large multi-job machine pulls stay below maxFrameChars per batch and e
 		databaseUrl,
 		dataDir: sharedDir,
 		runner: async () => ({ reply: "R".repeat(124 * 1024) }),
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "all",
-		},
+		role: "all",
 	});
 	const server = await listen(node.app, async (request, env) => {
 		const pathname = new URL(request.url).pathname;
@@ -3341,11 +3241,7 @@ test("27. pullMachineJobs fences run claims against a replacement connection reg
 	const gatewayB = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const serverB = await listen(gatewayB.app);
 	const ana = await setUpAdmin(gatewayB.app);
@@ -3478,11 +3374,7 @@ test("28. pullMachineJobs refuses to dispatch a job cancelled while buildMachine
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const server = await listen(gateway.app);
 	const ana = await setUpAdmin(gateway.app);
@@ -3598,11 +3490,7 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 	const gatewayA = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const serverA = await listen(gatewayA.app);
 	const ana = await setUpAdmin(gatewayA.app);
@@ -3723,11 +3611,7 @@ test("31. multi-job pull delayed past holdMs while assembling a second job is no
 	const setupNode = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const setupServer = await listen(setupNode.app);
 	const ana = await setUpAdmin(setupNode.app);
@@ -3912,12 +3796,8 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 	const gatewayB = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			s3: s3Config,
-		},
+		role: "control",
+		s3: s3Config,
 	});
 	const serverB = await listen(gatewayB.app);
 	t.after(async () => {
@@ -4073,11 +3953,7 @@ test("33. pullMachineJobs renews earlier claimed job leases throughout batch pre
 	const setupNode = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const setupServer = await listen(setupNode.app);
 	const ana = await setUpAdmin(setupNode.app);
@@ -4369,18 +4245,14 @@ test("35. transient S3 HTTP 503 during completeImageUpload inspection preserves 
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			s3: {
-				endpoint: s3.endpoint,
-				publicEndpoint: s3.endpoint,
-				bucket: s3.bucket,
-				region: s3.region,
-				accessKeyId: s3.accessKeyId,
-				secretAccessKey: s3.secretAccessKey,
-			},
+		role: "control",
+		s3: {
+			endpoint: s3.endpoint,
+			publicEndpoint: s3.endpoint,
+			bucket: s3.bucket,
+			region: s3.region,
+			accessKeyId: s3.accessKeyId,
+			secretAccessKey: s3.secretAccessKey,
 		},
 	});
 	const server = await listen(gateway.app);
@@ -4434,22 +4306,14 @@ test("36. finishMachineRun atomically honors a cancellation committed while wait
 	const gatewayA = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const serverA = await listen(gatewayA.app);
 
 	const gatewayB = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const serverB = await listen(gatewayB.app);
 
@@ -4794,11 +4658,7 @@ test("38. enabling S3 on an existing deployment preserves legacy dataDir image d
 	const legacyGateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const legacyServer = await listen(legacyGateway.app);
 	const ana = await setUpAdmin(legacyGateway.app);
@@ -4904,18 +4764,14 @@ test("38. enabling S3 on an existing deployment preserves legacy dataDir image d
 			}
 			return { reply: "server read legacy image" };
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "all",
-			s3: {
-				endpoint: s3.endpoint,
-				publicEndpoint: s3.endpoint,
-				bucket: s3.bucket,
-				region: s3.region,
-				accessKeyId: s3.accessKeyId,
-				secretAccessKey: s3.secretAccessKey,
-			},
+		role: "all",
+		s3: {
+			endpoint: s3.endpoint,
+			publicEndpoint: s3.endpoint,
+			bucket: s3.bucket,
+			region: s3.region,
+			accessKeyId: s3.accessKeyId,
+			secretAccessKey: s3.secretAccessKey,
 		},
 	});
 	const s3Server = await listen(s3Gateway.app);
@@ -4988,7 +4844,7 @@ test("38. enabling S3 on an existing deployment preserves legacy dataDir image d
 	assert.deepEqual(serverSeenBytes, tinyPng);
 });
 
-test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot overwrite replacement connection waiting reranPending state", async (t) => {
+test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot revive a dispatched run after connection replacement", async (t) => {
 	const databaseUrl = await createTestDatabase();
 	const sharedDir = tempDir();
 
@@ -5205,17 +5061,14 @@ test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot
 	assert.equal(reg2?.replaced, false);
 
 	const afterReg2 = await storeB.durableRun(runId);
-	assert.equal(afterReg2?.status, "waiting");
-	assert.equal(afterReg2?.reranPending, true);
+	assert.equal(afterReg2?.status, "finished");
 
 	releasePaused();
 	const staleHbRes = await staleHbPromise;
 	assert.equal(staleHbRes?.replaced, true);
 
 	const afterStaleHb = await storeB.durableRun(runId);
-	assert.equal(afterStaleHb?.status, "waiting");
-	assert.equal(afterStaleHb?.reranPending, true);
-	assert.equal(afterStaleHb?.leaseHolder, conn2);
+	assert.equal(afterStaleHb?.status, "finished");
 
 	const pulled2 = await coordinatorB.pullMachineJobs(
 		machineId,
@@ -5226,11 +5079,10 @@ test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot
 			waitMs: 0,
 		},
 	);
-	assert.equal(pulled2?.jobs.length, 1);
-	assert.equal(pulled2?.jobs[0]?.runId, runId);
+	assert.deepEqual(pulled2?.jobs, []);
 });
 
-test("40. legacy SSE client reconnecting after abrupt gateway failure recovers and reruns omitted run still leased to old connection", async (t) => {
+test("40. legacy SSE client reconnecting after abrupt gateway failure cannot rerun a dispatched job omitted by the new connection", async (t) => {
 	const databaseUrl = await createTestDatabase();
 	const sharedDir = tempDir();
 
@@ -5241,11 +5093,7 @@ test("40. legacy SSE client reconnecting after abrupt gateway failure recovers a
 		contract: {
 			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const gatewayB = await startPupa({
 		databaseUrl,
@@ -5254,11 +5102,7 @@ test("40. legacy SSE client reconnecting after abrupt gateway failure recovers a
 		contract: {
 			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	const directStore = await openPostgresStore(databaseUrl);
 
@@ -5362,9 +5206,10 @@ test("40. legacy SSE client reconnecting after abrupt gateway failure recovers a
 	}, "sse2 reports programs");
 
 	await eventually(
-		() => sse2.receivedRunIds.includes(runId),
-		"sse2 received recovered job without waiting for 75s legacy lease expiry",
+		async () => (await directStore.durableRun(runId))?.status === "finished",
+		"missing dispatch is settled",
 	);
+	assert.deepEqual(sse2.receivedRunIds, []);
 
 	const resFinish = await gatewayB.app.request(machinePaths.result(runId), {
 		method: "POST",
@@ -5374,8 +5219,8 @@ test("40. legacy SSE client reconnecting after abrupt gateway failure recovers a
 			reply: "recovered cleanly on sse2",
 		}),
 	});
-	assert.equal(resFinish.status, 204);
+	assert.equal(resFinish.status, 404);
 
 	const events = await directStore.eventsAfter(delivery.id, 0);
-	assert.equal(outcomeOf(events, runId)?.kind, "succeeded");
+	assert.equal(outcomeOf(events, runId)?.kind, "failed");
 });

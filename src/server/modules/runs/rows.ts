@@ -17,11 +17,6 @@ import {
 } from "../../../../packages/contract/src/machine-api.ts";
 import { Thinking } from "../../../../packages/contract/src/thinking.ts";
 import { MachineMount } from "../../../../packages/contract/src/workspaces.ts";
-import {
-	tailscaleBindingColumnSql,
-	tailscaleBindingRowFields,
-	withTailscaleBinding,
-} from "../../machine-tailscale.ts";
 import { deserializeContext } from "../../room-snapshot.ts";
 import { parseJson, safeParseJson } from "../../sql-values.ts";
 import type { MachineRecord, MachineStateRecord } from "../../store.ts";
@@ -33,6 +28,7 @@ export type DurableRunStatus =
 	| "finished";
 
 export type DurableRunExpiryGuard =
+	| { kind: "omitted"; connectionId: MachineConnectionId }
 	| { kind: "lease"; at: string }
 	| { kind: "grace"; at: string }
 	| { kind: "settling"; at: string };
@@ -109,19 +105,14 @@ export const MachineRow = z
 		owner_id: UserId,
 		name: z.string(),
 		created_at: z.string(),
-		...tailscaleBindingRowFields,
 	})
 	.transform(
-		(row): MachineRecord =>
-			withTailscaleBinding(
-				{
-					id: row.id,
-					ownerId: row.owner_id,
-					name: row.name,
-					createdAt: row.created_at,
-				},
-				row,
-			),
+		(row): MachineRecord => ({
+			id: row.id,
+			ownerId: row.owner_id,
+			name: row.name,
+			createdAt: row.created_at,
+		}),
 	);
 
 export const ProgramsPayload = MachineProgramsReport.shape.programs;
@@ -141,37 +132,32 @@ export const MachineStateRow = z
 		mounts_json: z.string().nullable(),
 		grace_until: z.string().nullable(),
 		hurry: z.boolean(),
-		...tailscaleBindingRowFields,
 	})
 	.transform(
-		(row): MachineStateRecord =>
-			withTailscaleBinding(
-				{
-					id: row.id,
-					ownerId: row.owner_id,
-					name: row.name,
-					createdAt: row.created_at,
-					lastSeenAt: row.last_seen_at,
-					connectionId:
-						row.connection_id === null
-							? null
-							: (MachineConnectionId.safeParse(row.connection_id).data ?? null),
-					contractVersion: row.contract_version,
-					programs:
-						row.programs_json === null
-							? null
-							: (ProgramsPayload.safeParse(parseJson(row.programs_json)).data ??
-								null),
-					mounts:
-						row.mounts_json === null
-							? []
-							: (MountsPayload.safeParse(safeParseJson(row.mounts_json)).data ??
-								[]),
-					graceUntil: row.grace_until,
-					hurry: row.hurry,
-				},
-				row,
-			),
+		(row): MachineStateRecord => ({
+			id: row.id,
+			ownerId: row.owner_id,
+			name: row.name,
+			createdAt: row.created_at,
+			lastSeenAt: row.last_seen_at,
+			connectionId:
+				row.connection_id === null
+					? null
+					: (MachineConnectionId.safeParse(row.connection_id).data ?? null),
+			contractVersion: row.contract_version,
+			programs:
+				row.programs_json === null
+					? null
+					: (ProgramsPayload.safeParse(parseJson(row.programs_json)).data ??
+						null),
+			mounts:
+				row.mounts_json === null
+					? []
+					: (MountsPayload.safeParse(safeParseJson(row.mounts_json)).data ??
+						[]),
+			graceUntil: row.grace_until,
+			hurry: row.hurry,
+		}),
 	);
 
 export const DurableRunRow = z
@@ -246,9 +232,10 @@ export const DurableRunRow = z
 		}),
 	);
 
-export const machineColumns = `id, owner_id, name, created_at, ${tailscaleBindingColumnSql}`;
+export const machineColumns = "id, owner_id, name, created_at";
 
-export const machineStateColumns = `id, owner_id, name, created_at, last_seen_at, connection_id, contract_version, programs_json, mounts_json, grace_until, hurry, ${tailscaleBindingColumnSql}`;
+export const machineStateColumns =
+	"id, owner_id, name, created_at, last_seen_at, connection_id, contract_version, programs_json, mounts_json, grace_until, hurry";
 
 export const durableRunColumns =
 	"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, full_restarts, seen_context_json, job_json, next_batch, step_count, created_at, updated_at";

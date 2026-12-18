@@ -103,37 +103,27 @@ for (const [theme, rules] of [
 	});
 }
 
-for (const screen of ["ask-mode", "ask-server"]) {
-	test(`desktop ${screen} keeps text, controls and focus readable in both themes`, () => {
-		const page = readFileSync(
-			new URL(`../../src/desktop/${screen}.ts`, import.meta.url),
-			"utf8",
-		);
-		const themes = [...page.matchAll(/:root\s*\{([^}]+)\}/g)];
-		assert.equal(themes.length, 2);
-		for (const [, rules = ""] of themes) {
-			const tokens = tokensIn(rules);
-			function check(fg: string, bg: string, min: number) {
-				const ratio = contrast(tokens.get(fg) ?? "", tokens.get(bg) ?? "");
-				assert.ok(
-					ratio >= min,
-					`${screen} ${fg} on ${bg} is ${ratio.toFixed(2)} to 1`,
-				);
-			}
-			check("--ink", "--paper", readable);
-			check("--ink", "--wash", readable);
-			check("--accent", "--paper", 3);
-			if (screen === "ask-mode") {
-				check("--line", "--paper", 3);
-				check("--accent", "--wash", 3);
-			} else {
-				check("--control-border", "--paper", 3);
-				for (const text of ["--ink-muted", "--warn", "--danger"]) {
-					check(text, "--paper", readable);
-				}
-				check("--on-accent", "--accent-fill", readable);
-				check("--on-accent", "--accent-fill-hover", readable);
-			}
+test("desktop server address keeps text, controls and focus readable in both themes", () => {
+	const page = readFileSync(
+		new URL("../../src/desktop/ask-server.ts", import.meta.url),
+		"utf8",
+	);
+	const themes = [...page.matchAll(/:root\s*\{([^}]+)\}/g)];
+	assert.equal(themes.length, 2);
+	for (const [, rules = ""] of themes) {
+		const tokens = tokensIn(rules);
+		function check(fg: string, bg: string, min: number) {
+			const ratio = contrast(tokens.get(fg) ?? "", tokens.get(bg) ?? "");
+			assert.ok(ratio >= min, `${fg} on ${bg} is ${ratio.toFixed(2)} to 1`);
 		}
-	});
-}
+		check("--ink", "--paper", readable);
+		check("--ink", "--wash", readable);
+		check("--accent", "--paper", 3);
+		check("--control-border", "--paper", 3);
+		for (const text of ["--ink-muted", "--warn", "--danger"]) {
+			check(text, "--paper", readable);
+		}
+		check("--on-accent", "--accent-fill", readable);
+		check("--on-accent", "--accent-fill-hover", readable);
+	}
+});

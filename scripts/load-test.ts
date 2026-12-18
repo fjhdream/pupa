@@ -1,4 +1,3 @@
-// Load test for a shared-mode Pupa server. See "压测" in docs/reference.md.
 //   node scripts/load-test.ts <scenario> [options]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";

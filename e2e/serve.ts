@@ -34,12 +34,10 @@ const databaseUrl = process.env.DATABASE_URL ?? (await createTestDatabase());
 
 const server = await startServer({
 	dataDir,
-	mode: {
-		databaseUrl,
-		host: "127.0.0.1",
-		publicUrl: undefined,
-		orgSignup: orgSignupFlag === "open",
-	},
+	databaseUrl,
+	host: "127.0.0.1",
+	publicUrl: undefined,
+	orgSignup: orgSignupFlag === "open",
 	port,
 	runners: scriptedRunners,
 	limits: { disconnectGraceMs: 4_000 },

@@ -33,7 +33,6 @@ import {
 	webApi,
 } from "../../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../../runtime/log.ts";
-import type { PeerIdentityResolver } from "../../../../runtime/tailscale/index.ts";
 import {
 	fenced,
 	mount,
@@ -43,11 +42,7 @@ import {
 	unauthenticated,
 	withBody,
 } from "../../../http.ts";
-import {
-	createMachineAuthenticator,
-	type MachineFenceEvent,
-	mountMachineTailscaleBindingRoute,
-} from "../../../machine-tailscale.ts";
+import { createMachineAuthenticator } from "../../../machine-auth.ts";
 import type { MachineRecord, MachineStateRecord } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import { hashToken, newToken } from "../../accounts/index.ts";
@@ -66,9 +61,6 @@ const viewStateIn =
 			online: status.online,
 			programs: status.programs,
 			mounts: [...machine.mounts],
-			...(machine.tailscaleBinding === undefined
-				? {}
-				: { tailscaleBinding: machine.tailscaleBinding }),
 			createdAt: machine.createdAt,
 		};
 	};
@@ -84,8 +76,6 @@ export const machineRoutes = (
 		log,
 		closing,
 		dataDir,
-		peerIdentityResolver,
-		onFence,
 	}: {
 		store: RunsStore;
 		sessions: Sessions;
@@ -95,8 +85,6 @@ export const machineRoutes = (
 		log: Logger;
 		closing: AbortSignal;
 		dataDir: string;
-		peerIdentityResolver?: PeerIdentityResolver;
-		onFence?: (event: MachineFenceEvent) => void;
 	},
 ) => {
 	mount(
@@ -148,12 +136,7 @@ export const machineRoutes = (
 		});
 	};
 
-	const authenticated = createMachineAuthenticator({
-		store,
-		peerIdentityResolver,
-		log,
-		onFence,
-	});
+	const authenticated = createMachineAuthenticator(store);
 
 	mount(
 		app,
@@ -181,8 +164,6 @@ export const machineRoutes = (
 			return c.body(null, 204);
 		}),
 	);
-
-	mountMachineTailscaleBindingRoute(app, { store, sessions, log, view });
 
 	mount(
 		app,

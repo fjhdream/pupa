@@ -229,8 +229,6 @@ export const scriptedRunners: Runners = {
 		runnerFor(requestSection(request.prompt))(request, emit),
 };
 
-// What this computer runs in local mode. Codex answers in its own words, so
-// a room shows which agent replied.
 export const localRunners: Runners = {
 	...scriptedRunners,
 	codex: createScriptedRunner({
