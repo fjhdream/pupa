@@ -225,6 +225,7 @@ const tablesOf: Record<string, readonly string[]> = {
 		"client_message_ids",
 	],
 	"src/server/modules/runs": ["durable_runs", "machines"],
+	"src/server/modules/sandboxes": ["machine_sandboxes"],
 	"src/server/modules/workspaces": [
 		"workspaces",
 		"workspace_syncs",
@@ -245,6 +246,7 @@ const foreignTables: Record<string, readonly string[]> = {
 		"users",
 	],
 	"src/server/modules/runs": ["workspace_syncs", "workspaces"],
+	"src/server/modules/sandboxes": ["durable_runs", "machines"],
 	"src/server/modules/workspaces": ["durable_runs"],
 };
 
