@@ -13,6 +13,7 @@ type Vars = {
 	roomStatus: string;
 	roomOutcome: string;
 	pullPhase: string;
+	hbPhase: string;
 	violation: string;
 };
 
@@ -106,7 +107,7 @@ export const state = (v: Vars) => {
 	return `Queued in DB${cancelTag} (${mode}, ${conn})`;
 };
 
-export const step = (action: string, _from: Vars, to: Vars) => {
+export const step = (action: string, from: Vars, to: Vars) => {
 	switch (action) {
 		case "EnqueueRun":
 			return "user @mentions agent";
@@ -123,6 +124,13 @@ export const step = (action: string, _from: Vars, to: Vars) => {
 				? "in-flight heartbeat resurrects stopped machine"
 				: "pull machine sends heartbeat";
 		case "HeartbeatApply":
+			if (
+				from.hbPhase === "omit_drop" &&
+				from.rStatus !== "finished" &&
+				to.rStatus === "finished"
+			) {
+				return "server closes the omitted dispatch without repeating it";
+			}
 			return "coordinator applies heartbeat run state";
 		case "HeartbeatAppendResumed":
 			return to.violation === "post_finish_event"
