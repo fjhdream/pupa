@@ -37,11 +37,11 @@ import {
 	useState,
 } from "react";
 import { Avatar } from "../../Avatar.tsx";
+import type { BlockedAgents } from "../../agent-readiness.ts";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { t } from "../../i18n.ts";
 import { ImageIcon, SendIcon, Spinner } from "../../icons.tsx";
-import type { BlockedAgents } from "../../readiness.ts";
 import { ThinkingControls, ThinkingMark } from "../../ThinkingControls.tsx";
 import { AttachTray, type DraftImage } from "../attachments/index.ts";
 import {

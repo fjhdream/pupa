@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { newId } from "@pupa/contract/ids.ts";
 import { MountName } from "@pupa/contract/workspaces.ts";
 import { applyLanguage } from "./i18n.ts";
 import {
 	agentBlockLabels,
 	blockedText,
 	failureSentence,
+	hostLabel,
 	modelLabel,
 	orgRoleLabels,
 	problemText,
 	programFactMarks,
 	programProblemText,
+	restingLabels,
 	retryWarning,
+	runsWhere,
 	workspaceBackingLabel,
 } from "./labels.ts";
 
@@ -209,4 +213,28 @@ test("labels workspace backings clearly", () => {
 		}),
 		"本机挂载:docs",
 	);
+});
+
+test("a sandbox agent runs in a cloud sandbox, whatever its machine is called", (context) => {
+	context.after(() => applyLanguage("zh-CN", []));
+	const host = {
+		kind: "machine",
+		machineId: newId.machine(),
+		machineName: "sbx-7",
+		sandbox: true,
+	} as const;
+	const { sandbox: _, ...laptop } = { ...host, machineName: "笔记本" };
+	applyLanguage("zh-CN", []);
+	assert.equal(hostLabel(host), "云端沙箱");
+	assert.equal(runsWhere(host), "在云端沙箱里运行");
+	assert.equal(restingLabels.preparing.label, "准备中");
+	assert.equal(restingLabels.asleep.label, "休眠中");
+	assert.equal(hostLabel(laptop), "笔记本");
+	assert.equal(runsWhere(laptop), "在「笔记本」上运行");
+	applyLanguage("en", []);
+	assert.equal(hostLabel(host), "Cloud sandbox");
+	assert.equal(runsWhere(host), "Runs in a cloud sandbox");
+	assert.equal(restingLabels.preparing.label, "Preparing");
+	assert.equal(restingLabels.asleep.label, "Asleep");
+	assert.equal(runsWhere(laptop), "Runs on “笔记本”");
 });

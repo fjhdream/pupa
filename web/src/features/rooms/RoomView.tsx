@@ -26,7 +26,7 @@ import {
 	VersionsIcon,
 } from "../../icons.tsx";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
-import { useBlockedAgents } from "../../readiness.ts";
+import { useAgentReadiness } from "../../readiness.ts";
 import { formatReviewLabel, type Review, reviewOf } from "../../review.ts";
 import {
 	ArtifactPanel,
@@ -103,7 +103,7 @@ export const RoomView = ({
 			onReconnect();
 		previousConnection.current = connection;
 	}, [connection, onReconnect]);
-	const blocked = useBlockedAgents(delivery.id);
+	const { blocked, resting } = useAgentReadiness(delivery.id, state.members);
 	const pages = useMemo(() => historyPages(delivery.id), [delivery.id]);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
@@ -276,6 +276,7 @@ export const RoomView = ({
 							deliveryId={delivery.id}
 							state={state}
 							blocked={blocked}
+							resting={resting}
 							selfId={self?.id}
 							inviteNote={inviteNote}
 							wide={rail.wide}
@@ -503,6 +504,7 @@ export const RoomView = ({
 					deliveryId={delivery.id}
 					state={state}
 					blocked={blocked}
+					resting={resting}
 					selfId={self?.id}
 					inviteNote={inviteNote}
 				/>

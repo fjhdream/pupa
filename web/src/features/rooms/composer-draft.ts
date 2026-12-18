@@ -1,9 +1,9 @@
 import { blankAsEmpty } from "@pupa/contract/blank-text.ts";
 import type { Member } from "@pupa/contract/events.ts";
 import type { DeliveryId, UserId } from "@pupa/contract/ids.ts";
+import type { BlockedAgents } from "../../agent-readiness.ts";
 import { t } from "../../i18n.ts";
 import { imageSentences } from "../../images.ts";
-import type { BlockedAgents } from "../../readiness.ts";
 
 export const draftCanSend = ({
 	text,

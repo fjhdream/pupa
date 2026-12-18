@@ -812,7 +812,6 @@
 		"web/src/features/rooms/timeline-window.test.ts": 1,
 		"web/src/perf.test.ts": 2,
 		"web/src/perf.ts": 2,
-		"web/src/readiness.ts": 1,
 		"web/src/theme.ts": 1,
 		"web/vite.config.ts": 1
 	},

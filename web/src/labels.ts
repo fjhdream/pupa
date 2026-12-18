@@ -7,6 +7,7 @@ import type {
 	RunnerKind,
 } from "@pupa/contract/events.ts";
 import type { OrgRole } from "@pupa/contract/orgs.ts";
+import type { Resting } from "@pupa/contract/programs.ts";
 import type { ProgramStatus } from "@pupa/contract/web-api.ts";
 import type { WorkspaceBacking } from "@pupa/contract/workspaces.ts";
 import { locale, t } from "./i18n.ts";
@@ -95,6 +96,10 @@ export const defaultNames = {
 	antigravity: "Antigravity",
 } satisfies Record<RunnerKind, string>;
 
+export function inSandbox(host: AgentHost | undefined): boolean {
+	return host?.kind === "machine" && host.sandbox === true;
+}
+
 const hostText = (host: AgentHost) => {
 	switch (host.kind) {
 		case "server":
@@ -103,6 +108,12 @@ const hostText = (host: AgentHost) => {
 				runs: t("在服务器上运行", "Runs on the server"),
 			};
 		case "machine":
+			if (host.sandbox === true) {
+				return {
+					label: t("云端沙箱", "Cloud sandbox"),
+					runs: t("在云端沙箱里运行", "Runs in a cloud sandbox"),
+				};
+			}
 			return {
 				label: host.machineName,
 				runs: t(
@@ -151,6 +162,27 @@ export const agentBlockLabels = {
 		return t("还不能用", "Not ready");
 	},
 } satisfies Record<BlockedState, string>;
+
+export const restingLabels = {
+	get preparing() {
+		return {
+			label: t("准备中", "Preparing"),
+			sentence: t(
+				"云端沙箱正在准备，@ 它会排队等待。",
+				"The cloud sandbox is being prepared, so @mentions wait in line.",
+			),
+		};
+	},
+	get asleep() {
+		return {
+			label: t("休眠中", "Asleep"),
+			sentence: t(
+				"云端沙箱休眠中，@ 它会自动唤醒。",
+				"The cloud sandbox is asleep, and an @mention wakes it.",
+			),
+		};
+	},
+} satisfies Record<Resting, { label: string; sentence: string }>;
 
 export const onlineLabel = (online: boolean) =>
 	online ? t("在线", "Online") : agentBlockLabels.offline;
@@ -432,8 +464,19 @@ export type BlockedFacts = {
 };
 
 // Why an agent cannot be mentioned or did not run.
-export const blockedText = (blocked: BlockedFacts): string => {
-	const { machineName, runner } = blocked;
+export const blockedText = (
+	blocked: BlockedFacts,
+	host?: AgentHost,
+): string => {
+	const sandbox = host !== undefined && inSandbox(host);
+	if (sandbox && blocked.state === "offline") {
+		return t(
+			"服务器暂时无法启动云端沙箱，请联系服务器管理员。",
+			"The server can’t start cloud sandboxes right now. Contact the server admin.",
+		);
+	}
+	const { runner } = blocked;
+	const machineName = sandbox ? hostLabel(host) : blocked.machineName;
 	if (machineName === undefined || runner === undefined) return blocked.hint;
 	const machine = t(`「${machineName}」`, `“${machineName}”`);
 	const program = runnerLabels[runner];

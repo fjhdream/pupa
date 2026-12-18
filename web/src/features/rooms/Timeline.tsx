@@ -18,6 +18,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type { BlockedAgents } from "../../agent-readiness.ts";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { t } from "../../i18n.ts";
 import { ArrowDownIcon } from "../../icons.tsx";
@@ -28,7 +29,6 @@ import {
 	runsWhere,
 } from "../../labels.ts";
 import { mark, measure, perfNow, recordPhase } from "../../perf.ts";
-import type { BlockedAgents } from "../../readiness.ts";
 import { Time } from "../../Time.tsx";
 import { FormError } from "../accounts/index.ts";
 import { CheckProposalRow } from "../checks/index.tsx";

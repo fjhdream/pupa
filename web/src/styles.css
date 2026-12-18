@@ -339,7 +339,8 @@ a.button {
 	color: var(--success);
 }
 
-.badge-kind {
+.badge-kind,
+.badge-resting {
 	background: var(--surface-sunken);
 	color: var(--text-muted);
 }
