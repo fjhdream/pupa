@@ -14,8 +14,15 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { api, errorText, isApiError, staleContextMessage } from "../../api.ts";
+import {
+	api,
+	type ClientError,
+	errorText,
+	isApiError,
+	staleContextMessage,
+} from "../../api.ts";
 import { usePanelEscape } from "../../Dialog.tsx";
+import { locale, t } from "../../i18n.ts";
 import {
 	AgreementIcon,
 	AskIcon,
@@ -37,20 +44,12 @@ type Editor =
 	| { kind: "goal"; value: string; base: string }
 	| { kind: "list"; field: ListField; items: Row[]; base: readonly string[] };
 
-const listLabels = {
-	constraints: "不能做",
-	decisions: "已经定了",
-	openQuestions: "还没定",
-} as const satisfies Record<ListField, string>;
-
 const sectionIcons = {
 	goal: <TargetIcon />,
 	constraints: <BanIcon />,
 	decisions: <DecisionIcon />,
 	openQuestions: <AskIcon />,
 } satisfies Record<SectionId, ReactNode>;
-
-const tooLong = "最多 40 条，每条不超过 500 字。";
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -73,7 +72,7 @@ export const ContextCard = ({
 	);
 	const latestRef = useRef<HTMLDivElement>(null);
 	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<ClientError | "tooLong" | null>(null);
 	const rows = useRef(0);
 	const toggleRef = useRef<HTMLButtonElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -92,17 +91,17 @@ export const ContextCard = ({
 	const sections = agreementSections(context);
 	const foldedDraft = !open && editor.kind !== "closed";
 	const actionLabel = !loaded
-		? "正在加载共享约定"
+		? t("正在加载共享约定", "Loading shared context")
 		: open
-			? "收起"
+			? t("收起", "Collapse shared context")
 			: editor.kind !== "closed"
-				? "继续编辑共享约定"
+				? t("继续编辑共享约定", "Resume editing shared context")
 				: quickEdit
-					? "写一下"
-					: "完整约定";
+					? t("写一下", "Add current focus in shared context")
+					: t("完整约定", "Show shared context");
 	const actionTitle =
 		!open && written && editor.kind === "closed"
-			? `完整约定 · ${preview}`
+			? t(`完整约定 · ${preview}`, `Show shared context · ${preview}`)
 			: actionLabel;
 	const closeEditor = () => {
 		setEditor({ kind: "closed" });
@@ -206,7 +205,7 @@ export const ContextCard = ({
 		}
 		const parsed = PatchContextRequest.safeParse({ patches, base });
 		if (!parsed.success) {
-			setError(tooLong);
+			setError("tooLong");
 			return;
 		}
 		const saved = editorKey(editor);
@@ -219,7 +218,7 @@ export const ContextCard = ({
 			if (isApiError(result.error, "stale_context")) {
 				setReview("required");
 			} else {
-				setError(errorText(result.error));
+				setError(result.error);
 			}
 			return;
 		}
@@ -251,16 +250,21 @@ export const ContextCard = ({
 
 	const comparison = stale ? (
 		<p className="field-error" role="alert">
-			{staleContextMessage}
+			{staleContextMessage()}
 		</p>
 	) : comparing && editor.kind !== "closed" ? (
 		<div className="context-latest" tabIndex={-1} ref={latestRef} role="status">
-			<span className="context-label">最新内容</span>
+			<span className="context-label">{t("最新内容", "Latest version")}</span>
 			<p>
 				{(editor.kind === "list" ? editor.base.join("\n") : editor.base) ||
-					"（空）"}
+					t("（空）", "(Empty)")}
 			</p>
-			<p className="context-hint">请在下方合并修改，保存会替换以上内容。</p>
+			<p className="context-hint">
+				{t(
+					"请在下方合并修改，保存会替换以上内容。",
+					"Merge below to replace this version",
+				)}
+			</p>
 		</div>
 	) : null;
 	const actions = (
@@ -270,7 +274,11 @@ export const ContextCard = ({
 				className="button button-primary button-small"
 				disabled={saving}
 			>
-				{stale ? "对照最新内容" : comparing ? "保存我的修改" : "保存"}
+				{stale
+					? t("对照最新内容", "Compare with latest")
+					: comparing
+						? t("保存我的修改", "Save my changes")
+						: t("保存", "Save")}
 			</button>
 			<button
 				type="button"
@@ -278,7 +286,9 @@ export const ContextCard = ({
 				onClick={closeEditor}
 				disabled={saving}
 			>
-				{stale || comparing ? "放弃我的修改" : "取消"}
+				{stale || comparing
+					? t("放弃我的修改", "Discard my changes")
+					: t("取消", "Cancel")}
 			</button>
 		</div>
 	);
@@ -286,7 +296,7 @@ export const ContextCard = ({
 	return (
 		<section
 			className="context-card"
-			aria-label="共享约定"
+			aria-label={t("共享约定", "Shared context")}
 			data-expanded={open ? "true" : "false"}
 		>
 			<button
@@ -305,32 +315,50 @@ export const ContextCard = ({
 				}}
 			>
 				{foldedDraft ? <DraftIcon /> : <AgreementIcon />}
-				共享约定
-				{foldedDraft && <span className="file-count">编辑中</span>}
+				<span className="tab-long">{t("共享约定", "Shared context")}</span>
+				{locale() === "en" && (
+					<span className="tab-short" aria-hidden="true">
+						Context
+					</span>
+				)}
+				{foldedDraft && (
+					<span className="file-count">{t("编辑中", "Editing")}</span>
+				)}
 			</button>
 			<span
 				className="context-compact-text sr-only"
 				data-empty={written ? "false" : "true"}
 				aria-live="polite"
 			>
-				{!loaded ? "" : written ? preview : "还没写眼前这一步"}
+				{!loaded
+					? ""
+					: written
+						? preview
+						: t("还没写眼前这一步", "No current focus yet")}
 			</span>
 			{open && (
 				<div className="context-body" id={panelId} ref={bodyRef}>
 					{!stale && error !== null && (
 						<p className="field-error" role="alert">
-							{error}
+							{error === "tooLong"
+								? t(
+										"最多 40 条，每条不超过 500 字。",
+										"Use up to 40 items of 500 characters each.",
+									)
+								: errorText(error)}
 						</p>
 					)}
 					<div className="context-focus-block" data-section="focus">
 						<div className="context-section-head">
 							<span className="context-label-row">
 								<FlagIcon />
-								<h2 className="context-label">眼前这一步</h2>
+								<h2 className="context-label">
+									{t("眼前这一步", "Current focus")}
+								</h2>
 							</span>
 							{editor.kind === "closed" && (
 								<EditButton
-									label="修改眼前这一步"
+									label={t("修改眼前这一步", "Edit current focus")}
 									onClick={() =>
 										setEditor({
 											kind: "focus",
@@ -345,12 +373,14 @@ export const ContextCard = ({
 							<form className="context-editor" onSubmit={onSubmit}>
 								{comparison}
 								<label className="field">
-									<span className="sr-only">眼前这一步</span>
+									<span className="sr-only">
+										{t("眼前这一步", "Current focus")}
+									</span>
 									<textarea
 										className="input"
 										rows={3}
 										value={editor.value}
-										aria-label="眼前这一步"
+										aria-label={t("眼前这一步", "Current focus")}
 										disabled={saving}
 										onChange={(event) => {
 											if (saving) return;
@@ -365,7 +395,7 @@ export const ContextCard = ({
 								className="context-focus"
 								data-empty={written ? "false" : "true"}
 							>
-								{written ? context.focus : "还没写"}
+								{written ? context.focus : t("还没写", "Not set yet")}
 							</p>
 						)}
 					</div>
@@ -382,7 +412,10 @@ export const ContextCard = ({
 								</span>
 								{editor.kind === "closed" && (
 									<EditButton
-										label={`修改${section.label}`}
+										label={t(
+											`修改${section.label}`,
+											`Edit ${section.label.toLowerCase()}`,
+										)}
 										onClick={() =>
 											setEditor(
 												section.id === "goal"
@@ -409,12 +442,12 @@ export const ContextCard = ({
 								<form className="context-editor" onSubmit={onSubmit}>
 									{comparison}
 									<label className="field">
-										<span className="sr-only">我们要做</span>
+										<span className="sr-only">{section.label}</span>
 										<textarea
 											className="input"
 											rows={2}
 											value={editor.value}
-											aria-label="我们要做"
+											aria-label={section.label}
 											disabled={saving}
 											onChange={(event) => {
 												if (saving) return;
@@ -432,7 +465,10 @@ export const ContextCard = ({
 											<input
 												className="input"
 												value={item.value}
-												aria-label={`${listLabels[editor.field]}，第 ${index + 1} 条`}
+												aria-label={t(
+													`${section.label}，第 ${index + 1} 条`,
+													`${section.label}, item ${index + 1}`,
+												)}
 												disabled={saving}
 												onChange={(event) => {
 													if (saving) return;
@@ -449,7 +485,10 @@ export const ContextCard = ({
 											<button
 												type="button"
 												className="link-button"
-												aria-label={`删除${listLabels[editor.field]}第 ${index + 1} 条`}
+												aria-label={t(
+													`删除${section.label}第 ${index + 1} 条`,
+													`Remove item ${index + 1} from ${section.label.toLowerCase()}`,
+												)}
 												disabled={saving}
 												onClick={() => {
 													if (saving) return;
@@ -464,7 +503,7 @@ export const ContextCard = ({
 													});
 												}}
 											>
-												删除
+												{t("删除", "Remove")}
 											</button>
 										</div>
 									))}
@@ -480,20 +519,21 @@ export const ContextCard = ({
 											});
 										}}
 									>
-										再加一条
+										{t("再加一条", "Add another")}
 									</button>
 									{actions}
 								</form>
 							) : (
 								<p className={section.text ? "context-prose" : "sr-only"}>
-									{section.text === "" ? "还没有" : section.text}
+									{section.text === "" ? t("还没有", "None yet") : section.text}
 								</p>
 							)}
 						</div>
 					))}
 					{context.summary !== "" && editor.kind === "closed" && (
 						<p className="context-summary">
-							整理（仅供阅读）：{context.summary}
+							{t("整理（仅供阅读）：", "Summary (read only) · ")}
+							{context.summary}
 						</p>
 					)}
 				</div>

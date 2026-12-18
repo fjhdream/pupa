@@ -1,6 +1,7 @@
 import type { DiagnosticFault } from "@pupa/contract/diagnostics/types.ts";
 import type { RoomState, RoomWorkspaceState } from "@pupa/contract/room.ts";
 import { listDate } from "../../format.ts";
+import { t } from "../../i18n.ts";
 
 export type WorkspaceStatus =
 	| { kind: "auto-ok" }
@@ -41,9 +42,10 @@ export function formatLastSynced(
 	now?: Date,
 ): string {
 	if (lastSyncedAt === null) {
-		return "尚未同步";
+		return t("尚未同步", "Never synced");
 	}
-	return `上次同步 ${listDate(lastSyncedAt, now ?? new Date())}`;
+	const date = listDate(lastSyncedAt, now ?? new Date());
+	return t(`上次同步 ${date}`, `Last synced ${date}`);
 }
 
 export function workspaceSyncFault(message: string): DiagnosticFault {

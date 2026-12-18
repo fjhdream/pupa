@@ -1,4 +1,5 @@
 import { type ReactNode, useId } from "react";
+import { t } from "../../i18n.ts";
 import { ArrowDownIcon } from "../../icons.tsx";
 
 export type Tone = "danger" | "unavailable";
@@ -12,7 +13,10 @@ export type Choices<Value extends string> = ReadonlyArray<{
 export function Tag({ label, tone }: { label?: string; tone: Tone }) {
 	return (
 		<span className={`perm-tag perm-tag-${tone}`}>
-			{label ?? (tone === "danger" ? "高风险" : "暂不可用")}
+			{label ??
+				(tone === "danger"
+					? t("高风险", "High risk")
+					: t("暂不可用", "Unavailable"))}
 		</span>
 	);
 }
@@ -107,7 +111,7 @@ export function ToggleRow({
 	onChange: (checked: boolean) => void;
 }) {
 	const tone = checked ? "danger" : undefined;
-	const text = checked ? "传入" : "不传";
+	const text = checked ? t("传入", "Pass") : t("不传", "Omit");
 	return (
 		<FlagRow {...row} value={<RowValue text={text} tone={tone} />}>
 			<fieldset className="perm-options">

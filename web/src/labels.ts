@@ -9,12 +9,21 @@ import type {
 import type { OrgRole } from "@pupa/contract/orgs.ts";
 import type { ProgramStatus } from "@pupa/contract/web-api.ts";
 import type { WorkspaceBacking } from "@pupa/contract/workspaces.ts";
+import { locale, t } from "./i18n.ts";
 
 const modelLabels: Partial<Record<AgentModel, string>> = {
-	opus: "Opus（跟随 CLI）",
-	sonnet: "Sonnet（跟随 CLI）",
-	haiku: "Haiku（跟随 CLI）",
-	fable: "Fable（跟随 CLI）",
+	get opus() {
+		return t("Opus（跟随 CLI）", "Opus (CLI version)");
+	},
+	get sonnet() {
+		return t("Sonnet（跟随 CLI）", "Sonnet (CLI version)");
+	},
+	get haiku() {
+		return t("Haiku（跟随 CLI）", "Haiku (CLI version)");
+	},
+	get fable() {
+		return t("Fable（跟随 CLI）", "Fable (CLI version)");
+	},
 	"claude-opus-5-5": "Opus 5.5",
 	"claude-sonnet-5-5": "Sonnet 5.5",
 	"claude-haiku-5-5": "Haiku 5.5",
@@ -54,9 +63,15 @@ export const modelLabel = (runner: RunnerKind, model: AgentModel): string => {
 };
 
 export const orgRoleLabels = {
-	owner: "所有者",
-	admin: "管理员",
-	member: "成员",
+	get owner() {
+		return t("所有者", "Owner");
+	},
+	get admin() {
+		return t("管理员", "Admin");
+	},
+	get member() {
+		return t("成员", "Member");
+	},
 } satisfies Record<OrgRole, string>;
 
 export const runnerLabels = {
@@ -83,11 +98,17 @@ export const defaultNames = {
 const hostText = (host: AgentHost) => {
 	switch (host.kind) {
 		case "server":
-			return { label: "服务器", runs: "在服务器上运行" };
+			return {
+				label: t("服务器", "Server"),
+				runs: t("在服务器上运行", "Runs on the server"),
+			};
 		case "machine":
 			return {
 				label: host.machineName,
-				runs: `在「${host.machineName}」上运行`,
+				runs: t(
+					`在「${host.machineName}」上运行`,
+					`Runs on “${host.machineName}”`,
+				),
 			};
 		default: {
 			const _exhaustive: never = host;
@@ -103,9 +124,12 @@ export const runsWhere = (host: AgentHost) => hostText(host).runs;
 export const workspaceBackingLabel = (backing: WorkspaceBacking): string => {
 	switch (backing.kind) {
 		case "remote-desk":
-			return "远程工作桌";
+			return t("远程工作桌", "Remote desk");
 		case "host-mount":
-			return `本机挂载:${backing.mountName}`;
+			return t(
+				`本机挂载:${backing.mountName}`,
+				`Local mount · ${backing.mountName}`,
+			);
 		default: {
 			const _exhaustive: never = backing;
 			return _exhaustive;
@@ -114,46 +138,32 @@ export const workspaceBackingLabel = (backing: WorkspaceBacking): string => {
 };
 
 export const agentBlockLabels = {
-	revoked: "已撤销",
-	offline: "离线",
-	checking: "正在检查",
-	"not-ready": "还不能用",
+	get revoked() {
+		return t("已撤销", "Revoked");
+	},
+	get offline() {
+		return t("离线", "Offline");
+	},
+	get checking() {
+		return t("正在检查", "Checking");
+	},
+	get "not-ready"() {
+		return t("还不能用", "Not ready");
+	},
 } satisfies Record<BlockedState, string>;
 
-export const onlineLabel = (online: boolean) => (online ? "在线" : "离线");
+export const onlineLabel = (online: boolean) =>
+	online ? t("在线", "Online") : agentBlockLabels.offline;
 
-export const programStateLabel = (status: ProgramStatus) => {
-	switch (status.state) {
-		case "offline":
-			return "离线";
-		case "checking":
-			return "正在检查";
-		case "ready":
-			return "可以正常使用";
-		case "not-ready":
-			return "还不能用";
-		default: {
-			const _exhaustive: never = status;
-			return _exhaustive;
-		}
-	}
-};
+export const programStateLabel = (status: ProgramStatus) =>
+	status.state === "ready"
+		? t("可以正常使用", "Ready to use")
+		: agentBlockLabels[status.state];
 
 export const programStateShort = (status: ProgramStatus) => {
-	switch (status.state) {
-		case "offline":
-			return "离线";
-		case "checking":
-			return "检查中";
-		case "ready":
-			return "可用";
-		case "not-ready":
-			return "还不能用";
-		default: {
-			const _exhaustive: never = status;
-			return _exhaustive;
-		}
-	}
+	if (status.state === "ready") return t("可用", "Ready");
+	if (status.state === "checking") return t("检查中", "Checking");
+	return agentBlockLabels[status.state];
 };
 
 export type ProgramFact = {
@@ -181,12 +191,16 @@ export const programFactMarks = (
 				{
 					kind: "installed",
 					on: status.installed,
-					label: status.installed ? "已安装" : "未安装",
+					label: status.installed
+						? t("已安装", "Installed")
+						: t("未安装", "Not installed"),
 				},
 				{
 					kind: "signed-in",
 					on: status.loggedIn,
-					label: status.loggedIn ? "已登录" : "未登录",
+					label: status.loggedIn
+						? t("已登录", "Signed in")
+						: t("未登录", "Signed out"),
 				},
 			];
 		default: {
@@ -196,28 +210,48 @@ export const programFactMarks = (
 	}
 };
 
-export const retryWarning = "重新发起可能重复上次的修改。";
+export function retryWarning() {
+	return t("重新发起可能重复上次的修改。", "Retrying may repeat past changes.");
+}
 
 export const failureSentence = (failure: RunFailure) => {
 	switch (failure.reason) {
 		case "agent":
-			return "Agent 运行出错。";
+			return t("Agent 运行出错。", "The agent encountered an error.");
 		case "sandbox-unavailable":
-			return "沙箱启动失败，Agent 未运行。Linux 上请安装 bubblewrap 后重试。";
+			return t(
+				"沙箱启动失败，Agent 未运行。Linux 上请安装 bubblewrap 后重试。",
+				"The sandbox failed to start, so the agent didn’t run. On Linux, install bubblewrap and try again.",
+			);
 		case "no-reply":
-			return "Agent 未回复，请补充要求后再 @ 它。";
+			return t(
+				"Agent 未回复，请补充要求后再 @ 它。",
+				"The agent didn’t reply. Add more detail and @mention it again.",
+			);
 		case "machine-offline":
-			return `「${failure.machineName}」离线，请机主启动 Pupa 机器程序后重试。`;
+			return t(
+				`「${failure.machineName}」离线，请机主启动 Pupa 机器程序后重试。`,
+				`“${failure.machineName}” is offline. Ask its owner to start the Pupa machine client, then try again.`,
+			);
 		case "machine-disconnected":
-			return `「${failure.machineName}」连接中断，再 @ 一次可重试。`;
+			return t(
+				`「${failure.machineName}」连接中断，再 @ 一次可重试。`,
+				`“${failure.machineName}” disconnected. @mention the agent again to retry.`,
+			);
 		case "machine-revoked":
-			return `「${failure.machineName}」的凭证已撤销，原 Agent 无法重试。请重新添加机器和 Agent。`;
+			return t(
+				`「${failure.machineName}」的凭证已撤销，原 Agent 无法重试。请重新添加机器和 Agent。`,
+				`The credentials for “${failure.machineName}” were revoked. This agent can’t retry. Add the machine and agent again.`,
+			);
 		case "machine-not-ready":
 			return failure.state === undefined
 				? failure.hint
 				: blockedText({ ...failure, state: failure.state });
 		case "server-restarted":
-			return "服务重启中断了任务，再 @ 一次可重试。";
+			return t(
+				"服务重启中断了任务，再 @ 一次可重试。",
+				"A server restart interrupted the task. @mention the agent again to retry.",
+			);
 		default: {
 			const _exhaustive: never = failure;
 			return _exhaustive;
@@ -238,10 +272,24 @@ const command = {
 } as const satisfies Record<RunnerKind, string>;
 
 const install = {
-	"claude-code": "请先安装",
-	codex: "请先安装 Codex CLI",
-	cursor: "请先安装 Grok CLI（命令 grok）",
-	antigravity: "请先安装 Antigravity CLI（命令 agy）",
+	get "claude-code"() {
+		return t("请先安装", "Install it");
+	},
+	get codex() {
+		return t("请先安装 Codex CLI", "Install Codex CLI");
+	},
+	get cursor() {
+		return t(
+			"请先安装 Grok CLI（命令 grok）",
+			"Install Grok CLI (command grok)",
+		);
+	},
+	get antigravity() {
+		return t(
+			"请先安装 Antigravity CLI（命令 agy）",
+			"Install Antigravity CLI (command agy)",
+		);
+	},
 } as const satisfies Record<RunnerKind, string>;
 
 const statusCommand = {
@@ -258,17 +306,42 @@ const timeoutText = (runner: RunnerKind, installed: boolean) => {
 	const program = runnerLabels[runner];
 	if (installed) {
 		const check = statusCommand[runner];
-		return `检查 ${program} 超时了。${check} 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`;
+		return t(
+			`检查 ${program} 超时了。${check} 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`,
+			`The ${program} check timed out. Run ${check} directly on this machine and make sure it exits.`,
+		);
 	}
-	return `检查 ${program} 超时了。请确认命令 ${command[runner]} 能直接运行。`;
+	return t(
+		`检查 ${program} 超时了。请确认命令 ${command[runner]} 能直接运行。`,
+		`The ${program} check timed out. Make sure you can run ${command[runner]} directly.`,
+	);
 };
 
 const logIn = {
-	"claude-code": "请在这台电脑上登录后再重新连接。",
-	codex: "请在这台电脑上运行 codex login，然后再重新连接。",
-	cursor: "请在这台电脑上运行 grok login，然后再重新连接。",
-	antigravity:
-		"请在这台电脑上运行 agy 完成登录，然后再重新连接。Gemini API key 或 ADC 留在这台电脑上，Pupa 不收集。",
+	get "claude-code"() {
+		return t(
+			"请在这台电脑上登录后再重新连接。",
+			"Sign in on this machine, then reconnect.",
+		);
+	},
+	get codex() {
+		return t(
+			"请在这台电脑上运行 codex login，然后再重新连接。",
+			"Run codex login on this machine, then reconnect.",
+		);
+	},
+	get cursor() {
+		return t(
+			"请在这台电脑上运行 grok login，然后再重新连接。",
+			"Run grok login on this machine, then reconnect.",
+		);
+	},
+	get antigravity() {
+		return t(
+			"请在这台电脑上运行 agy 完成登录，然后再重新连接。Gemini API key 或 ADC 留在这台电脑上，Pupa 不收集。",
+			"Run agy on this machine to sign in, then reconnect. Your Gemini API key or ADC stays on this machine. Pupa doesn’t collect it.",
+		);
+	},
 } as const satisfies Record<RunnerKind, string>;
 
 export const problemText = (
@@ -276,24 +349,48 @@ export const problemText = (
 	problem: ProbeProblem,
 ): string => {
 	const program = runnerLabels[runner];
-	const runs = `请确认命令 ${command[runner]} 能直接运行，然后重新连接。`;
+	const runs = t(
+		`请确认命令 ${command[runner]} 能直接运行，然后重新连接。`,
+		`Make sure you can run ${command[runner]} directly, then reconnect.`,
+	);
 	switch (problem) {
 		case "missing":
-			return `没有安装 ${program}。${install[runner]}，然后重新连接这台机器。`;
+			return t(
+				`没有安装 ${program}。${install[runner]}，然后重新连接这台机器。`,
+				`${program} isn’t installed. ${install[runner]}, then reconnect this machine.`,
+			);
 		case "logged-out":
-			return `${program} 还没登录。${logIn[runner]}`;
+			return t(
+				`${program} 还没登录。${logIn[runner]}`,
+				`You’re signed out of ${program}. ${logIn[runner]}`,
+			);
 		case "login-unknown":
-			return `没能确认 ${program} 是否已登录。请先登录，然后重新连接这台机器。`;
+			return t(
+				`没能确认 ${program} 是否已登录。请先登录，然后重新连接这台机器。`,
+				`Couldn’t verify your ${program} sign-in. Sign in, then reconnect this machine.`,
+			);
 		case "timeout":
 			return timeoutText(runner, false);
 		case "broken":
-			return `${program} 没有正常响应。${runs}`;
+			return t(
+				`${program} 没有正常响应。${runs}`,
+				`${program} didn’t respond as expected. ${runs}`,
+			);
 		case "outdated":
-			return `${program} 版本太旧。请升级到 2.1.295 或更高，然后重新连接。`;
+			return t(
+				`${program} 版本太旧。请升级到 2.1.295 或更高，然后重新连接。`,
+				`${program} is out of date. Update to version 2.1.295 or later, then reconnect.`,
+			);
 		case "inside-workspace":
-			return `PATH 上先找到的 ${command[runner]} 在工作目录或 Agent 的临时目录里。请把 ${program} 装到这些目录以外，然后重新连接。`;
+			return t(
+				`PATH 上先找到的 ${command[runner]} 在工作目录或 Agent 的临时目录里。请把 ${program} 装到这些目录以外，然后重新连接。`,
+				`The first ${command[runner]} on PATH is in the working directory or the agent’s temporary directory. Install ${program} outside those directories, then reconnect.`,
+			);
 		case "machine-outdated":
-			return `这台机器上的 Pupa 机器程序版本过旧，还不支持 ${program}。请先更新那台电脑上的 Pupa，然后再重新连接。`;
+			return t(
+				`这台机器上的 Pupa 机器程序版本过旧，还不支持 ${program}。请先更新那台电脑上的 Pupa，然后再重新连接。`,
+				`The Pupa machine client is too old to support ${program}. Update Pupa on that machine, then reconnect.`,
+			);
 		default: {
 			const _exhaustive: never = problem;
 			return _exhaustive;
@@ -312,7 +409,11 @@ export const programProblemText = (
 ) => {
 	// The machine names the binary it actually ran. An older hint still says
 	// to reconnect, and this page replaces that wording.
-	if (status.problem === "timeout" && !status.hint.includes("重新连接")) {
+	if (
+		status.problem === "timeout" &&
+		!status.hint.includes("重新连接") &&
+		(locale() === "zh-CN" || status.installed === undefined)
+	) {
 		return status.hint;
 	}
 	return status.problem === "timeout" && status.installed !== undefined
@@ -334,19 +435,32 @@ export type BlockedFacts = {
 export const blockedText = (blocked: BlockedFacts): string => {
 	const { machineName, runner } = blocked;
 	if (machineName === undefined || runner === undefined) return blocked.hint;
-	const machine = `「${machineName}」`;
+	const machine = t(`「${machineName}」`, `“${machineName}”`);
 	const program = runnerLabels[runner];
 	switch (blocked.state) {
 		case "revoked":
-			return `${machine}已经撤销，这个 Agent 不能再运行了。请添加一个放在别的机器上的 Agent。`;
+			return t(
+				`${machine}已经撤销，这个 Agent 不能再运行了。请添加一个放在别的机器上的 Agent。`,
+				`${machine} was revoked. This agent can no longer run. Add an agent on another machine.`,
+			);
 		case "offline":
-			return `${machine}还没连上。请先在那台电脑上启动机器程序，连上后再试。`;
+			return t(
+				`${machine}还没连上。请先在那台电脑上启动机器程序，连上后再试。`,
+				`${machine} isn’t connected. Start the Pupa machine client there, then retry after it connects.`,
+			);
 		case "checking":
-			return `正在检查${machine}上的 ${program}，请稍等几秒再试。`;
-		case "not-ready":
-			return blocked.problem === undefined
-				? blocked.hint
-				: `${machine}上的 ${program} 还不能用。${problemText(runner, blocked.problem)}`;
+			return t(
+				`正在检查${machine}上的 ${program}，请稍等几秒再试。`,
+				`Checking ${program} on ${machine}. Try again in a few seconds.`,
+			);
+		case "not-ready": {
+			if (blocked.problem === undefined) return blocked.hint;
+			const problem = problemText(runner, blocked.problem);
+			return t(
+				`${machine}上的 ${program} 还不能用。${problem}`,
+				`${program} isn’t ready on ${machine}. ${problem}`,
+			);
+		}
 		default: {
 			const _exhaustive: never = blocked.state;
 			return _exhaustive;

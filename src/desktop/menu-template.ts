@@ -1,4 +1,6 @@
 import type { MenuItemConstructorOptions } from "electron";
+import { t } from "./language.ts";
+import type { DesktopLanguage } from "./language-bridge.ts";
 import type { UpdaterState } from "./updater.ts";
 
 export type UpdateMenu = {
@@ -8,6 +10,7 @@ export type UpdateMenu = {
 };
 
 export type DataMenu = {
+	language?: Pick<DesktopLanguage, "choice" | "set">;
 	currentMode?: "server" | "tailnet";
 	reconnectNeeded: boolean;
 	useTailnet?: () => void;
@@ -44,26 +47,32 @@ export const updateMenuItem = ({
 		case "error":
 			return {
 				id: updateMenuId,
-				label: "检查更新…",
+				label: t("检查更新…", "Check for updates…"),
 				enabled: true,
 				click: () => checkForUpdates(),
 			};
 		case "checking":
 			return {
 				id: updateMenuId,
-				label: "正在检查更新…",
+				label: t("正在检查更新…", "Checking for updates…"),
 				enabled: false,
 			};
 		case "downloading":
 			return {
 				id: updateMenuId,
-				label: `正在下载更新 v${state.version}`,
+				label: t(
+					`正在下载更新 v${state.version}`,
+					`Downloading update v${state.version}`,
+				),
 				enabled: false,
 			};
 		case "ready":
 			return {
 				id: updateMenuId,
-				label: `重启以更新到 v${state.version}`,
+				label: t(
+					`重启以更新到 v${state.version}`,
+					`Restart to update to v${state.version}`,
+				),
 				enabled: true,
 				click: () => installUpdate(),
 			};
@@ -74,8 +83,29 @@ export const updateMenuItem = ({
 	}
 };
 
+function languageMenu(
+	language: Pick<DesktopLanguage, "choice" | "set">,
+): MenuItemConstructorOptions {
+	const labels = [
+		["system", t("跟随系统", "Follow system")],
+		["zh-CN", "简体中文"],
+		["en", "English"],
+	] as const;
+	return {
+		label: t("语言", "Language"),
+		submenu: labels.map(([choice, label]) => ({
+			id: `language-${choice}`,
+			type: "radio",
+			label,
+			checked: language.choice === choice,
+			click: () => language.set(choice),
+		})),
+	};
+}
+
 export const applicationMenuTemplate = ({
 	currentMode,
+	language,
 	reconnectNeeded,
 	useTailnet,
 	changeServer,
@@ -86,32 +116,34 @@ export const applicationMenuTemplate = ({
 	{
 		label: "Pupa",
 		submenu: [
-			{ role: "about", label: "关于 Pupa" },
+			{ role: "about", label: t("关于 Pupa", "About Pupa") },
 			...(update === undefined ? [] : [updateMenuItem(update)]),
 			...(copyDiagnostics === undefined
 				? []
 				: [
 						{
 							id: copyDiagnosticsMenuId,
-							label: "复制诊断信息",
+							label: t("复制诊断信息", "Copy diagnostics"),
 							click: () => copyDiagnostics(),
 						},
 					]),
+			...(language === undefined ? [] : [languageMenu(language)]),
 			{ type: "separator" },
-			{ role: "hide", label: "隐藏 Pupa" },
+			{ role: "hide", label: t("隐藏 Pupa", "Hide Pupa") },
 			{ type: "separator" },
-			{ role: "quit", label: "退出 Pupa" },
+			{ role: "quit", label: t("退出 Pupa", "Quit Pupa") },
 		],
 	},
 	{
-		label: "数据",
+		label: t("数据", "Data"),
+		visible: currentMode !== undefined,
 		submenu: [
 			...(useTailnet === undefined
 				? []
 				: [
 						{
 							id: tailnetMenuId,
-							label: "Tailscale 联机",
+							label: t("Tailscale 联机", "Connect via Tailscale"),
 							type: "checkbox" as const,
 							checked: currentMode === "tailnet",
 							click: () => useTailnet(),
@@ -119,14 +151,14 @@ export const applicationMenuTemplate = ({
 					]),
 			{
 				id: changeServerMenuId,
-				label: "更改服务地址",
+				label: t("更改服务地址", "Change server address…"),
 				click: () => changeServer(),
 			},
 			...(reconnectNeeded
 				? [
 						{
 							id: reconnectMenuId,
-							label: "重新连接这台电脑",
+							label: t("重新连接这台电脑", "Reconnect this computer"),
 							click: () => reconnect(),
 						},
 					]
@@ -134,38 +166,38 @@ export const applicationMenuTemplate = ({
 		],
 	},
 	{
-		label: "编辑",
+		label: t("编辑", "Edit"),
 		submenu: [
-			{ role: "undo", label: "撤销" },
-			{ role: "redo", label: "重做" },
+			{ role: "undo", label: t("撤销", "Undo") },
+			{ role: "redo", label: t("重做", "Redo") },
 			{ type: "separator" },
-			{ role: "cut", label: "剪切" },
-			{ role: "copy", label: "拷贝" },
-			{ role: "paste", label: "粘贴" },
-			{ role: "selectAll", label: "全选" },
+			{ role: "cut", label: t("剪切", "Cut") },
+			{ role: "copy", label: t("拷贝", "Copy") },
+			{ role: "paste", label: t("粘贴", "Paste") },
+			{ role: "selectAll", label: t("全选", "Select All") },
 		],
 	},
 	{
-		label: "视图",
+		label: t("视图", "View"),
 		submenu: [
-			{ role: "reload", label: "重新载入" },
+			{ role: "reload", label: t("重新载入", "Reload") },
 			{ type: "separator" },
-			{ role: "resetZoom", label: "实际大小" },
-			{ role: "zoomIn", label: "放大" },
-			{ role: "zoomOut", label: "缩小" },
+			{ role: "resetZoom", label: t("实际大小", "Actual Size") },
+			{ role: "zoomIn", label: t("放大", "Zoom In") },
+			{ role: "zoomOut", label: t("缩小", "Zoom Out") },
 			{ type: "separator" },
-			{ role: "togglefullscreen", label: "进入全屏" },
+			{ role: "togglefullscreen", label: t("进入全屏", "Enter Full Screen") },
 			{ type: "separator" },
-			{ role: "toggleDevTools", label: "开发者工具" },
+			{ role: "toggleDevTools", label: t("开发者工具", "Developer Tools") },
 		],
 	},
 	{
-		label: "窗口",
+		label: t("窗口", "Window"),
 		submenu: [
-			{ role: "minimize", label: "最小化" },
-			{ role: "zoom", label: "缩放" },
+			{ role: "minimize", label: t("最小化", "Minimize") },
+			{ role: "zoom", label: t("缩放", "Zoom") },
 			{ type: "separator" },
-			{ role: "close", label: "关闭" },
+			{ role: "close", label: t("关闭", "Close") },
 		],
 	},
 ];

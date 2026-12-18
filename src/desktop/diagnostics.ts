@@ -28,6 +28,7 @@ import {
 	readRedactedLogTailFile,
 } from "../runtime/diagnostics/index.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
+import { t } from "./language.ts";
 import type { StartupPerf } from "./startup-perf.ts";
 
 export const DIAG_CLIPBOARD_WRITE_CHANNEL =
@@ -691,7 +692,7 @@ export const createDesktopDiagnostics = (
 					type: "error",
 					message: title,
 					detail,
-					buttons: ["复制诊断信息", "关闭"],
+					buttons: [t("复制诊断信息", "Copy diagnostics"), t("关闭", "Close")],
 					defaultId: 0,
 					cancelId: 1,
 				});
@@ -718,11 +719,20 @@ export const createDesktopDiagnostics = (
 		}
 		const suffix =
 			copied && crashFilePath !== undefined
-				? "\n\n脱敏诊断报告已写入剪贴板与 logs/last-boot-crash.txt。"
+				? t(
+						"\n\n脱敏诊断报告已写入剪贴板与 logs/last-boot-crash.txt。",
+						"\n\nThe redacted diagnostic report was copied to the clipboard and saved to logs/last-boot-crash.txt.",
+					)
 				: copied
-					? "\n\n脱敏诊断报告已写入剪贴板。"
+					? t(
+							"\n\n脱敏诊断报告已写入剪贴板。",
+							"\n\nThe redacted diagnostic report was copied to the clipboard.",
+						)
 					: crashFilePath !== undefined
-						? "\n\n脱敏诊断报告已写入 logs/last-boot-crash.txt。"
+						? t(
+								"\n\n脱敏诊断报告已写入 logs/last-boot-crash.txt。",
+								"\n\nThe redacted diagnostic report was saved to logs/last-boot-crash.txt.",
+							)
 						: "";
 		try {
 			dialog.showErrorBox(title, `${detail}${suffix}`);

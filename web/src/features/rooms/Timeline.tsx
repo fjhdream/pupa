@@ -19,6 +19,7 @@ import {
 	useState,
 } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
+import { t } from "../../i18n.ts";
 import { ArrowDownIcon } from "../../icons.tsx";
 import {
 	failureSentence,
@@ -62,21 +63,27 @@ function RecoveryRequest({
 	agent: string;
 }) {
 	const { value, retry } = useMessage(source.message);
-	if (value === undefined) return <p role="status">正在加载原请求…</p>;
+	if (value === undefined) {
+		return (
+			<p role="status">{t("正在加载原请求…", "Loading original request…")}</p>
+		);
+	}
 	if (value === null) {
 		return (
 			<button type="button" className="link-button" onClick={retry}>
-				原请求加载失败，重试
+				{t("原请求加载失败，重试", "Retry loading original request")}
 			</button>
 		);
 	}
 	const files = imagesOf(value)
 		.map((file) => file.name)
-		.join("、");
+		.join(t("、", ", "));
 	return (
 		<details>
 			<summary>
-				{value.body.trim().split(/\r?\n/, 1)[0] || files || "查看原请求"}
+				{value.body.trim().split(/\r?\n/, 1)[0] ||
+					files ||
+					t("查看原请求", "View original request")}
 			</summary>
 			<p>{agent}</p>
 			{value.body && <p>{value.body}</p>}
@@ -109,7 +116,7 @@ const RecoveryCard = ({
 				reason: "machine-revoked",
 				machineName: entry.machineName,
 			})
-		: retryWarning;
+		: retryWarning();
 	const retryAll = async () => {
 		if (retrying || revoked || blockedHint) return;
 		setRetrying(true);
@@ -129,9 +136,15 @@ const RecoveryCard = ({
 		if (!result.ok) setError(result.error);
 	};
 	return (
-		<section className="recovery-card" aria-label="无法恢复">
+		<section
+			className="recovery-card"
+			aria-label={t("无法恢复", "Recovery failed")}
+		>
 			<p>
-				「{entry.machineName}」有 {entry.runIds.length} 条任务没能恢复。
+				{t(
+					`「${entry.machineName}」有 ${entry.runIds.length} 条任务没能恢复。`,
+					`Could not recover ${entry.runIds.length} ${entry.runIds.length === 1 ? "task" : "tasks"} on “${entry.machineName}”.`,
+				)}
 			</p>
 			{entry.requests.map(({ run, source, followUp }) => (
 				<div key={run.id}>
@@ -143,7 +156,8 @@ const RecoveryCard = ({
 					)}
 					{followUp && (
 						<p className="recovery-result">
-							已重新发起 · {headline[runState(followUp.status)]}
+							{t("已重新发起 ·", "Retried ·")}{" "}
+							{headline[runState(followUp.status)]}
 						</p>
 					)}
 				</div>
@@ -155,11 +169,18 @@ const RecoveryCard = ({
 							<button
 								type="button"
 								className="button button-small"
-								title={owns ? undefined : "只有这台电脑的主人能重试连接。"}
+								title={
+									owns
+										? undefined
+										: t(
+												"只有这台电脑的主人能重试连接。",
+												"Only the machine owner can reconnect.",
+											)
+								}
 								disabled={!owns}
 								onClick={() => void reconnect()}
 							>
-								重连机器
+								{t("重连机器", "Reconnect machine")}
 							</button>
 							<button
 								type="button"
@@ -168,12 +189,22 @@ const RecoveryCard = ({
 								disabled={retrying || blockedHint !== undefined}
 								onClick={() => void retryAll()}
 							>
-								重新发起本组（{pending.length} 条）
+								{t(
+									`重新发起本组（${pending.length} 条）`,
+									`Retry group (${pending.length} ${pending.length === 1 ? "task" : "tasks"})`,
+								)}
 							</button>
 						</div>
 					)}
 					<p>{sentence}</p>
-					{!revoked && !owns && <p>只有这台电脑的主人能重试连接。</p>}
+					{!revoked && !owns && (
+						<p>
+							{t(
+								"只有这台电脑的主人能重试连接。",
+								"Only the machine owner can reconnect.",
+							)}
+						</p>
+					)}
 					{!revoked && blockedHint && <p>{blockedHint}</p>}
 				</>
 			)}
@@ -188,9 +219,9 @@ const RecoveryCard = ({
 const joinText = (member: Member) => {
 	switch (member.kind) {
 		case "human":
-			return `${member.displayName} ${member.role === "owner" ? "创建了交付" : "加入了交付"}`;
+			return `${member.displayName} ${member.role === "owner" ? t("创建了交付", "created the delivery") : t("加入了交付", "joined the delivery")}`;
 		case "agent":
-			return `${member.displayName} 加入了交付 · ${modelLabel(member.agent.runner, member.agent.model)} · ${runsWhere(member.agent.host)}`;
+			return `${member.displayName} ${t("加入了交付", "joined the delivery")} · ${modelLabel(member.agent.runner, member.agent.model)} · ${runsWhere(member.agent.host)}`;
 		default: {
 			const _exhaustive: never = member;
 			return _exhaustive;
@@ -459,14 +490,22 @@ export const Timeline = ({
 				if (!artifact) return null;
 				const previous =
 					entry.previousId && state.artifacts.get(entry.previousId);
-				const who = memberById.get(entry.acceptedBy)?.displayName ?? "未知成员";
+				const who =
+					memberById.get(entry.acceptedBy)?.displayName ??
+					t("未知成员", "Unknown member");
 				return (
 					<p className="join">
 						<span>
 							<bdi>{who}</bdi>{" "}
 							{previous && previous.id !== artifact.id
-								? `将《${artifact.name}》的终稿从 v${previous.version} 改为 v${artifact.version}`
-								: `采纳了《${artifact.name}》v${artifact.version}`}
+								? t(
+										`将《${artifact.name}》的终稿从 v${previous.version} 改为 v${artifact.version}`,
+										`changed “${artifact.name}” final from v${previous.version} to v${artifact.version}`,
+									)
+								: t(
+										`采纳了《${artifact.name}》v${artifact.version}`,
+										`approved “${artifact.name}” v${artifact.version}`,
+									)}
 						</span>
 						<Time at={entry.at} />
 					</p>
@@ -517,7 +556,8 @@ export const Timeline = ({
 					return null;
 				}
 				const who =
-					memberById.get(edition.finalizedBy)?.displayName ?? "未知成员";
+					memberById.get(edition.finalizedBy)?.displayName ??
+					t("未知成员", "Unknown member");
 				const selected = selectedEditionId === edition.id;
 				return (
 					<div
@@ -531,10 +571,17 @@ export const Timeline = ({
 							onClick={() => onOpenEdition?.(edition.id)}
 						>
 							<span className="badge badge-accepted">
-								第 {edition.number} 版定稿
+								{t(
+									`第 ${edition.number} 版定稿`,
+									`Edition ${edition.number} signed off`,
+								)}
 							</span>
 							<span className="edition-milestone-meta">
-								<bdi>{who}</bdi> 落印 · {edition.artifactIds.length} 项交付物
+								<bdi>{who}</bdi>{" "}
+								{t(
+									`落印 · ${edition.artifactIds.length} 项交付物`,
+									`signed off · ${edition.artifactIds.length} ${edition.artifactIds.length === 1 ? "deliverable" : "deliverables"}`,
+								)}
 							</span>
 							{edition.summary !== "" && (
 								<span className="edition-milestone-summary">
@@ -548,15 +595,20 @@ export const Timeline = ({
 			}
 			case "reopened": {
 				const fromEdition = state.editions.get(entry.fromEditionId);
-				const who = memberById.get(entry.reopenedBy)?.displayName ?? "未知成员";
+				const who =
+					memberById.get(entry.reopenedBy)?.displayName ??
+					t("未知成员", "Unknown member");
 				return (
 					<p className="join">
 						<span>
 							<bdi>{who}</bdi>{" "}
 							{fromEdition === undefined
-								? "发起了新一轮修订"
-								: `基于第 ${fromEdition.number} 版发起了修订`}
-							{entry.reason ? `：${entry.reason}` : ""}
+								? t("发起了新一轮修订", "started a revision")
+								: t(
+										`基于第 ${fromEdition.number} 版发起了修订`,
+										`started a revision of Edition ${fromEdition.number}`,
+									)}
+							{entry.reason ? t(`：${entry.reason}`, ` · ${entry.reason}`) : ""}
 						</span>
 						<Time at={entry.at} />
 					</p>
@@ -596,12 +648,15 @@ export const Timeline = ({
 					event.preventDefault();
 				}}
 				role="log"
-				aria-label="交付动态"
+				aria-label={t("交付动态", "Delivery activity")}
 			>
 				<div className="column timeline-column">
 					{delivery.brief !== "" && (
-						<section className="brief" aria-label="交付说明">
-							<h2 className="brief-label">交付说明</h2>
+						<section
+							className="brief"
+							aria-label={t("交付说明", "Delivery brief")}
+						>
+							<h2 className="brief-label">{t("交付说明", "Delivery brief")}</h2>
 							<MessageBody body={delivery.brief} mentioned={[]} typed />
 						</section>
 					)}
@@ -634,7 +689,7 @@ export const Timeline = ({
 			{unseen && (
 				<button type="button" className="new-pill" onClick={jumpToBottom}>
 					<ArrowDownIcon />
-					新消息
+					{t("新消息", "New messages")}
 				</button>
 			)}
 		</div>

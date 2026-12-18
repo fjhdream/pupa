@@ -6,7 +6,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import {
 	app,
@@ -36,8 +35,15 @@ import {
 	createDesktopDiagnostics,
 	createRotatingFileLogger,
 	type DesktopDiagnostics,
+	isAllowedDiagSenderUrl,
 } from "./diagnostics.ts";
 import { desktopIdentity } from "./identity.ts";
+import { t } from "./language.ts";
+import {
+	createDesktopLanguage,
+	type DesktopLanguage,
+	preloadScript,
+} from "./language-bridge.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
 import { openDesktopData } from "./open-data.ts";
@@ -56,8 +62,6 @@ import {
 	type StartupPerf,
 } from "./startup-perf.ts";
 import { createDesktopUpdater, type DesktopUpdateOptions } from "./updater.ts";
-
-const preloadScript = fileURLToPath(new URL("./preload.cjs", import.meta.url));
 
 const safeAppVersion = () => {
 	try {
@@ -155,6 +159,7 @@ const openWindow = (
 	log: Logger,
 	// The data on show can change, and with it the server's origin.
 	currentOrigin: () => string,
+	language: DesktopLanguage,
 	partition: string,
 	desktopDiag: DesktopDiagnostics,
 	startupPerf?: StartupPerf,
@@ -177,6 +182,9 @@ const openWindow = (
 			preload: preloadScript,
 		},
 	});
+	language.bind(win, (target) =>
+		isAllowedDiagSenderUrl(target, currentOrigin()),
+	);
 	startupPerf?.mark("window_created");
 	const follow = (target: string) => {
 		const action = classifyLink(target, currentOrigin());
@@ -375,6 +383,8 @@ const startDesktop = async (
 	// the app before this computer's own window exists.
 	app.on("window-all-closed", () => {});
 	const userData = app.getPath("userData");
+	let refreshMenu = () => {};
+	const language = createDesktopLanguage(userData, () => refreshMenu());
 	const logPath = join(userData, "logs", "pupa.log");
 	desktopDiag.setUserData(userData);
 	desktopDiag.setLogPath(logPath);
@@ -469,7 +479,6 @@ const startDesktop = async (
 	let remoteFollow:
 		| { reconnectNeeded(): boolean; reconnect(): boolean }
 		| undefined;
-	let refreshMenu = () => {};
 
 	const updater =
 		update === false
@@ -518,19 +527,27 @@ const startDesktop = async (
 				case "up-to-date": {
 					await showWindowMessageBox({
 						type: "info",
-						message: "已经是最新版本",
-						detail: `当前运行的 Pupa v${outcome.currentVersion} 已是最新版本。`,
-						buttons: ["好"],
+						message: t("已经是最新版本", "Pupa is up to date"),
+						detail: t(
+							`当前运行的 Pupa v${outcome.currentVersion} 已是最新版本。`,
+							`You have the latest version of Pupa (v${outcome.currentVersion}).`,
+						),
+						buttons: [t("好", "OK")],
 					});
 					return;
 				}
 				case "ready": {
 					const { response } = await showWindowMessageBox({
 						type: "info",
-						message: `Pupa v${outcome.version} 已准备好安装`,
-						detail:
+						message: t(
+							`Pupa v${outcome.version} 已准备好安装`,
+							`Pupa v${outcome.version} is ready to install`,
+						),
+						detail: t(
 							"重启后将替换为新版本。如果现在不重启，退出 Pupa 时也会完成更新。",
-						buttons: ["立即重启", "稍后"],
+							"Restart to install the update now, or it will install the next time you quit Pupa.",
+						),
+						buttons: [t("立即重启", "Restart now"), t("稍后", "Later")],
 						defaultId: 0,
 						cancelId: 1,
 					});
@@ -540,9 +557,9 @@ const startDesktop = async (
 				case "error": {
 					await showWindowMessageBox({
 						type: "warning",
-						message: "检查更新失败",
+						message: t("检查更新失败", "Could not check for updates"),
 						detail: outcome.message,
-						buttons: ["好"],
+						buttons: [t("好", "OK")],
 					});
 					return;
 				}
@@ -615,7 +632,12 @@ const startDesktop = async (
 				});
 				if (mesh.uiUrl === undefined) {
 					await mesh.close();
-					throw new Error("Tailscale 联机节点的本机界面未能启动。");
+					throw new Error(
+						t(
+							"Tailscale 联机节点的本机界面未能启动。",
+							"The local interface for the Tailscale node failed to start.",
+						),
+					);
 				}
 				return { url: `${mesh.uiUrl}/`, close: mesh.close };
 			},
@@ -721,14 +743,43 @@ const startDesktop = async (
 			},
 		);
 	});
+	refreshMenu = () =>
+		Menu.setApplicationMenu(
+			buildApplicationMenu({
+				language,
+				currentMode: running?.choice.data,
+				reconnectNeeded: remoteFollow?.reconnectNeeded() ?? false,
+				useTailnet: () => void switchTo({ data: "tailnet" }),
+				reconnect: () => {
+					remoteFollow?.reconnect();
+				},
+				changeServer: () => void useServer(),
+				copyDiagnostics: sessionReady
+					? () => void desktopDiag.copyDiagnosticsNow(clipboard)
+					: undefined,
+				...(!sessionReady || updater === undefined
+					? {}
+					: {
+							update: {
+								state: updater.state(),
+								checkForUpdates: () => void checkForUpdatesManually(),
+								installUpdate: installUpdateAndRestart,
+							},
+						}),
+			}),
+		);
+
 	const startup = startupChoice(
 		remembered,
 		process.env,
 		existsSync(askAgainFile),
 	);
-	if (startup.kind === "ask-address") {
+	if (startup.kind !== "open") {
 		await app.whenReady();
-		const origin = await askServerUrl(startup.current, {
+		refreshMenu();
+	}
+	if (startup.kind === "ask-address") {
+		const origin = await askServerUrl(language, startup.current, {
 			allowTailnetHttp:
 				startup.current !== undefined &&
 				tailnetHttpAllowedOrigins.has(startup.current),
@@ -744,9 +795,8 @@ const startDesktop = async (
 		clearAskAgain();
 		saveChoice(running.choice);
 	} else if (startup.kind === "ask-mode") {
-		await app.whenReady();
 		const { askMode } = await import("./ask-mode.ts");
-		const mode = await askMode();
+		const mode = await askMode(language);
 		if (mode === "online") {
 			startupPerf.mark("choice_resolved");
 			keptServerUrl = defaultCloudOrigin;
@@ -774,34 +824,10 @@ const startDesktop = async (
 	const currentOrigin = () => new URL(running.url).origin;
 	activeOrigin = currentOrigin;
 
-	const showMenu = () =>
-		Menu.setApplicationMenu(
-			buildApplicationMenu({
-				currentMode: running.choice.data,
-				reconnectNeeded: remoteFollow?.reconnectNeeded() ?? false,
-				useTailnet: () => void switchTo({ data: "tailnet" }),
-				reconnect: () => {
-					remoteFollow?.reconnect();
-				},
-				changeServer: () => void useServer(),
-				copyDiagnostics: () => void desktopDiag.copyDiagnosticsNow(clipboard),
-				...(updater === undefined
-					? {}
-					: {
-							update: {
-								state: updater.state(),
-								checkForUpdates: () => void checkForUpdatesManually(),
-								installUpdate: installUpdateAndRestart,
-							},
-						}),
-			}),
-		);
-	refreshMenu = () => showMenu();
-
 	// The other server starts first, so a failure leaves the current one open.
 	const switchTo = async (choice: OpenChoice) => {
 		if (switching || choiceKey(choice) === choiceKey(running.choice)) {
-			showMenu();
+			refreshMenu();
 			return;
 		}
 		switching = true;
@@ -815,10 +841,14 @@ const startDesktop = async (
 			present();
 			await previous.close();
 		} catch (error) {
-			await reportDesktopFailure(desktopDiag, "没能打开这份数据", error);
+			await reportDesktopFailure(
+				desktopDiag,
+				t("没能打开这份数据", "Could not open this data"),
+				error,
+			);
 		} finally {
 			switching = false;
-			showMenu();
+			refreshMenu();
 		}
 	};
 
@@ -826,13 +856,13 @@ const startDesktop = async (
 		if (switching || asking) return;
 		const current = cloudOrigin(keptServerUrl);
 		asking = true;
-		const origin = await askServerUrl(current, {
+		const origin = await askServerUrl(language, current, {
 			allowTailnetHttp: tailnetHttpAllowedOrigins.has(current),
 		}).finally(() => {
 			asking = false;
 		});
 		if (origin === undefined) {
-			showMenu();
+			refreshMenu();
 			return;
 		}
 		recordConfirmedOrigin(origin);
@@ -860,6 +890,7 @@ const startDesktop = async (
 			show,
 			log,
 			currentOrigin,
+			language,
 			partition,
 			desktopDiag,
 			perfForWindow,
@@ -878,7 +909,7 @@ const startDesktop = async (
 
 	void app.whenReady().then(() => {
 		startupPerf.mark("app_ready");
-		showMenu();
+		refreshMenu();
 		if (autoCheckEnabled) updater?.startSchedule();
 		denyPermissions(session.defaultSession);
 		app.on("activate", present);
@@ -918,7 +949,11 @@ export const runDesktop = async (options: DesktopOptions) => {
 	try {
 		await startDesktop(options, startupPerf, desktopDiag);
 	} catch (error) {
-		await reportDesktopFailure(desktopDiag, "Pupa 无法启动", error);
+		await reportDesktopFailure(
+			desktopDiag,
+			t("Pupa 无法启动", "Pupa could not start"),
+			error,
+		);
 		app.exit(1);
 	}
 };

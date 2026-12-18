@@ -5,13 +5,22 @@ import {
 	type MessageImage,
 	modalityOf,
 } from "@pupa/contract/images.ts";
+import { t } from "../../i18n.ts";
 
 const badgeByModality = {
-	image: "图片",
+	get image() {
+		return t("图片", "Image");
+	},
 	pdf: "PDF",
-	audio: "音频",
-	video: "视频",
-	text: "文本",
+	get audio() {
+		return t("音频", "Audio");
+	},
+	get video() {
+		return t("视频", "Video");
+	},
+	get text() {
+		return t("文本", "Text");
+	},
 } as const satisfies Record<AttachmentModality, string>;
 
 export const modalityBadge = (mediaType: AttachmentMediaType): string =>

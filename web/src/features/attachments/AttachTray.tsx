@@ -3,7 +3,9 @@ import type {
 	MessageImage,
 } from "@pupa/contract/images.ts";
 import type { MouseEvent } from "react";
+import { type ClientError, errorText } from "../../api.ts";
 import { formatBytes } from "../../format.ts";
+import { t } from "../../i18n.ts";
 import { ImageIcon } from "../../icons.tsx";
 import { modalityBadge } from "./attachments.ts";
 
@@ -16,9 +18,26 @@ export type DraftImage = {
 } & (
 	| { status: "uploading"; file: File; abort: AbortController }
 	| { status: "ready"; image: MessageImage; reused?: boolean }
-	| { status: "failed"; file: File; reason: string | null }
+	| { status: "failed"; file: File; error: ClientError }
 );
 
+function UploadFailure({ name, error }: { name: string; error: ClientError }) {
+	const detail =
+		(error.kind === "api" || error.kind === "unrecognized") && error.message
+			? t(`，${error.message}`, `. ${errorText(error)}`)
+			: "";
+	return (
+		<span
+			className="st"
+			data-tone="bad"
+			role="alert"
+			aria-label={t(`${name} 上传失败`, `Failed to upload ${name}`) + detail}
+		>
+			{t("上传失败", "Upload failed")}
+			{detail}
+		</span>
+	);
+}
 const focusOnRetry = (event: MouseEvent<HTMLButtonElement>) => {
 	event.currentTarget.parentElement
 		?.querySelector<HTMLButtonElement>(".thumb-remove")
@@ -52,90 +71,84 @@ export const AttachTray = ({
 	if (draft.length === 0) return null;
 	return (
 		<div className="attach-tray">
-			{draft.map((item) =>
-				item.url !== null ? (
+			{draft.map((item) => {
+				const name =
+					item.name ||
+					(item.url === null ? t("附件", "Attachment") : t("图片", "Image"));
+				return item.url !== null ? (
 					<div className="thumb-wrap" key={item.key}>
 						<figure className="thumb" data-status={item.status}>
-							<img src={item.url} alt={item.name} />
+							<img src={item.url} alt={name} />
 						</figure>
 						<div className="thumb-status">
-							<span className="thumb-name" title={item.name}>
-								{item.name}
+							<span className="thumb-name" title={name}>
+								{name}
 							</span>
 							{item.status === "ready" && item.reused === true && (
-								<span className="draft-reused-badge">引用</span>
+								<span className="draft-reused-badge">
+									{t("引用", "Reused")}
+								</span>
 							)}
 							{item.status === "uploading" && (
 								<span className="st" data-tone="busy">
 									<ImageIcon />
-									上传中
+									{t("上传中", "Uploading")}
 								</span>
 							)}
 							{item.status === "failed" && (
-								<span
-									className="st"
-									data-tone="bad"
-									role="alert"
-									aria-label={`${item.name} 上传失败`}
-								>
-									上传失败
-									{item.reason && `，${item.reason}`}
-								</span>
+								<UploadFailure name={name} error={item.error} />
 							)}
 						</div>
 						{item.status === "failed" && (
 							<button
 								type="button"
 								className="thumb-action thumb-retry"
-								aria-label={`重试上传「${item.name}」`}
+								aria-label={t(
+									`重试上传「${name}」`,
+									`Retry uploading “${name}”`,
+								)}
 								disabled={sending}
 								onClick={(event) => {
 									focusOnRetry(event);
 									onRetry(item);
 								}}
 							>
-								重试
+								{t("重试", "Retry")}
 							</button>
 						)}
 						<button
 							type="button"
 							className="thumb-action thumb-remove"
-							aria-label={`移除图片「${item.name}」`}
+							aria-label={t(`移除图片「${name}」`, `Remove image “${name}”`)}
 							disabled={sending}
 							onClick={(event) => {
 								focusOnRemove(event, onFocusEmpty);
 								onRemove(item);
 							}}
 						>
-							移除
+							{t("移除", "Remove")}
 						</button>
 					</div>
 				) : (
 					<div className="draft-file" key={item.key} data-status={item.status}>
 						<span className="file-badge">{modalityBadge(item.mediaType)}</span>
 						<div className="draft-file-body">
-							<span className="draft-file-name" title={item.name}>
-								{item.name}
+							<span className="draft-file-name" title={name}>
+								{name}
 							</span>
 							<span className="draft-file-meta">
 								{item.status === "uploading" ? (
 									<span className="st" data-tone="busy">
-										上传中
+										{t("上传中", "Uploading")}
 									</span>
 								) : item.status === "failed" ? (
-									<span
-										className="st"
-										data-tone="bad"
-										role="alert"
-										aria-label={`${item.name} 上传失败`}
-									>
-										上传失败
-										{item.reason && `，${item.reason}`}
-									</span>
+									<UploadFailure name={name} error={item.error} />
 								) : (
 									<>
 										{item.reused === true && (
-											<span className="draft-reused-badge">引用</span>
+											<span className="draft-reused-badge">
+												{t("引用", "Reused")}
+											</span>
 										)}
 										{formatBytes(item.bytes)}
 									</>
@@ -146,31 +159,34 @@ export const AttachTray = ({
 							<button
 								type="button"
 								className="thumb-action thumb-retry"
-								aria-label={`重试上传「${item.name}」`}
+								aria-label={t(
+									`重试上传「${name}」`,
+									`Retry uploading “${name}”`,
+								)}
 								disabled={sending}
 								onClick={(event) => {
 									focusOnRetry(event);
 									onRetry(item);
 								}}
 							>
-								重试
+								{t("重试", "Retry")}
 							</button>
 						)}
 						<button
 							type="button"
 							className="thumb-action thumb-remove"
-							aria-label={`移除文件「${item.name}」`}
+							aria-label={t(`移除文件「${name}」`, `Remove file “${name}”`)}
 							disabled={sending}
 							onClick={(event) => {
 								focusOnRemove(event, onFocusEmpty);
 								onRemove(item);
 							}}
 						>
-							移除
+							{t("移除", "Remove")}
 						</button>
 					</div>
-				),
-			)}
+				);
+			})}
 		</div>
 	);
 };

@@ -20,6 +20,7 @@ import {
 	isApiError,
 	type Result,
 } from "../../api.ts";
+import { locale, t } from "../../i18n.ts";
 import { orgRoleLabels } from "../../labels.ts";
 import { deliveryHref, type InviteRoute } from "../../route.ts";
 import { AccountForm, AuthPage, SignInForm } from "./AuthScreens.tsx";
@@ -36,9 +37,9 @@ type InviteKind<Open extends OpenView> = {
 	accept: (token: InviteToken) => Promise<Result<string>>;
 	name: (invite: Open) => string;
 	invitation: (invite: Open) => ReactNode;
-	joinLabel: string;
-	usedHint: string;
-	missingHint: string;
+	joinLabel: () => string;
+	usedHint: () => string;
+	missingHint: () => string;
 };
 
 const mapOk = <T, U>(result: Result<T>, map: (value: T) => U): Result<U> =>
@@ -61,12 +62,21 @@ const deliveryInvites: InviteKind<OpenDeliveryInvite> = {
 	name: (invite) => invite.deliveryTitle,
 	invitation: (invite) => (
 		<>
-			<strong>{invite.inviterName}</strong> 邀请你加入交付。
+			<strong>{invite.inviterName}</strong>
+			{t(" 邀请你加入交付。", " invited you to this delivery.")}
 		</>
 	),
-	joinLabel: "加入交付",
-	usedHint: "如已加入，登录后查看交付列表。",
-	missingHint: "请向交付的所有者要一个新的邀请链接。",
+	joinLabel: () => t("加入交付", "Join delivery"),
+	usedHint: () =>
+		t(
+			"如已加入，登录后查看交付列表。",
+			"Already joined? Sign in to see your deliveries.",
+		),
+	missingHint: () =>
+		t(
+			"请向交付的所有者要一个新的邀请链接。",
+			"Ask the delivery owner for a new invitation link.",
+		),
 };
 
 const orgInvites: InviteKind<OpenOrgInvite> = {
@@ -81,13 +91,26 @@ const orgInvites: InviteKind<OpenOrgInvite> = {
 	name: (invite) => invite.orgName,
 	invitation: (invite) => (
 		<>
-			<strong>{invite.inviterName}</strong> 邀请你加入团队
-			{invite.role === "member" ? "" : `，担任${orgRoleLabels[invite.role]}`}。
+			<strong>{invite.inviterName}</strong>
+			{invite.role === "member"
+				? t(" 邀请你加入团队。", " invited you to this team.")
+				: t(
+						` 邀请你加入团队，担任${orgRoleLabels[invite.role]}。`,
+						` invited you to join this team as an ${orgRoleLabels[invite.role].toLowerCase()}.`,
+					)}
 		</>
 	),
-	joinLabel: "加入团队",
-	usedHint: "如已加入，登录后查看团队菜单。",
-	missingHint: "请向团队的所有者或管理员要一个新的邀请链接。",
+	joinLabel: () => t("加入团队", "Join team"),
+	usedHint: () =>
+		t(
+			"如已加入，登录后查看团队菜单。",
+			"Already joined? Sign in to see your teams.",
+		),
+	missingHint: () =>
+		t(
+			"请向团队的所有者或管理员要一个新的邀请链接。",
+			"Ask a team owner or admin for a new invitation link.",
+		),
 };
 
 type InviteLoad<Open extends OpenView> =
@@ -112,12 +135,15 @@ const HomeLink = ({ goHome }: { goHome: () => void }) => (
 			goHome();
 		}}
 	>
-		回到首页
+		{t("回到首页", "Back to home")}
 	</a>
 );
 
 const Missing = ({ hint, goHome }: { hint: string; goHome: () => void }) => (
-	<AuthPage title="找不到这个邀请" lead={<p>{hint}</p>}>
+	<AuthPage
+		title={t("找不到这个邀请", "Invitation not found")}
+		lead={<p data-copy="recovery">{hint}</p>}
+	>
 		<HomeLink goHome={goHome} />
 	</AuthPage>
 );
@@ -154,7 +180,7 @@ const JoinButton = ({
 				disabled={pending}
 				onClick={click}
 			>
-				{pending ? "正在加入…" : label}
+				{pending ? t("正在加入…", "Joining…") : label}
 			</button>
 		</div>
 	);
@@ -186,7 +212,7 @@ const SignOutButton = ({
 				disabled={pending}
 				onClick={signOut}
 			>
-				{pending ? "正在退出…" : "退出登录"}
+				{pending ? t("正在退出…", "Signing out…") : t("退出登录", "Sign out")}
 			</button>
 		</>
 	);
@@ -223,16 +249,19 @@ const InviteScreen = <Open extends OpenView>({
 		case "loading":
 			return null;
 		case "missing":
-			return <Missing hint={kind.missingHint} goHome={goHome} />;
+			return <Missing hint={kind.missingHint()} goHome={goHome} />;
 		case "failed":
 			return (
-				<AuthPage title="载入邀请失败" lead={<p>{errorText(load.error)}</p>}>
+				<AuthPage
+					title={t("载入邀请失败", "Couldn’t load invitation")}
+					lead={<p>{errorText(load.error)}</p>}
+				>
 					<button
 						type="button"
 						className="button button-block button-large"
 						onClick={() => void fetchInvite()}
 					>
-						重试
+						{t("重试", "Retry")}
 					</button>
 				</AuthPage>
 			);
@@ -249,13 +278,16 @@ const InviteScreen = <Open extends OpenView>({
 		case "sign-up":
 			return (
 				<AuthPage
-					title={`加入「${kind.name(step.invite)}」`}
+					title={t(
+						`加入「${kind.name(step.invite)}」`,
+						`Join “${kind.name(step.invite)}”`,
+					)}
 					lead={<p>{kind.invitation(step.invite)}</p>}
 				>
 					<AccountForm
 						fixedEmail={step.invite.email}
-						submitLabel="创建账号并加入"
-						pendingLabel="正在创建…"
+						submitLabel={t("创建账号并加入", "Create account and join")}
+						pendingLabel={t("正在创建…", "Creating…")}
 						onSubmit={async ({ displayName, password }) => {
 							const result = await kind.signUp(token, {
 								displayName,
@@ -274,13 +306,16 @@ const InviteScreen = <Open extends OpenView>({
 		case "sign-in":
 			return (
 				<AuthPage
-					title={`加入「${kind.name(step.invite)}」`}
+					title={t(
+						`加入「${kind.name(step.invite)}」`,
+						`Join “${kind.name(step.invite)}”`,
+					)}
 					lead={<p>{kind.invitation(step.invite)}</p>}
 				>
 					<SignInForm
 						fixedEmail={step.invite.email}
-						submitLabel="登录并加入"
-						pendingLabel="正在登录…"
+						submitLabel={t("登录并加入", "Sign in and join")}
+						pendingLabel={t("正在登录…", "Signing in…")}
 						onSubmit={async (credentials) => {
 							const login = await api.login(credentials);
 							if (!login.ok) return login.error;
@@ -300,16 +335,22 @@ const InviteScreen = <Open extends OpenView>({
 			const { user } = step;
 			return (
 				<AuthPage
-					title={`加入「${kind.name(step.invite)}」`}
+					title={t(
+						`加入「${kind.name(step.invite)}」`,
+						`Join “${kind.name(step.invite)}”`,
+					)}
 					lead={
 						<p>
 							{kind.invitation(step.invite)}
-							你现在登录的是 {user.email}。
+							{t(
+								`你现在登录的是 ${user.email}。`,
+								` You’re signed in as ${user.email}.`,
+							)}
 						</p>
 					}
 				>
 					<JoinButton
-						label={kind.joinLabel}
+						label={kind.joinLabel()}
 						join={async () => {
 							const accepted = await kind.accept(token);
 							if (!accepted.ok) return accepted.error;
@@ -323,13 +364,27 @@ const InviteScreen = <Open extends OpenView>({
 		case "wrong-account":
 			return (
 				<AuthPage
-					title="这个邀请发给了另一个邮箱"
+					title={t(
+						"这个邀请发给了另一个邮箱",
+						"This invite is for a different email",
+					)}
 					lead={
-						<p>
-							当前账号为 <strong>{step.user.email}</strong>，请退出后用{" "}
-							<strong>{step.invite.email}</strong>{" "}
-							{step.invite.hasAccount ? "登录" : "创建账号"}，加入「
-							{kind.name(step.invite)}」。
+						<p data-copy="recovery">
+							{locale() === "zh-CN" ? (
+								<>
+									当前账号为 <strong>{step.user.email}</strong>，请退出后用{" "}
+									<strong>{step.invite.email}</strong>{" "}
+									{step.invite.hasAccount ? "登录" : "创建账号"}，加入「
+									{kind.name(step.invite)}」。
+								</>
+							) : (
+								<>
+									You’re signed in as <strong>{step.user.email}</strong>. To
+									join “{kind.name(step.invite)}”, sign out and{" "}
+									{step.invite.hasAccount ? "sign in" : "create an account"}{" "}
+									with <strong>{step.invite.email}</strong>.
+								</>
+							)}
 						</p>
 					}
 				>
@@ -341,11 +396,24 @@ const InviteScreen = <Open extends OpenView>({
 			);
 		case "closed":
 			return step.reason === "expired" ? (
-				<AuthPage title="邀请已过期" lead={<p>请联系邀请人重新生成链接。</p>}>
+				<AuthPage
+					title={t("邀请已过期", "Invitation expired")}
+					lead={
+						<p>
+							{t(
+								"请联系邀请人重新生成链接。",
+								"Ask the sender for a new link.",
+							)}
+						</p>
+					}
+				>
 					<HomeLink goHome={goHome} />
 				</AuthPage>
 			) : (
-				<AuthPage title="邀请已经用过了" lead={<p>{kind.usedHint}</p>}>
+				<AuthPage
+					title={t("邀请已经用过了", "Invitation already used")}
+					lead={<p data-copy="recovery">{kind.usedHint()}</p>}
+				>
 					<HomeLink goHome={goHome} />
 				</AuthPage>
 			);
@@ -368,7 +436,7 @@ const InviteOf = <Open extends OpenView>({
 }) => {
 	switch (route.kind) {
 		case "unknown-invite":
-			return <Missing hint={kind.missingHint} goHome={actions.goHome} />;
+			return <Missing hint={kind.missingHint()} goHome={actions.goHome} />;
 		case "invite":
 			return (
 				<InviteScreen

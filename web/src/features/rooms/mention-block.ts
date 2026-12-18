@@ -6,6 +6,7 @@ import {
 import type { Member } from "@pupa/contract/events.ts";
 import type { AttachmentMediaType } from "@pupa/contract/images.ts";
 import { parseMentions } from "@pupa/contract/mentions.ts";
+import { imageSentences } from "../../images.ts";
 
 const defaultAttachmentMediaTypes: readonly AttachmentMediaType[] = [
 	"image/png",
@@ -53,7 +54,11 @@ export const previewImageMentionBlock = (
 			trigger: descriptors,
 		});
 		if (deliveryBlock !== undefined) {
-			return blockedDeliverySentence(member.displayName, deliveryBlock);
+			return blockedDeliverySentence(
+				member.displayName,
+				deliveryBlock,
+				imageSentences,
+			);
 		}
 	}
 	return null;

@@ -23,6 +23,7 @@ import { api, type ClientError, errorText } from "../../api.ts";
 import { usePanelEscape } from "../../Dialog.tsx";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { fullTimestamp } from "../../format.ts";
+import { t } from "../../i18n.ts";
 import {
 	AgentIcon,
 	BotPlusIcon,
@@ -85,10 +86,20 @@ const hostIcons = {
 	machine: <LaptopIcon />,
 } satisfies Record<AgentHost["kind"], ReactNode>;
 
-interface WorkspaceFeedback {
-	tone: "ok" | "error";
-	text: string;
-	error?: ClientError;
+type WorkspaceFeedback =
+	| { tone: "error"; error: ClientError }
+	| { tone: "ok"; direction: "pull" | "push"; completed: boolean };
+
+function syncResult({
+	direction,
+	completed,
+}: Extract<WorkspaceFeedback, { tone: "ok" }>) {
+	if (direction === "pull") {
+		return completed
+			? t("已拉取", "Pulled")
+			: t("已请求拉取", "Pull requested");
+	}
+	return completed ? t("已推送", "Pushed") : t("已请求推送", "Push requested");
 }
 
 function HumanRow({ person, isMe }: { person: HumanMember; isMe: boolean }) {
@@ -97,10 +108,10 @@ function HumanRow({ person, isMe }: { person: HumanMember; isMe: boolean }) {
 			<Avatar member={person} />
 			<div className="member-row-name">
 				<span title={person.displayName}>{person.displayName}</span>
-				<span className="sr-only">真人</span>
-				{isMe && <span className="member-row-me">（你）</span>}
+				<span className="sr-only">{t("真人", "Human")}</span>
+				{isMe && <span className="member-row-me">{t("（你）", " (you)")}</span>}
 				{person.role === "owner" && (
-					<span className="badge badge-owner">所有者</span>
+					<span className="badge badge-owner">{t("所有者", "Owner")}</span>
 				)}
 			</div>
 			<span className="member-row-handle">@{person.handle}</span>
@@ -170,7 +181,8 @@ function AgentRow({
 		}
 	}
 
-	const localError = feedback?.tone === "error" ? feedback.text : null;
+	const localError =
+		feedback?.tone === "error" ? errorText(feedback.error) : null;
 	const status =
 		workspace === undefined
 			? undefined
@@ -190,7 +202,7 @@ function AgentRow({
 	}
 
 	function showError(error: ClientError) {
-		showStatus({ tone: "error", text: errorText(error), error });
+		showStatus({ tone: "error", error });
 	}
 
 	async function setMode(nextMode: SyncMode) {
@@ -231,17 +243,20 @@ function AgentRow({
 			showError(result.error);
 			return;
 		}
-		const verb = direction === "pull" ? "拉取" : "推送";
 		showStatus({
 			tone: "ok",
-			text: result.value.status === "completed" ? `已${verb}` : `已请求${verb}`,
+			direction,
+			completed: result.value.status === "completed",
 		});
 	}
 
 	const syncedTitle =
 		workspace === undefined || workspace.lastSyncedAt === null
-			? "尚未同步"
-			: `上次同步：${fullTimestamp(workspace.lastSyncedAt)}`;
+			? t("尚未同步", "Never synced")
+			: t(
+					`上次同步：${fullTimestamp(workspace.lastSyncedAt)}`,
+					`Last synced ${fullTimestamp(workspace.lastSyncedAt)}`,
+				);
 
 	return (
 		<li
@@ -275,7 +290,9 @@ function AgentRow({
 							</>
 						)}
 						{status?.kind === "error" && (
-							<span className="badge badge-sync-error">同步异常</span>
+							<span className="badge badge-sync-error">
+								{t("同步异常", "Sync error")}
+							</span>
 						)}
 					</span>
 				)}
@@ -290,8 +307,11 @@ function AgentRow({
 					className="workspace-toggle"
 					aria-expanded={expanded}
 					aria-controls={controlsId}
-					aria-label={`工作区与同步（${agent.displayName}）`}
-					title="工作区与同步"
+					aria-label={t(
+						`工作区与同步（${agent.displayName}）`,
+						`Workspace and sync for ${agent.displayName}`,
+					)}
+					title={t("工作区与同步", "Workspace and sync")}
 					onClick={() => setManualOpen(!expanded)}
 				>
 					<ChevronIcon />
@@ -300,13 +320,13 @@ function AgentRow({
 			<div className="member-row-detail">
 				<span className="member-row-fact">
 					{hostIcons[agent.agent.host.kind]}
-					<span className="sr-only">运行位置：</span>
+					<span className="sr-only">{t("运行位置：", "Run location · ")}</span>
 					{hostLabel(agent.agent.host)}
 				</span>
 				<div className="member-row-meta">
 					<span className="member-row-fact">
 						<ModelIcon />
-						<span className="sr-only">模型：</span>
+						<span className="sr-only">{t("模型：", "Model · ")}</span>
 						{modelLabel(agent.agent.runner, agent.agent.model)}
 					</span>
 					<ThinkingMark
@@ -330,7 +350,9 @@ function AgentRow({
 							{!expanded &&
 								workspace.syncMode === "manual" &&
 								status?.kind !== "error" && (
-									<span className="member-row-sync-mode">手动同步</span>
+									<span className="member-row-sync-mode">
+										{t("手动同步", "Manual sync")}
+									</span>
 								)}
 						</div>
 					)}
@@ -355,7 +377,9 @@ function AgentRow({
 							</>
 						)}
 						<span className="workspace-mode-label">
-							{workspace.syncMode === "auto" ? "自动同步" : "手动同步"}
+							{workspace.syncMode === "auto"
+								? t("自动同步", "Auto sync")
+								: t("手动同步", "Manual sync")}
 						</span>
 						<span className="workspace-meta-sep" aria-hidden="true">
 							·
@@ -366,13 +390,20 @@ function AgentRow({
 					</div>
 					{status.kind === "error" && (
 						<p className="workspace-feedback" data-tone="error">
-							<span role="alert">{status.message}</span>
+							<span role="alert">
+								{!localError &&
+									t(
+										"同步失败，请检查工作区后重试。",
+										"Sync failed. Check your workspace and try again. ",
+									)}
+								{status.message}
+							</span>
 							<CopyDiagnosticsAction
 								clientError={
 									feedback?.tone === "error" ? feedback.error : undefined
 								}
 								fault={
-									feedback?.tone === "error" && feedback.error !== undefined
+									feedback?.tone === "error"
 										? undefined
 										: workspaceSyncFault(status.message)
 								}
@@ -390,7 +421,7 @@ function AgentRow({
 							onClick={() => void sync("pull")}
 						>
 							{syncing === "pull" ? <Spinner /> : <DownloadIcon />}
-							<span>拉取</span>
+							<span>{t("拉取", "Pull")}</span>
 						</button>
 						<button
 							type="button"
@@ -399,7 +430,7 @@ function AgentRow({
 							onClick={() => void sync("push")}
 						>
 							{syncing === "push" ? <Spinner /> : <UploadIcon />}
-							<span>推送</span>
+							<span>{t("推送", "Push")}</span>
 						</button>
 						<button
 							type="button"
@@ -409,12 +440,14 @@ function AgentRow({
 								void setMode(workspace.syncMode === "auto" ? "manual" : "auto")
 							}
 						>
-							{workspace.syncMode === "auto" ? "改为手动" : "恢复自动"}
+							{workspace.syncMode === "auto"
+								? t("改为手动", "Switch to manual")
+								: t("恢复自动", "Resume auto sync")}
 						</button>
 					</div>
 					{feedback?.tone === "ok" && status.kind !== "error" && (
 						<p className="workspace-feedback" data-tone="ok">
-							<span role="status">{feedback.text}</span>
+							<span role="status">{syncResult(feedback)}</span>
 						</p>
 					)}
 				</div>
@@ -436,10 +469,10 @@ function MemberRoster({
 			{state.members.some((member) => member.kind === "agent") && (
 				<p className="member-legend" aria-hidden="true">
 					<AgentIcon />
-					表示 Agent，其余为真人
+					{t("表示 Agent，其余为真人", "This icon marks agents.")}
 				</p>
 			)}
-			<ul className="member-list" aria-label="成员">
+			<ul className="member-list" aria-label={t("成员", "Members")}>
 				{state.members.map((member) =>
 					member.kind === "human" ? (
 						<HumanRow
@@ -535,7 +568,7 @@ export function MemberPanel({
 					onClick={() => launch(onInvite)}
 				>
 					<UserPlusIcon />
-					邀请成员
+					{t("邀请成员", "Invite members")}
 				</button>
 			)}
 			<button
@@ -544,7 +577,7 @@ export function MemberPanel({
 				onClick={() => launch(onAddAgent)}
 			>
 				<BotPlusIcon />
-				添加 Agent
+				{t("添加 Agent", "Add agent")}
 			</button>
 		</>
 	);
@@ -560,8 +593,14 @@ export function MemberPanel({
 				aria-controls={wide && open ? railId : undefined}
 				aria-label={
 					syncAlert
-						? `成员（${state.members.length}，工作区同步异常）`
-						: `成员（${state.members.length}）`
+						? t(
+								`成员（${state.members.length}，工作区同步异常）`,
+								`Members (${state.members.length}, workspace sync error)`,
+							)
+						: t(
+								`成员（${state.members.length}）`,
+								`Members (${state.members.length})`,
+							)
 				}
 				onClick={wide ? onToggle : undefined}
 			>
@@ -571,7 +610,7 @@ export function MemberPanel({
 					))}
 				</span>
 				<span className="member-count" aria-hidden="true">
-					{compact && "成员 "}
+					{compact && t("成员 ", "Members ")}
 					{state.members.length}
 				</span>
 				{syncAlert && <span className="member-alert-dot" aria-hidden="true" />}
@@ -583,7 +622,7 @@ export function MemberPanel({
 					popover="auto"
 					className="popover member-panel"
 					role="dialog"
-					aria-label="成员"
+					aria-label={t("成员", "Members")}
 				>
 					{compact && <div className="member-actions">{actions}</div>}
 					<MemberRoster
@@ -611,7 +650,12 @@ export function MemberRail({
 		return null;
 	}
 	return (
-		<aside id={id} className="member-rail" role="dialog" aria-label="成员">
+		<aside
+			id={id}
+			className="member-rail"
+			role="dialog"
+			aria-label={t("成员", "Members")}
+		>
 			<div className="member-rail-drag" aria-hidden="true" />
 			<div className="member-roster">
 				<MemberRoster

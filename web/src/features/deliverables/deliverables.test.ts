@@ -4,15 +4,19 @@ import { newId } from "@pupa/contract/ids.ts";
 import { emptyRoom, reduceRoom } from "@pupa/contract/room.ts";
 import { FinalizeEditionRequest } from "@pupa/contract/web-api.ts";
 import { ArtifactName } from "@pupa/contract/workspaces.ts";
+import { applyLanguage } from "../../i18n.ts";
 import { feedEntries } from "../rooms/run-group.ts";
+import { loadProof } from "./artifact-proof.ts";
 import {
 	artifactMetaLine,
 	artifactSecondaryExcerpt,
 	buildDeliverableLineageKey,
 	codeRefLineageKey,
 	defaultEditionSummary,
+	deliverableFormLabel,
 	deliverableKindLabel,
 	detectDeliverableFromUrl,
+	editionCaption,
 	externalUrlOf,
 	linkLineageKey,
 	safeHttpUrl,
@@ -260,4 +264,26 @@ test("feedEntries preserves edition and reopened timeline items", () => {
 	assert.equal(entries.length, 2);
 	assert.equal(entries[0]?.kind, "edition");
 	assert.equal(entries[1]?.kind, "reopened");
+});
+
+test("existing previews, forms and edition counts follow language changes", async (t) => {
+	t.after(() => applyLanguage("zh-CN", []));
+	const preview = await loadProof(
+		"/unused",
+		"关闭.md",
+		"text/markdown",
+		0,
+		new AbortController().signal,
+	);
+	assert.ok("message" in preview);
+	assert.equal(preview.message, "文件为空。");
+	applyLanguage("en", []);
+	assert.equal(preview.message, "This file is empty.");
+	assert.equal(deliverableFormLabel("code-ref"), "PR or commit");
+	assert.equal(editionCaption(1, true, 1), "Edition 1 draft · 1 deliverable");
+	assert.equal(editionCaption(2, false, 2), "Edition 2 · 2 deliverables");
+	assert.equal(defaultEditionSummary("关闭"), "关闭");
+	applyLanguage("zh-CN", []);
+	assert.equal(preview.message, "文件为空。");
+	assert.equal(deliverableFormLabel("code-ref"), "代码 PR");
 });

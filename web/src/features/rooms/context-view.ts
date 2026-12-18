@@ -1,9 +1,15 @@
 import type { ListField, SharedContext } from "@pupa/contract/context.ts";
+import { locale, t } from "../../i18n.ts";
 
 export const sentence = (text: string) =>
-	`${text.replace(/[。.!！？?]+$/u, "")}。`;
+	locale() === "en"
+		? /[。.!！？?]$/u.test(text)
+			? text
+			: `${text}.`
+		: `${text.replace(/[。.!！？?]+$/u, "")}。`;
 
-export const prose = (items: readonly string[]) => items.map(sentence).join("");
+export const prose = (items: readonly string[]) =>
+	items.map(sentence).join(t("", " "));
 
 export type SectionId = "goal" | ListField;
 
@@ -19,14 +25,22 @@ export const agreementSections = (
 	return [
 		{
 			id: "goal",
-			label: "我们要做",
+			label: t("我们要做", "Goal"),
 			text: context.goal === "" ? "" : prose([context.goal]),
 		},
-		{ id: "constraints", label: "不能做", text: prose(context.constraints) },
-		{ id: "decisions", label: "已经定了", text: prose(context.decisions) },
+		{
+			id: "constraints",
+			label: t("不能做", "Constraints"),
+			text: prose(context.constraints),
+		},
+		{
+			id: "decisions",
+			label: t("已经定了", "Decisions"),
+			text: prose(context.decisions),
+		},
 		{
 			id: "openQuestions",
-			label: "还没定",
+			label: t("还没定", "Open questions"),
 			text: prose(context.openQuestions),
 		},
 	];

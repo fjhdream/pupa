@@ -17,6 +17,8 @@ import {
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { BrandMark } from "../../BrandMark.tsx";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
+import { t } from "../../i18n.ts";
+import { LanguagePicker } from "../../LanguagePicker.tsx";
 
 export const useDocumentTitle = (title: string) => {
 	useEffect(() => {
@@ -49,6 +51,7 @@ export const AuthPage = ({
 				{lead !== undefined && <div className="auth-lead">{lead}</div>}
 				{children}
 				{foot !== undefined && <div className="auth-foot">{foot}</div>}
+				<LanguagePicker />
 			</section>
 		</main>
 	);
@@ -68,8 +71,17 @@ export const FormError = ({
 		</p>
 	);
 
+export interface AuthProblem {
+	text: () => string;
+	error?: ClientError;
+}
+
 const emailProblem = (email: string) =>
-	Email.safeParse(email).success ? null : "请输入有效的邮箱地址。";
+	Email.safeParse(email).success
+		? null
+		: {
+				text: () => t("请输入有效的邮箱地址。", "Enter a valid email address."),
+			};
 
 export const useSlow = (pending: boolean, afterMs = 1000) => {
 	const [slow, setSlow] = useState(false);
@@ -85,7 +97,15 @@ export const useSlow = (pending: boolean, afterMs = 1000) => {
 };
 
 export const passwordProblem = (password: string) =>
-	NewPassword.safeParse(password).success ? null : "密码要有 8 到 200 个字符。";
+	NewPassword.safeParse(password).success
+		? null
+		: {
+				text: () =>
+					t(
+						"密码要有 8 到 200 个字符。",
+						"Use 8 to 200 characters for your password.",
+					),
+			};
 
 export const TextField = ({
 	label,
@@ -132,7 +152,7 @@ const EmailField = ({
 	onValue: (value: string) => void;
 }) => (
 	<TextField
-		label="邮箱"
+		label={t("邮箱", "Email")}
 		type="email"
 		value={value}
 		readOnly={fixed}
@@ -160,23 +180,20 @@ export const SignInForm = ({
 	const [password, setPassword] = useState("");
 	const [pending, setPending] = useState(false);
 	const slow = useSlow(pending);
-	const [problem, setProblem] = useState<{
-		text: string;
-		error?: ClientError;
-	} | null>(null);
+	const [problem, setProblem] = useState<AuthProblem | null>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const invalid = emailProblem(email);
 		if (invalid !== null) {
-			setProblem({ text: invalid });
+			setProblem(invalid);
 			return;
 		}
 		setProblem(null);
 		setPending(true);
 		const error = await onSubmit({ email, password });
 		setPending(false);
-		setProblem(error === null ? null : { text: errorText(error), error });
+		setProblem(error === null ? null : { text: () => errorText(error), error });
 	};
 
 	return (
@@ -187,16 +204,19 @@ export const SignInForm = ({
 				onValue={setEmail}
 			/>
 			<TextField
-				label="密码"
+				label={t("密码", "Password")}
 				type="password"
 				value={password}
 				autoComplete="current-password"
 				onValue={setPassword}
 			/>
-			<FormError text={problem?.text ?? null} error={problem?.error} />
+			<FormError text={problem?.text() ?? null} error={problem?.error} />
 			{slow && (
 				<p className="form-status" role="status">
-					正在核对密码，连续输错后最多需等 8 秒。
+					{t(
+						"正在核对密码，连续输错后最多需等 8 秒。",
+						"Checking password (up to 8 seconds)",
+					)}
 				</p>
 			)}
 			<button
@@ -220,12 +240,24 @@ const accountProblem = (
 	needsOrgName: boolean,
 ) =>
 	(needsOrgName && !OrgName.safeParse(orgName).success
-		? "团队名称不能为空，最多 60 个字符。"
+		? {
+				text: () =>
+					t(
+						"团队名称不能为空，最多 60 个字符。",
+						"Enter a team name of up to 60 characters.",
+					),
+			}
 		: null) ??
 	emailProblem(email) ??
 	(DisplayName.safeParse(displayName).success
 		? null
-		: "名字不能为空，最多 60 个字符。") ??
+		: {
+				text: () =>
+					t(
+						"名字不能为空，最多 60 个字符。",
+						"Enter a name of up to 60 characters.",
+					),
+			}) ??
 	passwordProblem(password);
 
 export const AccountForm = ({
@@ -248,31 +280,30 @@ export const AccountForm = ({
 	const [password, setPassword] = useState("");
 	const [orgName, setOrgName] = useState("");
 	const [pending, setPending] = useState(false);
-	const [problem, setProblem] = useState<{
-		text: string;
-		error?: ClientError;
-	} | null>(null);
+	const [problem, setProblem] = useState<AuthProblem | null>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const account = { email, displayName, password, orgName };
 		const invalid = accountProblem(account, needsOrgName);
 		if (invalid !== null) {
-			setProblem({ text: invalid });
+			setProblem(invalid);
 			return;
 		}
 		setProblem(null);
 		setPending(true);
 		const error = await onSubmit(account);
 		setPending(false);
-		setProblem(error === null ? null : { text: describeError(error), error });
+		setProblem(
+			error === null ? null : { text: () => describeError(error), error },
+		);
 	};
 
 	return (
 		<form className="form" noValidate onSubmit={submit}>
 			{needsOrgName && (
 				<TextField
-					label="团队名称"
+					label={t("团队名称", "Team name")}
 					value={orgName}
 					maxLength={60}
 					autoComplete="organization"
@@ -285,22 +316,26 @@ export const AccountForm = ({
 				onValue={setEmail}
 			/>
 			<TextField
-				label="名字"
+				label={t("名字", "Name")}
 				value={displayName}
 				maxLength={60}
 				autoComplete="name"
 				onValue={setDisplayName}
 			/>
 			<TextField
-				label="密码"
+				label={t("密码", "Password")}
 				type="password"
 				value={password}
 				maxLength={200}
 				autoComplete="new-password"
-				hint={problem === null ? "至少 8 个字符。" : undefined}
+				hint={
+					problem === null
+						? t("至少 8 个字符。", "At least 8 characters.")
+						: undefined
+				}
 				onValue={setPassword}
 			/>
-			<FormError text={problem?.text ?? null} error={problem?.error} />
+			<FormError text={problem?.text() ?? null} error={problem?.error} />
 			<button
 				type="submit"
 				className="button button-primary button-block button-large"
@@ -320,7 +355,10 @@ export const AccountForm = ({
 
 const signupErrorText = (error: ClientError) =>
 	isApiError(error, "forbidden")
-		? "这台服务器暂未开放新建团队，请通过邀请链接加入。"
+		? t(
+				"这台服务器暂未开放新建团队，请通过邀请链接加入。",
+				"Team creation is disabled on this server. Use an invitation link to join.",
+			)
 		: errorText(error);
 
 const SignupScreen = ({
@@ -331,12 +369,12 @@ const SignupScreen = ({
 	onSignIn: () => void;
 }) => (
 	<AuthPage
-		title="创建团队"
+		title={t("创建团队", "Create team")}
 		foot={
 			<>
-				<p>已经有账号了？</p>
+				<p>{t("已经有账号了？", "Already have an account?")}</p>
 				<button type="button" className="link-button" onClick={onSignIn}>
-					登录
+					{t("登录", "Sign in")}
 				</button>
 			</>
 		}
@@ -344,8 +382,8 @@ const SignupScreen = ({
 		<AccountForm
 			fixedEmail={null}
 			needsOrgName
-			submitLabel="创建团队并进入"
-			pendingLabel="正在创建…"
+			submitLabel={t("创建团队并进入", "Create team and sign in")}
+			pendingLabel={t("正在创建…", "Creating…")}
 			describeError={signupErrorText}
 			onSubmit={async ({ email, displayName, password, orgName }) => {
 				const result = await api.signup({
@@ -382,28 +420,33 @@ export const SignInScreen = ({
 	}
 	return (
 		<AuthPage
-			title="登录"
+			title={t("登录", "Sign in")}
 			foot={
 				orgSignup ? (
 					<>
-						<p>有邀请链接可直接加入</p>
+						<p>{t("有邀请链接可直接加入", "Use an invite link to join.")}</p>
 						<button
 							type="button"
 							className="link-button"
 							onClick={() => setSigningUp(true)}
 						>
-							创建团队
+							{t("创建团队", "Create team")}
 						</button>
 					</>
 				) : (
-					<p>注册仅限邀请，请联系交付所有者或管理员。</p>
+					<p>
+						{t(
+							"注册仅限邀请，请联系交付所有者或管理员。",
+							"Ask the owner or admin for an invite.",
+						)}
+					</p>
 				)
 			}
 		>
 			<SignInForm
 				fixedEmail={null}
-				submitLabel="登录"
-				pendingLabel="正在登录…"
+				submitLabel={t("登录", "Sign in")}
+				pendingLabel={t("正在登录…", "Signing in…")}
 				onSubmit={async (credentials) => {
 					const result = await api.login(credentials);
 					if (!result.ok) return result.error;

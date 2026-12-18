@@ -197,6 +197,11 @@ dialog.artifact-proof {
 	border-radius: 4px;
 	color: var(--accent);
 }
+.proof-stamp:lang(en) {
+	font-size: 16px;
+	letter-spacing: 0.05em;
+	white-space: nowrap;
+}
 .proof-actions {
 	justify-content: space-between;
 	min-height: 76px;
@@ -397,6 +402,19 @@ dialog.artifact-proof {
 	align-items: center;
 	gap: 10px;
 	margin-left: auto;
+}
+
+.colophon-meta-end:lang(en) {
+	max-width: 100%;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+@container (width < 300px) {
+	.colophon-contrib-row:lang(en) {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2px;
+	}
 }
 
 .colophon-draft-status {

@@ -439,17 +439,21 @@ export const firstBlockedDelivery = <T extends AttachmentDescriptor>({
 export const blockedDeliverySentence = (
 	displayName: string,
 	blocked: Extract<PlannedAttachmentDelivery, { kind: "blocked" }>,
+	sentences: Pick<
+		typeof imageSentences,
+		"model" | "modality" | "overRunnerCap"
+	> = imageSentences,
 ): string => {
 	if (blocked.reason === "over-inline-cap") {
-		return imageSentences.overRunnerCap(
+		return sentences.overRunnerCap(
 			displayName,
 			blocked.modality,
 			blocked.maxBytes ?? attachmentLimits.maxBytes,
 		);
 	}
 	return blocked.modality === "image"
-		? imageSentences.model(displayName)
-		: imageSentences.modality(displayName, blocked.modality);
+		? sentences.model(displayName)
+		: sentences.modality(displayName, blocked.modality);
 };
 
 export const roomChatAssets = (

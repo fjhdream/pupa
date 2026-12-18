@@ -11,10 +11,12 @@ import {
 	type Thinking,
 	type ThinkingMarkKind,
 	thinkingMarks,
+	thinkingNotice,
 	thinkingRows,
 	ultracodeText,
 } from "@pupa/contract/thinking.ts";
 import { type ReactNode, useId } from "react";
+import { t } from "./i18n.ts";
 import { ArrowDownIcon, BoltIcon, BracketsIcon, GaugeIcon } from "./icons.tsx";
 
 const MarkIcon = ({ kind }: { kind: ThinkingMarkKind }) => {
@@ -122,23 +124,18 @@ export const ThinkingMark = ({
 	);
 };
 
-const shownEffortText = (model: AgentModel, thinking: Thinking): string => {
-	const effort = shownEffort(model, thinking);
-	return effort === null ? "" : effortText[effort];
-};
-
 export const ThinkingControls = ({
 	model,
 	thinking,
-	notice,
+	notice: missingEffort,
 	open,
 	onOpen,
 	onChange,
-	heading = "思考与速度",
+	heading = t("思考与速度", "Thinking and speed"),
 }: {
 	model: AgentModel;
 	thinking: Thinking;
-	notice: string | null;
+	notice: Effort | null;
 	open: string | null;
 	onOpen: (row: string | null) => void;
 	onChange: (thinking: Thinking) => void;
@@ -150,10 +147,14 @@ export const ThinkingControls = ({
 	if (
 		thinking.runner === "antigravity" &&
 		effortOptions(thinking.runner, model).length === 0 &&
-		notice === null
+		missingEffort === null
 	) {
 		return null;
 	}
+	const effortRow = t(thinkingRows.effort, "Reasoning effort");
+	const speedRow = t(thinkingRows.speed, "Speed");
+	const ultracodeRow = t(thinkingRows.ultracode, "Ultracode");
+	const selectedEffort = shownEffort(model, thinking);
 	const efforts = effortOptions(thinking.runner, model).map((value) => ({
 		value,
 		label: effortText[value],
@@ -184,27 +185,26 @@ export const ThinkingControls = ({
 			<div className="perm-rows">
 				{efforts.length > 0 && (
 					<Row
-						name={thinkingRows.effort}
+						name={effortRow}
 						value={{
-							kind:
-								shownEffortText(model, thinking) === "" ? undefined : "effort",
-							text: shownEffortText(model, thinking),
+							kind: selectedEffort === null ? undefined : "effort",
+							text: selectedEffort === null ? "" : effortText[selectedEffort],
 						}}
 						open={open === "effort"}
 						onToggle={() => toggle("effort")}
 					>
 						<Choices
-							legend={thinkingRows.effort}
+							legend={effortRow}
 							name={`${name}-effort`}
 							options={efforts}
-							selected={shownEffort(model, thinking)}
+							selected={selectedEffort}
 							onChange={setEffort}
 						/>
 					</Row>
 				)}
 				{thinking.runner === "claude-code" && (
 					<Row
-						name={thinkingRows.ultracode}
+						name={ultracodeRow}
 						value={
 							thinking.ultracode
 								? { kind: "ultracode", text: ultracodeText.on }
@@ -214,7 +214,7 @@ export const ThinkingControls = ({
 						onToggle={() => toggle("ultracode")}
 					>
 						<Choices
-							legend={thinkingRows.ultracode}
+							legend={ultracodeRow}
 							name={`${name}-ultracode`}
 							options={[
 								{ value: "off", label: ultracodeText.off },
@@ -233,7 +233,7 @@ export const ThinkingControls = ({
 				)}
 				{thinking.runner === "codex" && (
 					<Row
-						name={thinkingRows.speed}
+						name={speedRow}
 						value={
 							thinking.serviceTier === null
 								? { text: "" }
@@ -246,10 +246,10 @@ export const ThinkingControls = ({
 						onToggle={() => toggle("service")}
 					>
 						<Choices
-							legend={thinkingRows.speed}
+							legend={speedRow}
 							name={`${name}-tier`}
 							options={[
-								{ value: "off", label: offText },
+								{ value: "off", label: t(offText, "Off") },
 								...serviceTierOptions.map((value) => ({
 									value,
 									label: serviceTierText[value],
@@ -268,9 +268,14 @@ export const ThinkingControls = ({
 					</Row>
 				)}
 			</div>
-			{notice !== null && (
+			{missingEffort !== null && (
 				<p className="field-hint" role="status">
-					{notice}
+					{t(
+						thinkingNotice(missingEffort, selectedEffort),
+						selectedEffort === null
+							? `This model doesn’t support ${missingEffort}.`
+							: `${missingEffort} unavailable, now using ${selectedEffort}.`,
+					)}
 				</p>
 			)}
 		</div>

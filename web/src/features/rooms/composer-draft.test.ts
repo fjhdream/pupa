@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
+import { applyLanguage } from "../../i18n.ts";
 import {
+	attachmentErrorText,
 	composerDraftKey,
 	draftCanSend,
+	placeholderFor,
 	readComposerDraft,
 	sameRetry,
 	unsentDrafts,
@@ -125,4 +128,13 @@ test("a retry with a different this-send effort is a new message", () => {
 		false,
 	);
 	assert.equal(sameRetry(first, { ...first, images: ["img_a"] }), false);
+});
+
+test("changing language preserves the filename in attachment errors", (t) => {
+	t.after(() => applyLanguage("zh-CN", []));
+	const issue = { name: "关闭.png", image: true, maxBytes: 1024 * 1024 };
+	assert.match(attachmentErrorText(issue) ?? "", /「关闭.png」超过 1 MB/);
+	applyLanguage("en", []);
+	assert.match(attachmentErrorText(issue) ?? "", /“关闭.png” exceeds the 1 MB/);
+	assert.equal(placeholderFor([], new Map()), "Write a message…");
 });

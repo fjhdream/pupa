@@ -14,6 +14,7 @@ import type {
 import { RequestId, type TraceId } from "@pupa/contract/ids.ts";
 import { contractVersion } from "@pupa/contract/version.ts";
 import { useSyncExternalStore } from "react";
+import { t } from "../i18n.ts";
 import {
 	captureCopyParent,
 	createWebClipboardSink,
@@ -267,7 +268,7 @@ export const deriveRenderCrashFault = (
 	faultClass: "system",
 	code: "react_error_boundary",
 	...(componentStack ? { componentStack } : {}),
-	uiMessageShown: "页面出现异常",
+	uiMessageShown: t("页面出现异常", "Something went wrong"),
 	surfaceMessage:
 		error instanceof Error ? `${error.name}: ${error.message}` : String(error),
 	primarySlice: "ui_render",

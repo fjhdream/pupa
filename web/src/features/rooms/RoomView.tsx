@@ -18,6 +18,7 @@ import {
 	useState,
 } from "react";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
+import { locale, t } from "../../i18n.ts";
 import {
 	DiscussionIcon,
 	MenuIcon,
@@ -41,7 +42,7 @@ import { DiscussionQuotes } from "./DiscussionQuotes.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
 import { HistoryPages, historyPages } from "./message-pages.ts";
-import { reconnectingBanner, roomBanner } from "./room-banner.ts";
+import { reconnectAction, reconnectReason, roomBanner } from "./room-banner.ts";
 import { useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
 
@@ -54,8 +55,6 @@ type ProofPane =
 			artifactId: ArtifactId;
 			returnToColophon?: { editionId?: EditionId };
 	  };
-
-const actionStart = reconnectingBanner.indexOf("，") + 1;
 
 export const RoomView = ({
 	me,
@@ -187,7 +186,7 @@ export const RoomView = ({
 	const currentEdition = latestEdition(state);
 	const statusText =
 		pendingId !== undefined
-			? "已定稿 · 同步中"
+			? t("已定稿 · 同步中", "Signed off · Syncing")
 			: formatReviewLabel(review, currentEdition?.number);
 	function selectEdition(editionId = pendingId) {
 		if (editionId !== undefined && !state.editions.has(editionId)) {
@@ -226,15 +225,18 @@ export const RoomView = ({
 		mayRunServerAgents,
 	});
 	const notice = roomBanner(connection, stale, offline);
+	const reconnecting = !offline && connection === "reconnecting";
 	const showBannerDiag =
 		connection === "broken" ||
-		(notice === reconnectingBanner &&
-			(consecutiveFailures >= 3 || stalledLong));
-	const briefReconnect = notice === reconnectingBanner && !showBannerDiag;
+		(reconnecting && (consecutiveFailures >= 3 || stalledLong));
+	const briefReconnect = reconnecting && !showBannerDiag;
 	const close = () => setDialog("none");
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
-			? "已有服务器 Agent，仅管理员可邀请。你发出的未用链接已失效。"
+			? t(
+					"已有服务器 Agent，邀请需有运行权限。你发出的未用链接已失效。",
+					"Inviting members now requires permission to run server agents. Your unused invite links have expired.",
+				)
 			: null;
 	const showRail = rail.open && state.members.length > 0;
 
@@ -246,8 +248,8 @@ export const RoomView = ({
 						<button
 							type="button"
 							className="icon-button nav-toggle"
-							aria-label="打开交付列表"
-							title="打开交付列表"
+							aria-label={t("打开交付列表", "Open delivery list")}
+							title={t("打开交付列表", "Open delivery list")}
 							onClick={onOpenNav}
 						>
 							<MenuIcon />
@@ -296,7 +298,7 @@ export const RoomView = ({
 						data-connection={connection}
 						data-stale={stale}
 					>
-						{notice === reconnectingBanner && <Spinner />}
+						{reconnecting && <Spinner />}
 						{notice}
 						{showBannerDiag && (
 							<CopyDiagnosticsAction
@@ -335,11 +337,17 @@ export const RoomView = ({
 								<button
 									type="button"
 									className="discussion-toggle"
+									aria-label={t("讨论", "Discussion")}
 									aria-pressed={panel === "discussion"}
 									onClick={() => setPanel("discussion")}
 								>
 									<DiscussionIcon />
-									讨论
+									<span className="tab-long">{t("讨论", "Discussion")}</span>
+									{locale() === "en" && (
+										<span className="tab-short" aria-hidden="true">
+											Chat
+										</span>
+									)}
 								</button>
 								<ArtifactPanel
 									deliveryId={delivery.id}
@@ -365,14 +373,22 @@ export const RoomView = ({
 								<button
 									type="button"
 									className="colophon-toggle"
-									aria-label="交付印本"
+									aria-label={t("交付印本", "Delivery edition")}
 									aria-expanded={proofPane?.kind === "colophon"}
 									onClick={toggleColophon}
 								>
 									<VersionsIcon />
-									<span>
-										<span className="colophon-toggle-prefix">交付</span>印本
+									<span className="tab-long">
+										<span className="colophon-toggle-prefix">
+											{t("交付", "Delivery ")}
+										</span>
+										{t("印本", "edition")}
 									</span>
+									{locale() === "en" && (
+										<span className="tab-short" aria-hidden="true">
+											Edition
+										</span>
+									)}
 								</button>
 								{briefReconnect && (
 									<div
@@ -383,10 +399,8 @@ export const RoomView = ({
 									>
 										<Spinner />
 										<span>
-											<span className="banner-reason">
-												{notice.slice(0, actionStart)}
-											</span>
-											{notice.slice(actionStart)}
+											<span className="banner-reason">{reconnectReason()}</span>
+											{reconnectAction()}
 										</span>
 									</div>
 								)}

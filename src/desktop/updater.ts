@@ -11,6 +11,7 @@ import {
 	stageVerifiedUpdate,
 	UpdateVerificationError,
 } from "./install-update.ts";
+import { t } from "./language.ts";
 import {
 	isNewerVersion,
 	normalizeReleaseVersion,
@@ -183,14 +184,29 @@ const fetchWithRedirects = async (
 		const location = response.headers.get("location");
 		await response.body?.cancel().catch(() => undefined);
 		if (location === null || location === "") {
-			throw new Error("更新服务器返回了缺少目标地址的重定向。");
+			throw new Error(
+				t(
+					"更新服务器返回了缺少目标地址的重定向。",
+					"The update server redirected the request without a destination.",
+				),
+			);
 		}
 		const nextUrl = new URL(location, currentUrl);
 		if (nextUrl.protocol !== "https:" && nextUrl.protocol !== "http:") {
-			throw new Error("更新重定向地址使用了不支持的协议。");
+			throw new Error(
+				t(
+					"更新重定向地址使用了不支持的协议。",
+					"The update redirect uses an unsupported protocol.",
+				),
+			);
 		}
 		if (currentUrl.protocol === "https:" && nextUrl.protocol === "http:") {
-			throw new Error("拒绝从 HTTPS 降级到明文 HTTP 的更新重定向。");
+			throw new Error(
+				t(
+					"拒绝从 HTTPS 降级到明文 HTTP 的更新重定向。",
+					"The update redirect was blocked because it would switch from HTTPS to plain HTTP.",
+				),
+			);
 		}
 		if (stripAuthOnRedirect || nextUrl.origin !== currentUrl.origin) {
 			const {
@@ -203,7 +219,12 @@ const fetchWithRedirects = async (
 		}
 		currentUrl = nextUrl;
 	}
-	throw new Error("更新请求重定向次数过多。");
+	throw new Error(
+		t(
+			"更新请求重定向次数过多。",
+			"Too many redirects during the update request.",
+		),
+	);
 };
 
 const fetchGitHubResource = async (
@@ -284,7 +305,9 @@ const streamVerifiedArchive = async ({
 	signal: AbortSignal;
 }): Promise<void> => {
 	if (response.body === null) {
-		throw new Error("下载更新包时响应内容为空。");
+		throw new Error(
+			t("下载更新包时响应内容为空。", "The update download was empty."),
+		);
 	}
 	const hash = createHash("sha256");
 	let bytesRead = 0;
@@ -294,7 +317,7 @@ const streamVerifiedArchive = async ({
 	try {
 		while (true) {
 			if (signal.aborted) {
-				throw new Error("更新已取消。");
+				throw new Error(t("更新已取消。", "Update canceled."));
 			}
 			const { done, value } = await reader.read();
 			if (done) break;
@@ -304,7 +327,10 @@ const streamVerifiedArchive = async ({
 				await reader.cancel().catch(() => undefined);
 				throw new UpdateVerificationError(
 					"size-mismatch",
-					`下载的更新包超出了预期大小（${expectedAsset.size} 字节）。`,
+					t(
+						`下载的更新包超出了预期大小（${expectedAsset.size} 字节）。`,
+						`The update exceeded its expected size of ${expectedAsset.size} bytes.`,
+					),
 				);
 			}
 			hash.update(value);
@@ -339,14 +365,20 @@ const streamVerifiedArchive = async ({
 	if (bytesRead !== expectedAsset.size) {
 		throw new UpdateVerificationError(
 			"size-mismatch",
-			`更新包大小不匹配（预期 ${expectedAsset.size} 字节，实际 ${bytesRead} 字节）。`,
+			t(
+				`更新包大小不匹配（预期 ${expectedAsset.size} 字节，实际 ${bytesRead} 字节）。`,
+				`The update size was incorrect. Expected ${expectedAsset.size} bytes and received ${bytesRead}.`,
+			),
 		);
 	}
 	const actualSha256 = hash.digest("hex");
 	if (actualSha256 !== expectedAsset.sha256) {
 		throw new UpdateVerificationError(
 			"sha256-mismatch",
-			"更新包 SHA-256 校验未通过。",
+			t(
+				"更新包 SHA-256 校验未通过。",
+				"The update failed SHA-256 verification.",
+			),
 		);
 	}
 };
@@ -382,7 +414,12 @@ const downloadVerifiedArchive = async ({
 	});
 	if (!response.ok) {
 		await response.body?.cancel().catch(() => undefined);
-		throw new Error(`下载更新包失败（HTTP ${response.status}）。`);
+		throw new Error(
+			t(
+				`下载更新包失败（HTTP ${response.status}）。`,
+				`Could not download the update (HTTP ${response.status}).`,
+			),
+		);
 	}
 	await streamVerifiedArchive({
 		response,
@@ -395,13 +432,25 @@ const downloadVerifiedArchive = async ({
 const describeHttpStatus = (status: number, hadToken: boolean): string => {
 	if (status === 401 || status === 404) {
 		return hadToken
-			? "找不到可用的发布版本，或当前 GitHub 令牌无权访问发布仓库。"
-			: "无法访问发布仓库。若仓库为私有，请先登录 gh CLI 或配置 PUPA_GITHUB_TOKEN。";
+			? t(
+					"找不到可用的发布版本，或当前 GitHub 令牌无权访问发布仓库。",
+					"No release was found, or your GitHub token lacks access to the repository.",
+				)
+			: t(
+					"无法访问发布仓库。若仓库为私有，请先登录 gh CLI 或配置 PUPA_GITHUB_TOKEN。",
+					"Cannot access the release repository. For private repositories, sign in with the gh CLI or set PUPA_GITHUB_TOKEN.",
+				);
 	}
 	if (status === 403) {
-		return "GitHub API 访问受限或令牌权限不足，请稍后再试。";
+		return t(
+			"GitHub API 访问受限或令牌权限不足，请稍后再试。",
+			"GitHub limited access or the token lacks permission. Try again later.",
+		);
 	}
-	return `查询更新失败（HTTP ${status}）。`;
+	return t(
+		`查询更新失败（HTTP ${status}）。`,
+		`Could not check for updates (HTTP ${status}).`,
+	);
 };
 
 export const createDesktopUpdater = ({
@@ -463,14 +512,20 @@ export const createDesktopUpdater = ({
 			const parsedArch = ReleaseArch.safeParse(arch);
 			const target = releaseTargetForArch(arch);
 			if (!parsedArch.success || target === undefined) {
-				const message = `当前架构（${arch}）不支持自动更新。`;
+				const message = t(
+					`当前架构（${arch}）不支持自动更新。`,
+					`Automatic updates are unavailable for ${arch}.`,
+				);
 				transition({ kind: "error", message });
 				return { kind: "error", message };
 			}
 
 			const normalizedCurrent = normalizeReleaseVersion(currentVersion);
 			if (normalizedCurrent === undefined) {
-				const message = `当前应用版本号（${currentVersion}）无效。`;
+				const message = t(
+					`当前应用版本号（${currentVersion}）无效。`,
+					`The current app version (${currentVersion}) is invalid.`,
+				);
 				transition({ kind: "error", message });
 				return { kind: "error", message };
 			}
@@ -515,7 +570,10 @@ export const createDesktopUpdater = ({
 				await releaseResponse.json(),
 			);
 			if (!parsedRelease.success || parsedRelease.data.draft === true) {
-				const message = "收到的 GitHub Release 元数据格式无效。";
+				const message = t(
+					"收到的 GitHub Release 元数据格式无效。",
+					"The GitHub release metadata is invalid.",
+				);
 				log.error("desktop.update_invalid_release", {});
 				transition({ kind: "error", message });
 				return { kind: "error", message };
@@ -524,7 +582,10 @@ export const createDesktopUpdater = ({
 			const release = parsedRelease.data;
 			const candidateVersion = normalizeReleaseVersion(release.tag_name);
 			if (candidateVersion === undefined) {
-				const message = `最新发布标签（${release.tag_name}）不是有效的 SemVer 版本号。`;
+				const message = t(
+					`最新发布标签（${release.tag_name}）不是有效的 SemVer 版本号。`,
+					`The latest release tag (${release.tag_name}) is not a valid semantic version.`,
+				);
 				log.error("desktop.update_invalid_tag", { tag: release.tag_name });
 				transition({ kind: "error", message });
 				return { kind: "error", message };
@@ -568,7 +629,10 @@ export const createDesktopUpdater = ({
 				manifestGitHubAsset === undefined ||
 				archiveGitHubAsset === undefined
 			) {
-				const message = `发布 v${candidateVersion} 缺少 ${expectedArchiveName} 或 ${releaseManifestName}。`;
+				const message = t(
+					`发布 v${candidateVersion} 缺少 ${expectedArchiveName} 或 ${releaseManifestName}。`,
+					`Release v${candidateVersion} is missing ${expectedArchiveName} or ${releaseManifestName}.`,
+				);
 				log.error("desktop.update_missing_assets", {
 					version: candidateVersion,
 					target,
@@ -595,38 +659,55 @@ export const createDesktopUpdater = ({
 			if (!manifestResponse.ok) {
 				await manifestResponse.body?.cancel().catch(() => undefined);
 				throw new Error(
-					`下载 ${releaseManifestName} 失败（HTTP ${manifestResponse.status}）。`,
+					t(
+						`下载 ${releaseManifestName} 失败（HTTP ${manifestResponse.status}）。`,
+						`Could not download ${releaseManifestName} (HTTP ${manifestResponse.status}).`,
+					),
 				);
 			}
 			const parsedManifest = ReleaseManifest.safeParse(
 				await manifestResponse.json(),
 			);
 			if (!parsedManifest.success) {
-				throw new Error(`${releaseManifestName} 校验未通过。`);
+				throw new Error(
+					t(
+						`${releaseManifestName} 校验未通过。`,
+						`${releaseManifestName} failed validation.`,
+					),
+				);
 			}
 			const manifest = parsedManifest.data;
 			if (manifest.version !== candidateVersion) {
 				throw new Error(
-					`${releaseManifestName} 版本（${manifest.version}）与标签（${candidateVersion}）不一致。`,
+					t(
+						`${releaseManifestName} 版本（${manifest.version}）与标签（${candidateVersion}）不一致。`,
+						`${releaseManifestName} lists version ${manifest.version}, which differs from the tag ${candidateVersion}.`,
+					),
 				);
 			}
 			const expectedAsset = manifest.assets[target];
 			if (expectedAsset === undefined) {
 				throw new Error(
-					`${releaseManifestName} 中没有 ${target} 架构的更新包。`,
+					t(
+						`${releaseManifestName} 中没有 ${target} 架构的更新包。`,
+						`${releaseManifestName} has no update for ${target}.`,
+					),
 				);
 			}
 			if (archiveGitHubAsset.size !== expectedAsset.size) {
 				throw new UpdateVerificationError(
 					"size-mismatch",
-					"GitHub 资产大小与 pupa-release.json 不一致。",
+					t(
+						"GitHub 资产大小与 pupa-release.json 不一致。",
+						"The GitHub asset size differs from pupa-release.json.",
+					),
 				);
 			}
 			const githubDigest = parseGitHubSha256Digest(archiveGitHubAsset.digest);
 			if (githubDigest.kind === "invalid") {
 				throw new UpdateVerificationError(
 					"invalid-digest",
-					"GitHub 资产摘要格式无效。",
+					t("GitHub 资产摘要格式无效。", "The GitHub asset digest is invalid."),
 				);
 			}
 			if (
@@ -635,7 +716,10 @@ export const createDesktopUpdater = ({
 			) {
 				throw new UpdateVerificationError(
 					"digest-mismatch",
-					"GitHub 资产 SHA-256 与 pupa-release.json 不一致。",
+					t(
+						"GitHub 资产 SHA-256 与 pupa-release.json 不一致。",
+						"The GitHub asset SHA-256 differs from pupa-release.json.",
+					),
 				);
 			}
 
@@ -663,7 +747,10 @@ export const createDesktopUpdater = ({
 
 				if (stopped || abort.signal.aborted) {
 					rmSync(staged.stagingDir, { recursive: true, force: true });
-					return { kind: "error", message: "更新已取消。" };
+					return {
+						kind: "error",
+						message: t("更新已取消。", "Update canceled."),
+					};
 				}
 
 				transition({
@@ -683,10 +770,18 @@ export const createDesktopUpdater = ({
 				if (currentState.kind !== "ready") {
 					transition({ kind: "idle" });
 				}
-				return { kind: "error", message: "更新已取消。" };
+				return {
+					kind: "error",
+					message: t("更新已取消。", "Update canceled."),
+				};
 			}
 			const rawMessage =
-				error instanceof Error ? error.message : "检查更新时发生未知错误。";
+				error instanceof Error
+					? error.message
+					: t(
+							"检查更新时发生未知错误。",
+							"An unknown error occurred while checking for updates.",
+						);
 			const safeMessage = redactSecrets(rawMessage, tokenState.token);
 			log.error("desktop.update_failed", {
 				error: {
@@ -703,7 +798,10 @@ export const createDesktopUpdater = ({
 
 	const check = (): Promise<CheckOutcome> => {
 		if (stopped) {
-			return Promise.resolve({ kind: "error", message: "应用正在退出。" });
+			return Promise.resolve({
+				kind: "error",
+				message: t("应用正在退出。", "Pupa is quitting."),
+			});
 		}
 		if (currentState.kind === "ready") {
 			if (existsSync(currentState.stagedBundlePath)) {

@@ -1,6 +1,7 @@
 import type { MemberId } from "@pupa/contract/ids.ts";
 import type { TimelineItem } from "@pupa/contract/room.ts";
 import { type ReactNode, useState } from "react";
+import { t } from "../../i18n.ts";
 import { ChevronIcon } from "../../icons.tsx";
 import { Time } from "../../Time.tsx";
 import { useMessage } from "./message-pages.ts";
@@ -14,16 +15,18 @@ function Quote({ item }: { item: Post }) {
 		<li>
 			<Time at={item.at} />
 			{value === undefined ? (
-				<span role="status">正在加载消息…</span>
+				<span role="status">{t("正在加载消息…", "Loading message…")}</span>
 			) : value === null ? (
 				<button type="button" className="link-button" onClick={retry}>
-					消息加载失败，重试
+					{t("消息加载失败，重试", "Retry loading message")}
 				</button>
 			) : (
 				<>
 					{value.body !== "" && <p>{value.body}</p>}
 					{value.images?.map((file) => (
-						<small key={file.id}>附件 · {file.name}</small>
+						<small key={file.id}>
+							{t("附件 ·", "Attachment ·")} {file.name}
+						</small>
 					))}
 				</>
 			)}
@@ -71,7 +74,7 @@ export function DiscussionQuotes({
 								className="link-button"
 								onClick={() => setLimit(limit + batchSize)}
 							>
-								查看更多原话
+								{t("查看更多原话", "Show more messages")}
 							</button>
 						</li>
 					)}

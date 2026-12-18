@@ -20,8 +20,9 @@ import {
 	useState,
 } from "react";
 import { Avatar } from "../../Avatar.tsx";
-import { api, errorText } from "../../api.ts";
-import { fullTimestamp } from "../../format.ts";
+import { api, type ClientError, errorText } from "../../api.ts";
+import { fullTimestamp, proofDate } from "../../format.ts";
+import { t } from "../../i18n.ts";
 import {
 	ApproveIcon,
 	ChevronIcon,
@@ -48,9 +49,9 @@ import {
 	artifactMetaLine,
 	artifactSecondaryExcerpt,
 	defaultEditionSummary,
+	editionCaption,
 	externalUrlOf,
 	memberDisplayName,
-	proofDate,
 } from "./deliverables.ts";
 import "./artifact-proof.css";
 
@@ -86,7 +87,9 @@ interface DeliveryColophonProps {
 const unknownMember = {
 	kind: "human" as const,
 	userId: undefined,
-	displayName: "未知成员",
+	get displayName() {
+		return t("未知成员", "Unknown member");
+	},
 };
 
 function ContribChip({
@@ -96,7 +99,7 @@ function ContribChip({
 }: {
 	readonly member: Member | typeof unknownMember;
 	readonly count?: number;
-	readonly unit?: string;
+	readonly unit?: (count: number) => string;
 }) {
 	return (
 		<>
@@ -105,7 +108,7 @@ function ContribChip({
 			{member.kind === "agent" && <span className="badge">Agent</span>}
 			{count !== undefined && unit !== undefined && (
 				<span className="colophon-contrib-count">
-					{count} {unit}
+					{count} {unit(count)}
 				</span>
 			)}
 		</>
@@ -123,7 +126,7 @@ function ContributorRow({
 	readonly label: string;
 	readonly memberId?: MemberId | null;
 	readonly items?: readonly MemberContributionCount[];
-	readonly unit?: string;
+	readonly unit?: (count: number) => string;
 	readonly memberById: ReadonlyMap<MemberId, Member>;
 	readonly renderDiscussion?: (id: MemberId, chip: ReactNode) => ReactNode;
 }) {
@@ -200,7 +203,7 @@ function ManifestItem({
 					<input
 						type="checkbox"
 						checked={included}
-						aria-label={`包含 ${artifact.name}`}
+						aria-label={t(`包含 ${artifact.name}`, `Include ${artifact.name}`)}
 						onChange={() => onToggle(artifact.id)}
 					/>
 				</label>
@@ -209,7 +212,10 @@ function ManifestItem({
 				type="button"
 				className="colophon-item-link"
 				title={artifact.name}
-				aria-label={`查看 ${artifact.name} v${artifact.version}`}
+				aria-label={t(
+					`查看 ${artifact.name} v${artifact.version}`,
+					`View ${artifact.name} v${artifact.version}`,
+				)}
 				onClick={() => onOpen(artifact)}
 			>
 				<ArtifactKindIcon source={artifact.source} />
@@ -269,12 +275,14 @@ export function DeliveryColophon({
 	const [busyAction, setBusyAction] = useState<
 		"finalize" | "review" | "reopen" | null
 	>(null);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<ClientError | "limit" | null>(null);
 	const [confirmFinalize, setConfirmFinalize] =
 		useState<ConfirmFinalizeSnapshot | null>(null);
 	const [reopenOpen, setReopenOpen] = useState(false);
 	const [reopenReason, setReopenReason] = useState("");
-	const [reopenError, setReopenError] = useState<string | null>(null);
+	const [reopenError, setReopenError] = useState<ClientError | null>(null);
+	const editionLabel = t("交付印本", "Delivery edition");
+	const draftLabel = `${editionLabel} · ${delivery.title}`;
 	const focusOutcomeNext = useRef(false);
 
 	useLayoutEffect(() => {
@@ -301,19 +309,19 @@ export function DeliveryColophon({
 			<ProofSheet
 				modal={modal}
 				className="artifact-proof colophon-sheet"
-				label={`交付印本 · ${delivery.title}`}
+				label={draftLabel}
 				onClose={onClose}
 				closeRef={closeRef}
 			>
 				<div className="proof-head">
 					<VersionsIcon />
-					<strong>交付印本</strong>
-					<span className="artifact-version">同步中</span>
+					<strong>{editionLabel}</strong>
+					<span className="artifact-version">{t("同步中", "Syncing")}</span>
 					<button
 						type="button"
 						ref={closeRef}
 						className="icon-button"
-						aria-label="关闭印本"
+						aria-label={t("关闭印本", "Close edition")}
 						onClick={onClose}
 						onBlur={() => {
 							focusOutcomeNext.current = false;
@@ -325,7 +333,10 @@ export function DeliveryColophon({
 				<div className="proof-scroll">
 					<div className="proof-page">
 						<p role="status" className="proof-notice">
-							已定稿，正在同步印本，可先关闭。
+							{t(
+								"已定稿，正在同步印本，可先关闭。",
+								"Signed off · Safe to close during sync",
+							)}
 						</p>
 					</div>
 				</div>
@@ -392,7 +403,7 @@ export function DeliveryColophon({
 		});
 		setBusyAction(null);
 		if (!result.ok) {
-			setError(errorText(result.error));
+			setError(result.error);
 			return;
 		}
 		onDraftChange(emptyColophonDraft);
@@ -403,7 +414,7 @@ export function DeliveryColophon({
 	function startFinalize() {
 		setError(null);
 		if (selectedDraftArtifacts.length > 64) {
-			setError("单版最多纳入 64 项交付物，请取消部分勾选。");
+			setError("limit");
 			return;
 		}
 		const snapshot: ConfirmFinalizeSnapshot = {
@@ -435,7 +446,7 @@ export function DeliveryColophon({
 			trimmed === "" ? {} : { summary: trimmed },
 		);
 		setBusyAction(null);
-		if (!result.ok) setError(errorText(result.error));
+		if (!result.ok) setError(result.error);
 	}
 
 	async function submitReopen() {
@@ -450,7 +461,7 @@ export function DeliveryColophon({
 		});
 		setBusyAction(null);
 		if (!result.ok) {
-			setReopenError(errorText(result.error));
+			setReopenError(result.error);
 			return;
 		}
 		setReopenOpen(false);
@@ -459,15 +470,28 @@ export function DeliveryColophon({
 		onSelectEdition(undefined);
 	}
 
+	const latestLink = currentLatestEdition && (
+		<button
+			type="button"
+			className="link-button proof-current"
+			onClick={() => selectView(currentLatestEdition.id)}
+		>
+			{t(
+				`查看第 ${currentLatestEdition.number} 版`,
+				`View Edition ${currentLatestEdition.number}`,
+			)}
+		</button>
+	);
 	const totalViews = editions.length + (showDraftOption ? 1 : 0);
 	const currentVersionShort = viewingDraft
 		? editions.length === 0
-			? "草稿"
-			: "当前草稿"
-		: `第 ${selectedEdition.number} 版`;
+			? t("草稿", "Draft")
+			: t("当前草稿", "Current draft")
+		: t(`第 ${selectedEdition.number} 版`, `Edition ${selectedEdition.number}`);
 	const panelLabel = viewingDraft
-		? `交付印本 · ${delivery.title}`
-		: `交付印本 · 第 ${selectedEdition.number} 版 · ${delivery.title}`;
+		? draftLabel
+		: `${editionLabel} · ${currentVersionShort} · ${delivery.title}`;
+	const summaryLabel = t("交付摘要", "Delivery summary");
 	const showSummaryInput = viewingDraft && canAccept;
 	const readonlySummary = viewingDraft
 		? effectiveSummary
@@ -483,7 +507,7 @@ export function DeliveryColophon({
 		>
 			<div className="proof-head">
 				{viewingDraft ? <DraftIcon /> : <VersionsIcon />}
-				<strong>交付印本</strong>
+				<strong>{editionLabel}</strong>
 				{totalViews <= 1 ? (
 					<span className="artifact-version">{currentVersionShort}</span>
 				) : (
@@ -491,7 +515,7 @@ export function DeliveryColophon({
 						<span aria-hidden="true">{currentVersionShort}</span>
 						<ChevronIcon />
 						<select
-							aria-label="选择定稿版次"
+							aria-label={t("选择定稿版次", "Choose signed edition")}
 							value={selectedEdition?.id ?? ""}
 							onChange={(event) => {
 								const nextVal = event.currentTarget.value;
@@ -499,13 +523,18 @@ export function DeliveryColophon({
 							}}
 						>
 							{showDraftOption && (
-								<option value="">当前草稿（第 {nextEditionNumber} 版）</option>
+								<option value="">
+									{t(
+										`当前草稿（第 ${nextEditionNumber} 版）`,
+										`Current draft (Edition ${nextEditionNumber})`,
+									)}
+								</option>
 							)}
 							{editionsDesc.map((edition) => (
 								<option key={edition.id} value={edition.id}>
-									第 {edition.number} 版 ·{" "}
+									{t(`第 ${edition.number} 版`, `Edition ${edition.number}`)} ·{" "}
 									{memberDisplayName(memberById, edition.finalizedBy)} ·{" "}
-									{proofDate.format(new Date(edition.finalizedAt))}
+									{proofDate(edition.finalizedAt)}
 								</option>
 							))}
 						</select>
@@ -515,7 +544,7 @@ export function DeliveryColophon({
 					type="button"
 					ref={closeRef}
 					className="icon-button"
-					aria-label="关闭印本"
+					aria-label={t("关闭印本", "Close edition")}
 					onClick={onClose}
 				>
 					<CrossIcon />
@@ -524,7 +553,7 @@ export function DeliveryColophon({
 
 			<section
 				className="proof-scroll"
-				aria-label="印本内容"
+				aria-label={t("印本内容", "Edition contents")}
 				// biome-ignore lint/a11y/noNoninteractiveTabindex: Enable keyboard scrolling in browsers that skip scroll containers.
 				tabIndex={0}
 			>
@@ -538,9 +567,9 @@ export function DeliveryColophon({
 										dateTime={selectedEdition.finalizedAt}
 										title={fullTimestamp(selectedEdition.finalizedAt)}
 									>
-										{proofDate.format(new Date(selectedEdition.finalizedAt))}
+										{proofDate(selectedEdition.finalizedAt)}
 									</time>
-									<span className="proof-stamp">定稿</span>
+									<span className="proof-stamp">{t("定稿", "Signed off")}</span>
 								</>
 							) : (
 								<span className="colophon-draft-status" data-review={review}>
@@ -554,20 +583,20 @@ export function DeliveryColophon({
 					{(showSummaryInput || readonlySummary !== "") && (
 						<section
 							className="colophon-section"
-							aria-label={showSummaryInput ? undefined : "交付摘要"}
+							aria-label={showSummaryInput ? undefined : summaryLabel}
 						>
-							<h2 className="colophon-heading">交付摘要</h2>
+							<h2 className="colophon-heading">{summaryLabel}</h2>
 							{showSummaryInput ? (
 								<label className="field">
-									<span className="sr-only">交付摘要</span>
+									<span className="sr-only">{summaryLabel}</span>
 									<input
 										type="text"
 										className="input"
 										maxLength={400}
 										value={effectiveSummary}
 										disabled={busyAction !== null}
-										placeholder="一句交付摘要（可选）"
-										aria-label="交付摘要"
+										placeholder={t("一句交付摘要（可选）", "Optional summary")}
+										aria-label={summaryLabel}
 										onChange={(event) => {
 											const summary = event.target.value;
 											onDraftChange((prev) => ({ ...prev, summary }));
@@ -580,9 +609,14 @@ export function DeliveryColophon({
 						</section>
 					)}
 
-					<section className="colophon-section" aria-label="交付物清单">
+					<section
+						className="colophon-section"
+						aria-label={t("交付物清单", "Deliverables")}
+					>
 						<div className="colophon-section-head">
-							<h2 className="colophon-heading">交付物清单</h2>
+							<h2 className="colophon-heading">
+								{t("交付物清单", "Deliverables")}
+							</h2>
 							{displayedArtifacts.length > 0 && (
 								<span className="file-count">
 									{viewingDraft
@@ -592,9 +626,14 @@ export function DeliveryColophon({
 							)}
 						</div>
 						{displayedArtifacts.length === 0 ? (
-							<p className="colophon-empty">无文件直接定稿</p>
+							<p className="colophon-empty">
+								{t("无文件直接定稿", "Sign off without files")}
+							</p>
 						) : (
-							<ul className="colophon-manifest" aria-label="印本交付物">
+							<ul
+								className="colophon-manifest"
+								aria-label={t("印本交付物", "Edition deliverables")}
+							>
 								{displayedArtifacts.map((artifact) => (
 									<ManifestItem
 										key={artifact.id}
@@ -611,19 +650,26 @@ export function DeliveryColophon({
 					</section>
 
 					{hasAnyContribution && (
-						<section className="colophon-section" aria-label="贡献溯源">
-							<h2 className="colophon-heading">贡献溯源</h2>
+						<section
+							className="colophon-section"
+							aria-label={t("贡献溯源", "Contributions")}
+						>
+							<h2 className="colophon-heading">
+								{t("贡献溯源", "Contributions")}
+							</h2>
 							<dl className="colophon-contrib">
 								<ContributorRow
-									label="发起"
+									label={t("发起", "Started by")}
 									memberId={contributors.ownerId}
 									memberById={memberById}
 								/>
 								<ContributorRow
 									key={selectedEdition?.id ?? "draft"}
-									label="讨论"
+									label={t("讨论", "Discussion")}
 									items={contributors.discussedBy}
-									unit="条"
+									unit={(count) =>
+										t("条", count === 1 ? "message" : "messages")
+									}
 									memberById={memberById}
 									renderDiscussion={(id, chip) =>
 										renderDiscussion(
@@ -634,19 +680,19 @@ export function DeliveryColophon({
 									}
 								/>
 								<ContributorRow
-									label="产出"
+									label={t("产出", "Created by")}
 									items={contributors.authoredBy}
-									unit="份"
+									unit={(count) => t("份", count === 1 ? "item" : "items")}
 									memberById={memberById}
 								/>
 								<ContributorRow
-									label="协作运行"
+									label={t("协作运行", "Agent runs")}
 									items={contributors.agentRunBy}
-									unit="次"
+									unit={(count) => t("次", count === 1 ? "run" : "runs")}
 									memberById={memberById}
 								/>
 								<ContributorRow
-									label="定稿"
+									label={t("定稿", "Signed off by")}
 									memberId={contributors.finalizedBy}
 									memberById={memberById}
 								/>
@@ -656,12 +702,20 @@ export function DeliveryColophon({
 
 					<div className="proof-foot">
 						<span>
-							{selectedEdition !== undefined
-								? `第 ${selectedEdition.number} 版 · ${selectedEdition.artifactIds.length} 项交付物`
-								: `第 ${nextEditionNumber} 版草稿 · ${selectedDraftArtifacts.length} 项交付物`}
+							{editionCaption(
+								selectedEdition?.number ?? nextEditionNumber,
+								viewingDraft,
+								selectedEdition?.artifactIds.length ??
+									selectedDraftArtifacts.length,
+							)}
 						</span>
 						{basedOnEdition !== undefined && (
-							<span>基于第 {basedOnEdition.number} 版</span>
+							<span>
+								{t(
+									`基于第 ${basedOnEdition.number} 版`,
+									`Based on Edition ${basedOnEdition.number}`,
+								)}
+							</span>
 						)}
 					</div>
 				</article>
@@ -670,7 +724,12 @@ export function DeliveryColophon({
 			<div className="proof-actions">
 				{error !== null && (
 					<span className="form-error" role="alert">
-						{error}
+						{error === "limit"
+							? t(
+									"单版最多纳入 64 项交付物，请取消部分勾选。",
+									"An edition can include up to 64 deliverables. Deselect some items.",
+								)
+							: errorText(error)}
 					</span>
 				)}
 				{selectedEdition !== undefined ? (
@@ -681,20 +740,12 @@ export function DeliveryColophon({
 								className="link-button proof-current"
 								onClick={() => selectView(undefined)}
 							>
-								查看当前草稿
+								{t("查看当前草稿", "View current draft")}
 							</button>
 						)}
 						{!hasLiveDraft &&
-							currentLatestEdition !== undefined &&
-							selectedEdition.id !== currentLatestEdition.id && (
-								<button
-									type="button"
-									className="link-button proof-current"
-									onClick={() => selectView(currentLatestEdition.id)}
-								>
-									查看第 {currentLatestEdition.number} 版
-								</button>
-							)}
+							selectedEdition.id !== currentLatestEdition?.id &&
+							latestLink}
 						<span
 							role="status"
 							tabIndex={-1}
@@ -702,7 +753,10 @@ export function DeliveryColophon({
 							title={fullTimestamp(selectedEdition.finalizedAt)}
 						>
 							{memberDisplayName(memberById, selectedEdition.finalizedBy)}{" "}
-							已定稿第 {selectedEdition.number} 版
+							{t(
+								`已定稿第 ${selectedEdition.number} 版`,
+								`signed off on Edition ${selectedEdition.number}`,
+							)}
 						</span>
 						{selectedEdition.id === currentLatestEdition?.id &&
 							review === "final" &&
@@ -717,21 +771,13 @@ export function DeliveryColophon({
 									}}
 								>
 									<PencilIcon />
-									发起修订
+									{t("发起修订", "Start a revision")}
 								</button>
 							)}
 					</>
 				) : canAccept ? (
 					<>
-						{review === "final" && currentLatestEdition !== undefined && (
-							<button
-								type="button"
-								className="link-button proof-current"
-								onClick={() => selectView(currentLatestEdition.id)}
-							>
-								查看第 {currentLatestEdition.number} 版
-							</button>
-						)}
+						{review === "final" && latestLink}
 						{review === "working" && (
 							<button
 								type="button"
@@ -740,7 +786,9 @@ export function DeliveryColophon({
 								onClick={() => void submitReviewRequest()}
 							>
 								{busyAction === "review" ? <Spinner /> : <ProofreadIcon />}
-								{busyAction === "review" ? "提交中…" : "提交确认"}
+								{busyAction === "review"
+									? t("提交中…", "Submitting…")
+									: t("提交确认", "Submit for review")}
 							</button>
 						)}
 						<button
@@ -750,11 +798,15 @@ export function DeliveryColophon({
 							onClick={startFinalize}
 						>
 							{busyAction === "finalize" ? <Spinner /> : <ApproveIcon />}
-							{busyAction === "finalize" ? "定稿中…" : "定稿盖章"}
+							{busyAction === "finalize"
+								? t("定稿中…", "Signing off…")
+								: t("定稿盖章", "Sign off")}
 						</button>
 					</>
 				) : (
-					<span role="status">仅房间成员可定稿</span>
+					<span role="status">
+						{t("仅房间成员可定稿", "Only members can sign off")}
+					</span>
 				)}
 			</div>
 
@@ -775,7 +827,7 @@ export function DeliveryColophon({
 				<ReopenDeliveryDialog
 					editionNumber={selectedEdition.number}
 					reason={reopenReason}
-					error={reopenError}
+					error={reopenError === null ? null : errorText(reopenError)}
 					busy={busyAction !== null}
 					reopening={busyAction === "reopen"}
 					onReasonChange={setReopenReason}

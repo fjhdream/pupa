@@ -598,6 +598,8 @@ a.button {
 }
 
 .theme-picker {
+	min-width: 0;
+	flex-wrap: wrap;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -605,6 +607,32 @@ a.button {
 	margin: 0;
 	padding: 3px 4px 3px 8px;
 	border: 0;
+}
+
+.language-picker {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 4px 8px;
+	color: var(--text-muted);
+	font-size: 13px;
+}
+
+.language-picker select {
+	max-width: 100%;
+	min-height: 32px;
+	padding: 4px 6px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--bg);
+	color: var(--text);
+	font: inherit;
+	cursor: pointer;
+}
+
+.account-menu .language-picker {
+	padding: 3px 4px 3px 8px;
 }
 
 .theme-picker-label {
@@ -2803,14 +2831,10 @@ textarea.input {
 @media (max-width: 760px), (pointer: coarse) {
 	.account-trigger,
 	.account-menu .nav-button,
+	.language-picker select,
 	.segmented-option,
 	.settings-risk .link-button {
 		min-height: var(--touch-target);
-	}
-
-	.theme-picker {
-		min-width: 0;
-		flex-wrap: wrap;
 	}
 
 	.segmented-option {
@@ -3861,6 +3885,20 @@ textarea.input {
 .context-compact:disabled {
 	cursor: default;
 	opacity: 0.6;
+}
+
+.tab-short {
+	display: none;
+}
+
+@container (width < 560px) {
+	.tab-long:lang(en) {
+		display: none;
+	}
+
+	.tab-short {
+		display: inline;
+	}
 }
 
 @container (width < 460px) {
@@ -4950,7 +4988,14 @@ fieldset.field > legend {
 
 	.discussion-toggle {
 		justify-content: center;
+	}
+
+	.discussion-toggle:lang(zh) {
 		margin-inline: -8px;
+	}
+
+	:is(.auth-card, .dialog) :is(.input, .link-button, .perm-option, .choice) {
+		min-height: var(--touch-target);
 	}
 
 	.context-body {
@@ -4973,5 +5018,20 @@ fieldset.field > legend {
 
 	.mention-settings summary {
 		padding-block: 11px;
+	}
+}
+
+@media (max-width: 440px) {
+	.perm-row:has(.perm-tag) {
+		flex-wrap: wrap;
+		row-gap: 4px;
+	}
+
+	.perm-row:has(.perm-tag) .perm-row-name {
+		flex-basis: 100%;
+	}
+
+	.perm-row:has(.perm-tag) .perm-row-value {
+		margin-inline: 0 auto;
 	}
 }

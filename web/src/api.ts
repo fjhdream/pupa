@@ -1,10 +1,5 @@
 import type { DiagnosticFault } from "@pupa/contract/diagnostics/types.ts";
-import {
-	ApiError,
-	type ApiErrorCode,
-	staleAcceptanceMessage,
-	staleEditionMessage,
-} from "@pupa/contract/errors.ts";
+import { ApiError, type ApiErrorCode } from "@pupa/contract/errors.ts";
 import {
 	type ArtifactId,
 	type CheckId,
@@ -22,7 +17,6 @@ import {
 import {
 	type AttachmentMediaType,
 	imageNameHeader,
-	imageSentences,
 	maxBytesForMediaType,
 	normalizeAttachmentMediaType,
 } from "@pupa/contract/images.ts";
@@ -47,7 +41,6 @@ import {
 import type { SyncDirection, SyncMode } from "@pupa/contract/workspaces.ts";
 import { z } from "zod";
 import { uploadArtifactDirect } from "./api-uploads.ts";
-import { desktopUpdate } from "./desktop-update.ts";
 import {
 	buildHttpFault,
 	type ClientError,
@@ -60,7 +53,10 @@ import {
 	getDiagnosticAccountEpoch,
 	webDiagnostics,
 } from "./diagnostics/hub.ts";
+import { errorText } from "./error-text.ts";
+import { imageSentences } from "./images.ts";
 
+export { errorText, staleContextMessage } from "./error-text.ts";
 export { type ClientError, type ClientErrorMeta, causalFromClientError };
 
 const UnknownApiError = z.object({
@@ -766,50 +762,6 @@ export const confirmAccount = async (expected: UserId | null) => {
 	const current =
 		result.value.state === "signed-in" ? result.value.user.id : null;
 	if (current !== expected) announceSessionChanged();
-};
-
-export const staleContextMessage =
-	"约定刚被更新了，草稿已保留，请先对照最新内容。";
-
-const apiErrorText = {
-	invalid_request: "提交的内容无效，请检查后重试。",
-	unauthenticated: "登录已失效，请重新登录。",
-	forbidden: "你没有权限做这件事。",
-	not_found: "找不到这个交付，或者你不是它的成员。",
-	invalid_credentials: "邮箱或密码不对。",
-	too_many_attempts: "等待核对的密码太多了，请稍等片刻再试。",
-	email_taken: "这个邮箱已经有账号了，请登录。",
-	handle_taken: "这个提及名已被本交付的成员占用。",
-	invite_not_usable: "这个邀请已经不能用了。",
-	program_not_ready: "这台机器上的程序还不能用。",
-	mount_unavailable:
-		"所选本机挂载目录当前不可用，请检查该机器的 --mount 配置。",
-	forbidden_origin:
-		"Pupa 不接受来自这个网址的请求。请用服务器配置的地址打开它。",
-	stale_acceptance: staleAcceptanceMessage,
-	stale_edition: staleEditionMessage,
-	stale_context: staleContextMessage,
-	internal: "Pupa 服务出错了，请稍后重试。",
-	client_outdated: desktopUpdate?.hint ?? "Pupa 已经更新，请刷新页面。",
-} satisfies Record<ApiErrorCode, string>;
-
-export const errorText = (error: ClientError): string => {
-	switch (error.kind) {
-		case "api":
-			return error.code === "program_not_ready" && error.message !== ""
-				? error.message
-				: apiErrorText[error.code];
-		case "network":
-			return "连不上 Pupa 服务。请确认它正在运行，然后重试。";
-		case "unrecognized":
-			return error.message;
-		case "unexpected":
-			return `Pupa 服务返回了无法识别的响应（HTTP ${error.status}）。`;
-		default: {
-			const _exhaustive: never = error;
-			return _exhaustive;
-		}
-	}
 };
 
 export const isApiError = (error: ClientError, code: ApiErrorCode) =>

@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { interfaceCopy } from "./vite.copy.ts";
 import { devApiProxy } from "./vite.proxy.ts";
 
 const serverOrigin = `http://127.0.0.1:${process.env.PORT ?? 8787}`;
@@ -525,6 +526,7 @@ const webApiReplyOnly = (): Plugin => ({
 export default defineConfig({
 	root: fileURLToPath(new URL("./src", import.meta.url)),
 	plugins: [
+		interfaceCopy(),
 		react(),
 		remarkGfmParseOnly(),
 		hastHtmlOnly(),

@@ -14,6 +14,7 @@ import {
 	type RunStatus,
 	reduceRoom,
 } from "@pupa/contract/room.ts";
+import { applyLanguage } from "../../i18n.ts";
 import {
 	conclusionPlacement,
 	feedEntries,
@@ -810,4 +811,22 @@ test("artifact.published emits a timeline artifact entry and breaks message cont
 	const followMessage = entries[3];
 	assert.ok(followMessage?.kind === "message");
 	assert.equal(followMessage.continued, false);
+});
+
+test("switching languages keeps retry attempts distinct from agents", (t) => {
+	t.after(() => applyLanguage("zh-CN", []));
+	const first = succeeded(failedTool);
+	const retry = { ...bare({ kind: "queued" }), agentId: first.agentId };
+	applyLanguage("en", []);
+	assert.equal(
+		groupSummary([first]),
+		"1 agent · 1 completed · 1 step · 1 step failed",
+	);
+	assert.equal(groupSummary([first, retry]), "1 agent · Attempt 2 · Queued");
+	assert.equal(
+		groupSummary([first, succeeded()]),
+		"2 agents · 2 completed · 1 step · 1 step failed",
+	);
+	applyLanguage("zh-CN", []);
+	assert.equal(groupSummary([first, retry]), "1 个 Agent · 第 2 次排队中");
 });

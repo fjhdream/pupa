@@ -1,5 +1,9 @@
 import { blankAsEmpty } from "@pupa/contract/blank-text.ts";
+import type { Member } from "@pupa/contract/events.ts";
 import type { DeliveryId, UserId } from "@pupa/contract/ids.ts";
+import { t } from "../../i18n.ts";
+import { imageSentences } from "../../images.ts";
+import type { BlockedAgents } from "../../readiness.ts";
 
 export const draftCanSend = ({
 	text,
@@ -86,3 +90,30 @@ export const sameRetry = (
 	last.images.join() === next.images.join() &&
 	(last.reusedImages ?? []).join() === (next.reusedImages ?? []).join() &&
 	last.thinking === next.thinking;
+
+export type AttachmentError =
+	| "count"
+	| { name: string; image: boolean; maxBytes?: number };
+export function attachmentErrorText(error: AttachmentError | null) {
+	if (!error) return null;
+	if (error === "count") return imageSentences.count;
+	const name =
+		error.name || (error.image ? t("图片", "Image") : t("附件", "Attachment"));
+	return error.maxBytes === undefined
+		? imageSentences.type(name)
+		: imageSentences.sizeWithArtifactsHint(name, error.maxBytes);
+}
+
+export function placeholderFor(
+	members: readonly Member[],
+	blocked: BlockedAgents,
+) {
+	const agent = members.find(
+		(member) => member.kind === "agent" && !blocked.has(member.id),
+	);
+	if (agent === undefined) return t("写消息…", "Write a message…");
+	const prompt = t(`用 @${agent.handle} 交办`, `Ask @${agent.handle}`);
+	return prompt.replaceAll(" ", "").length <= 16
+		? prompt
+		: t("用 @ 交办", "Use @ to assign");
+}

@@ -6,6 +6,7 @@ import {
 	type NonFileArtifactSource,
 } from "@pupa/contract/workspaces.ts";
 import { formatBytes } from "../../format.ts";
+import { t } from "../../i18n.ts";
 
 export type DeliverableKind = ArtifactSource["kind"];
 export type NonFileKind = NonFileArtifactSource["kind"];
@@ -34,17 +35,21 @@ export const linkCategories: readonly LinkCategory[] = [
 	"other",
 ];
 
-export const proofDate = new Intl.DateTimeFormat("zh-CN", {
-	dateStyle: "medium",
-	timeStyle: "short",
-	hourCycle: "h23",
-});
-
 export function memberDisplayName(
 	memberById: ReadonlyMap<MemberId, Member>,
 	id: MemberId,
 ): string {
-	return memberById.get(id)?.displayName ?? "未知成员";
+	return memberById.get(id)?.displayName ?? t("未知成员", "Unknown member");
+}
+
+export function editionCaption(edition: number, draft: boolean, count: number) {
+	const title = draft
+		? t(`第 ${edition} 版草稿`, `Edition ${edition} draft`)
+		: t(`第 ${edition} 版`, `Edition ${edition}`);
+	return t(
+		`${title} · ${count} 项交付物`,
+		`${title} · ${count} ${count === 1 ? "deliverable" : "deliverables"}`,
+	);
 }
 
 export function defaultEditionSummary(focus: string): string {
@@ -59,18 +64,36 @@ export function defaultEditionSummary(focus: string): string {
 }
 
 const kindLabels: Record<DeliverableKind, string> = {
-	file: "文件",
-	"code-ref": "代码",
-	check: "验证",
-	link: "链接",
-	decision: "结论",
+	get file() {
+		return t("文件", "File");
+	},
+	get "code-ref"() {
+		return t("代码", "Code");
+	},
+	get check() {
+		return t("验证", "Check");
+	},
+	get link() {
+		return t("链接", "Link");
+	},
+	get decision() {
+		return t("结论", "Decision");
+	},
 };
 
 const formLabels: Record<NonFileKind, string> = {
-	"code-ref": "代码 PR",
-	check: "验证记录",
-	link: "外部链接",
-	decision: "决策结论",
+	get "code-ref"() {
+		return t("代码 PR", "PR or commit");
+	},
+	get check() {
+		return t("验证记录", "Check result");
+	},
+	get link() {
+		return t("外部链接", "External link");
+	},
+	get decision() {
+		return t("决策结论", "Decision");
+	},
 };
 
 const providerLabels: Record<CodeProvider, string> = {
@@ -80,12 +103,24 @@ const providerLabels: Record<CodeProvider, string> = {
 };
 
 const categoryLabels: Record<LinkCategory, string> = {
-	deploy: "部署",
-	design: "设计",
-	doc: "文档",
-	issue: "工单",
-	release: "发布",
-	other: "外部链接",
+	get deploy() {
+		return t("部署", "Deployment");
+	},
+	get design() {
+		return t("设计", "Design");
+	},
+	get doc() {
+		return t("文档", "Document");
+	},
+	get issue() {
+		return t("工单", "Issue");
+	},
+	get release() {
+		return t("发布", "Release");
+	},
+	get other() {
+		return t("外部链接", "External link");
+	},
 };
 
 export function deliverableKindLabel(kind: DeliverableKind): string {
@@ -136,7 +171,10 @@ export function formatDiffStat(
 		Extract<ArtifactSource, { kind: "code-ref" }>["diffStat"]
 	>,
 ): string {
-	return `${diffStat.files} 文件 · +${diffStat.additions} -${diffStat.deletions}`;
+	return t(
+		`${diffStat.files} 文件 · +${diffStat.additions} -${diffStat.deletions}`,
+		`${diffStat.files} ${diffStat.files === 1 ? "file" : "files"} · +${diffStat.additions} -${diffStat.deletions}`,
+	);
 }
 
 export function artifactMetaLine(source: ArtifactSource): string {
@@ -159,11 +197,11 @@ export function artifactMetaLine(source: ArtifactSource): string {
 			return parts.join(" · ");
 		}
 		case "check":
-			return `${source.status === "passed" ? "通过" : "失败"} · ${source.command}`;
+			return `${source.status === "passed" ? t("通过", "Passed") : t("失败", "Failed")} · ${source.command}`;
 		case "link":
 			return `${categoryLabels[source.category]} · ${hostOfUrl(source.url)}`;
 		case "decision":
-			return "决策结论";
+			return formLabels.decision;
 		default: {
 			const exhaustive: never = source;
 			return exhaustive;

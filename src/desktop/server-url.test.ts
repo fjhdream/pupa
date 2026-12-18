@@ -85,8 +85,10 @@ test("Quad100 is always refused as a Pupa server address", () => {
 });
 
 test("Tailnet addresses require https:// by default and accept http:// only with explicit opt-in", () => {
-	assert.match(tailnetHttpWarning, /WireGuard/);
-	assert.match(tailnetHttpWarning, /Secure Cookie/);
+	for (const warning of tailnetHttpWarning) {
+		assert.match(warning, /WireGuard/);
+		assert.match(warning, /secure cookie/i);
+	}
 
 	for (const httpsUrl of [
 		"https://pupa.tail1234.ts.net",

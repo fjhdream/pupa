@@ -69,7 +69,7 @@ test("only the owner invites people, and only an administrator places agents on 
 		.click();
 	const benDialog = ben.page.getByRole("dialog", { name: "添加 Agent" });
 	const benPlaces = benDialog.getByRole("group", { name: "运行位置" });
-	await expect(benPlaces).toContainText("只有管理员能把 Agent 放在服务器上");
+	await expect(benPlaces).toContainText("你没有在服务器上运行 Agent 的权限");
 	await expect(benPlaces.getByRole("radio")).toHaveCount(0);
 	await expect(
 		benDialog.getByRole("button", { name: "添加 Agent" }),
@@ -259,7 +259,7 @@ test("with an agent on the server, the owner who is not an administrator reads w
 	await expect(anaInvites).toBeVisible();
 	await ben.page.getByRole("button", { name: "成员（3）" }).click();
 	await expect(ben.page.getByRole("dialog", { name: "成员" })).toContainText(
-		"已有服务器 Agent，仅管理员可邀请。你发出的未用链接已失效。",
+		"已有服务器 Agent，邀请需有运行权限。你发出的未用链接已失效。",
 	);
 	await shot(ben.page, "members-06-owner-cannot-invite");
 

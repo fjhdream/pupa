@@ -15,11 +15,12 @@ import type { DeliveryId, MachineId } from "@pupa/contract/ids.ts";
 import { defaultClaudePermissions } from "@pupa/contract/permissions.ts";
 import { admissionOf } from "@pupa/contract/programs.ts";
 import {
+	type Effort,
 	initialThinking,
 	retargetThinking,
+	shownEffort,
 	type Thinking,
 } from "@pupa/contract/thinking.ts";
-import type { Machine } from "@pupa/contract/web-api.ts";
 import type { MountName, SyncMode } from "@pupa/contract/workspaces.ts";
 import {
 	type FormEvent,
@@ -31,6 +32,7 @@ import {
 } from "react";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
+import { locale, t } from "../../i18n.ts";
 import {
 	FolderIcon,
 	LaptopIcon,
@@ -63,12 +65,12 @@ import { Presence, ProgramMarks } from "./MachinesDialog.tsx";
 import { type MachinesState, useMachines } from "./machines.ts";
 import { Tag } from "./permission-row.tsx";
 
-const readyMachines = (state: MachinesState): readonly Machine[] =>
-	state.kind === "ready" ? state.machines : [];
-
 const addErrorText = (error: ClientError) =>
 	isApiError(error, "forbidden")
-		? "仅管理员能使用服务器，请选择自己的机器。"
+		? t(
+				"你没有在服务器上运行 Agent 的权限，请选择自己的机器。",
+				"You can’t use the server. Choose your own machine.",
+			)
 		: errorText(error);
 
 const Choice = ({
@@ -128,14 +130,24 @@ const MachineConsent = ({
 	onConsent: (consented: boolean) => void;
 }) => (
 	<div className="consent">
-		<p>所有成员（含以后加入者）都能在此机执行命令，消耗你的 {quota} 额度。</p>
+		<p data-copy="permission">
+			{t(
+				`所有成员（含以后加入者）都能在此机执行命令，消耗你的 ${quota} 额度。`,
+				`All current and future members can run commands on this machine and use your ${quota} quota.`,
+			)}
+		</p>
 		<label className="consent-check">
 			<input
 				type="checkbox"
 				checked={consented}
 				onChange={(event) => onConsent(event.target.checked)}
 			/>
-			<span>我同意交付里的所有人让它在「{label}」上运行命令</span>
+			<span>
+				{t(
+					`我同意交付里的所有人让它在「${label}」上运行命令`,
+					`I allow everyone in this delivery to have the agent run commands on “${label}”.`,
+				)}
+			</span>
 		</label>
 	</div>
 );
@@ -151,20 +163,31 @@ const NoPlacement = ({
 }) => {
 	switch (machines.kind) {
 		case "loading":
-			return <p className="field-hint">正在载入你的机器…</p>;
+			return (
+				<p className="field-hint">
+					{t("正在载入你的机器…", "Loading your machines…")}
+				</p>
+			);
 		case "failed":
 			return (
 				<p className="field-error" role="alert">
-					没能载入你的机器：{errorText(machines.error)}
+					{t("没能载入你的机器：", "Couldn’t load your machines. ")}
+					{errorText(machines.error)}
 				</p>
 			);
 		case "ready":
 			return (
 				<div className="choice-empty">
-					<p>
+					<p data-copy="permission">
 						{canUseServer
-							? "仅 Claude Code 可用服务器，此程序需使用自己的机器。"
-							: "只有管理员能把 Agent 放在服务器上，请添加自己的机器。"}
+							? t(
+									"仅 Claude Code 可用服务器，此程序需使用自己的机器。",
+									"Only Claude Code runs on the server. Use your machine for this program.",
+								)
+							: t(
+									"你没有在服务器上运行 Agent 的权限，请添加自己的机器。",
+									"You can’t run agents on the server. Add your own machine.",
+								)}
 					</p>
 					<button
 						type="button"
@@ -172,7 +195,7 @@ const NoPlacement = ({
 						onClick={onOpenMachines}
 					>
 						<LaptopIcon />
-						打开我的机器
+						{t("打开我的机器", "Open My machines")}
 					</button>
 				</div>
 			);
@@ -209,7 +232,7 @@ export const AddAgentDialog = ({
 		initialThinking("claude-code", defaultModel["claude-code"]),
 	);
 	const [thinkingOpen, setThinkingOpen] = useState<string | null>(null);
-	const [thinkingNotice, setThinkingNotice] = useState<string | null>(null);
+	const [missingEffort, setMissingEffort] = useState<Effort | null>(null);
 	const [picked, setPicked] = useState<HostKey | null>(null);
 	const [selectedMount, setSelectedMount] = useState<MountName | null>(null);
 	const [syncMode, setSyncMode] = useState<SyncMode>("auto");
@@ -241,7 +264,7 @@ export const AddAgentDialog = ({
 		);
 	}, []);
 
-	const myMachines = readyMachines(machines);
+	const myMachines = machines.kind === "ready" ? machines.machines : [];
 	const serverAllowed = canUseServer && runner === "claude-code";
 	const host = chooseHost({
 		picked,
@@ -278,7 +301,7 @@ export const AddAgentDialog = ({
 		setConsentedTo(null);
 		setThinking(initialThinking(runner, preferred));
 		setThinkingOpen(null);
-		setThinkingNotice(null);
+		setMissingEffort(null);
 	}
 	const programHint =
 		admission !== null && admission.kind !== "ready"
@@ -290,11 +313,17 @@ export const AddAgentDialog = ({
 	const handleTaken = error !== null && isApiError(error, "handle_taken");
 	const handleProblem =
 		handleTaken && failure?.handle === handle
-			? `@${handle} 已经被这个交付的成员占用了，换一个提及名。`
+			? t(
+					`@${handle} 已经被这个交付的成员占用了，换一个提及名。`,
+					`@${handle} is taken in this delivery. Choose another handle.`,
+				)
 			: !handle.trim()
-				? "请填写提及名。"
+				? t("请填写提及名。", "Enter a handle.")
 				: handleMalformed
-					? "提及名以小写字母或数字开头，只能包含小写字母、数字、- 和 _，最多 32 个字符。"
+					? t(
+							"提及名以小写字母或数字开头，只能包含小写字母、数字、- 和 _，最多 32 个字符。",
+							"Start with a lowercase letter or digit. Use up to 32 lowercase letters, digits, hyphens or underscores.",
+						)
 					: null;
 
 	const requestBody = () => {
@@ -380,20 +409,41 @@ export const AddAgentDialog = ({
 	};
 
 	const disabledReason = () => {
-		if (host === null)
+		if (host === null) {
 			return machines.kind === "loading"
-				? "正在载入运行位置…"
-				: "暂无可用的运行位置。";
-		if (programHint !== null)
+				? t("正在载入运行位置…", "Loading run locations…")
+				: t("暂无可用的运行位置。", "No run locations available.");
+		}
+		if (programHint !== null) {
 			return admission?.kind === "checking"
-				? "请等待程序检查完成。"
-				: "请检查所选机器上的程序。";
-		if (permissions.runner !== runner) return "正在更新运行权限…";
-		if (permissions.permissions === null) return "请检查运行权限设置。";
-		if (needsConfirmation) return "请在「高级设置」中确认运行权限风险。";
-		if (placement === null) return "请先同意在所选机器上运行命令。";
+				? t("请等待程序检查完成。", "Wait for the program check.")
+				: t("请检查所选机器上的程序。", "Check the program on this machine.");
+		}
+		if (permissions.runner !== runner) {
+			return t("正在更新运行权限…", "Updating permissions…");
+		}
+		if (permissions.permissions === null) {
+			return t("请检查运行权限设置。", "Check the run permissions.");
+		}
+		if (needsConfirmation) {
+			return t(
+				"请在「高级设置」中确认运行权限风险。",
+				"Confirm risks in Advanced settings.",
+			);
+		}
+		if (placement === null) {
+			return t(
+				"请先同意在所选机器上运行命令。",
+				"Allow commands on this machine.",
+			);
+		}
 		return null;
 	};
+	const deskTitle = t("Pupa 远程工作桌", "Pupa remote desk");
+	const deskDetail = t(
+		"独立工作区，与交付文件同步",
+		"Isolated, synced with delivery files",
+	);
 	const reason = disabledReason();
 	const blockedBy = !name.trim()
 		? `${id}-name`
@@ -424,13 +474,13 @@ export const AddAgentDialog = ({
 	};
 
 	return (
-		<Dialog title="添加 Agent" onClose={onClose}>
+		<Dialog title={t("添加 Agent", "Add agent")} onClose={onClose}>
 			<form className="form add-agent-form" onSubmit={submit}>
 				<div className="add-agent-scroll">
 					<div className="field-row">
 						<div className="field">
 							<label htmlFor={`${id}-name-input`} className="field-label">
-								名称
+								{t("名称", "Name")}
 							</label>
 							<input
 								id={`${id}-name-input`}
@@ -453,13 +503,13 @@ export const AddAgentDialog = ({
 							/>
 							{!name.trim() && (
 								<p className="field-error" role="alert" id={`${id}-name`}>
-									请填写名称。
+									{t("请填写名称。", "Enter a name.")}
 								</p>
 							)}
 						</div>
 						<div className="field">
 							<label className="field-label" htmlFor={`${id}-handle-input`}>
-								提及名
+								{t("提及名", "Handle")}
 							</label>
 							<span className="input-affix">
 								<span className="input-prefix" aria-hidden="true">
@@ -496,7 +546,7 @@ export const AddAgentDialog = ({
 						</div>
 					</div>
 					<fieldset className="field choices agent-runners">
-						<legend className="field-label">程序</legend>
+						<legend className="field-label">{t("程序", "Program")}</legend>
 						{runnerOrder.map((option) => (
 							<Choice
 								key={option}
@@ -507,7 +557,7 @@ export const AddAgentDialog = ({
 									setPickedModel(null);
 									setThinking(initialThinking(option, defaultModel[option]));
 									setThinkingOpen(null);
-									setThinkingNotice(null);
+									setMissingEffort(null);
 									if (!nameEdited) {
 										setName(defaultNames[option]);
 										if (typedHandle === null) setError(null);
@@ -521,7 +571,7 @@ export const AddAgentDialog = ({
 						))}
 					</fieldset>
 					<label className="field">
-						<span className="field-label">模型</span>
+						<span className="field-label">{t("模型", "Model")}</span>
 						<select
 							className="input"
 							value={model}
@@ -534,20 +584,21 @@ export const AddAgentDialog = ({
 								setError(null);
 								setPickedModel(chosen);
 								setThinking(next.thinking);
-								setThinkingNotice(next.notice);
+								setMissingEffort(
+									next.notice === null ? null : shownEffort(model, thinking),
+								);
 							}}
 						>
 							{models.map((option) => (
 								<option key={option} value={option}>
-									{option === preferred
-										? `${modelLabel(runner, option)}（默认）`
-										: modelLabel(runner, option)}
+									{modelLabel(runner, option)}
+									{option === preferred && t("（默认）", " (default)")}
 								</option>
 							))}
 						</select>
 					</label>
 					<fieldset className="field choices">
-						<legend className="field-label">运行位置</legend>
+						<legend className="field-label">{t("运行位置", "Run on")}</legend>
 						{serverAllowed && (
 							<Choice
 								name={`${id}-host`}
@@ -557,7 +608,7 @@ export const AddAgentDialog = ({
 									setSelectedMount(null);
 								}}
 								icon={<ServerIcon />}
-								title="服务器"
+								title={t("服务器", "Server")}
 							/>
 						)}
 						{myMachines.map((machine) => (
@@ -593,27 +644,35 @@ export const AddAgentDialog = ({
 								className="link-button"
 								onClick={onOpenMachines}
 							>
-								管理我的机器
+								{t("管理我的机器", "Manage my machines")}
 							</button>
 						)}
 					</fieldset>
 					<details className="agent-settings" ref={settings}>
 						<summary className="field-label">
-							高级设置
+							{t("高级设置", "Advanced settings")}
 							{backing && (
 								<span className="settings-current">
 									{backing.kind === "host-mount"
-										? `本机 · ${backing.mountName}`
-										: "远程工作桌"}
+										? t(
+												`本机 · ${backing.mountName}`,
+												`Local · ${backing.mountName}`,
+											)
+										: t("远程工作桌", "Remote desk")}
 									{" · "}
-									{syncMode === "auto" ? "自动同步" : "手动同步"}
+									{syncMode === "auto"
+										? t("自动同步", "Auto sync")
+										: t("手动同步", "Manual sync")}
 								</span>
 							)}
 							{permissions.highRisk ? (
-								<Tag label="高风险" tone="danger" />
+								<Tag tone="danger" />
 							) : (
 								permissions.permissions === null && (
-									<Tag label="请检查权限" tone="unavailable" />
+									<Tag
+										label={t("请检查权限", "Check permissions")}
+										tone="unavailable"
+									/>
 								)
 							)}
 						</summary>
@@ -621,13 +680,13 @@ export const AddAgentDialog = ({
 							<ThinkingControls
 								model={model}
 								thinking={thinking}
-								notice={thinkingNotice}
+								notice={missingEffort}
 								open={thinkingOpen}
 								onOpen={setThinkingOpen}
 								onChange={(next) => {
 									setPickedModel(model);
 									setThinking(next);
-									setThinkingNotice(null);
+									setMissingEffort(null);
 								}}
 							/>
 							<AddAgentPermissions
@@ -641,17 +700,17 @@ export const AddAgentDialog = ({
 							/>
 							{host !== null && backing !== null && (
 								<fieldset className="field choices">
-									<legend className="field-label">工作区与同步</legend>
+									<legend className="field-label">
+										{t("工作区与同步", "Workspace and sync")}
+									</legend>
 									{host.kind === "server" ? (
 										<div className="workspace-fixed">
 											<span className="choice-icon" aria-hidden="true">
 												<LayersIcon />
 											</span>
 											<span className="choice-text">
-												<span className="choice-title">Pupa 远程工作桌</span>
-												<span className="choice-detail">
-													独立工作区，与交付文件同步
-												</span>
+												<span className="choice-title">{deskTitle}</span>
+												<span className="choice-detail">{deskDetail}</span>
 											</span>
 										</div>
 									) : (
@@ -661,8 +720,8 @@ export const AddAgentDialog = ({
 												checked={backing.kind === "remote-desk"}
 												onChoose={() => setSelectedMount(null)}
 												icon={<LayersIcon />}
-												title="Pupa 远程工作桌"
-												detail="独立工作区，与交付文件同步"
+												title={deskTitle}
+												detail={deskDetail}
 											/>
 											{host.machine.mounts.map((mount) => (
 												<Choice
@@ -677,15 +736,25 @@ export const AddAgentDialog = ({
 													title={mount.label}
 													detail={
 														<span>
-															本机挂载目录 · <code>{mount.name}</code>
+															{t("本机挂载目录 · ", "Local mount · ")}
+															<code>{mount.name}</code>
 														</span>
 													}
 												/>
 											))}
 											{host.machine.mounts.length === 0 && (
 												<p className="field-hint">
-													授权本机目录时，启动命令需加{" "}
-													<code>--mount 名称=目录</code>。
+													{locale() === "zh-CN" ? (
+														<>
+															授权本机目录时，启动命令需加{" "}
+															<code>--mount 名称=目录</code>。
+														</>
+													) : (
+														<>
+															To share a folder, start with{" "}
+															<code>--mount name=path</code>.
+														</>
+													)}
 												</p>
 											)}
 										</>
@@ -693,21 +762,24 @@ export const AddAgentDialog = ({
 									<div
 										className="sync-mode-group"
 										role="radiogroup"
-										aria-label="同步方式"
+										aria-label={t("同步方式", "Sync mode")}
 									>
 										<Choice
 											name={`${id}-sync-mode`}
 											checked={syncMode === "auto"}
 											onChoose={() => setSyncMode("auto")}
-											title="自动同步"
-											detail="每轮运行时同步"
+											title={t("自动同步", "Auto sync")}
+											detail={t("每轮运行时同步", "Sync on every run")}
 										/>
 										<Choice
 											name={`${id}-sync-mode`}
 											checked={syncMode === "manual"}
 											onChoose={() => setSyncMode("manual")}
-											title="手动同步"
-											detail="由成员或 Agent 触发"
+											title={t("手动同步", "Manual sync")}
+											detail={t(
+												"由成员或 Agent 触发",
+												"Started by a member or agent",
+											)}
 										/>
 									</div>
 								</fieldset>
@@ -716,13 +788,18 @@ export const AddAgentDialog = ({
 					</details>
 					{risk && (
 						<div className="settings-risk">
-							<span>{risk}，对当前及后续成员生效</span>
+							<span>
+								{t(
+									`${risk}，对当前及后续成员生效`,
+									`${risk} for all current and future members`,
+								)}
+							</span>
 							<button
 								type="button"
 								className="link-button"
 								onClick={reviewRisk}
 							>
-								核对权限
+								{t("核对权限", "Review permissions")}
 							</button>
 						</div>
 					)}
@@ -767,7 +844,7 @@ export const AddAgentDialog = ({
 				)}
 				<div className="dialog-actions">
 					<button type="button" className="button" onClick={onClose}>
-						取消
+						{t("取消", "Cancel")}
 					</button>
 					<button
 						type="submit"
@@ -775,7 +852,7 @@ export const AddAgentDialog = ({
 						disabled={pending || blockedBy !== undefined}
 						aria-describedby={pending ? undefined : blockedBy}
 					>
-						{pending ? "正在添加…" : "添加 Agent"}
+						{pending ? t("正在添加…", "Adding…") : t("添加 Agent", "Add agent")}
 					</button>
 				</div>
 			</form>

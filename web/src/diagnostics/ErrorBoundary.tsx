@@ -1,6 +1,8 @@
 import type { DiagnosticFault } from "@pupa/contract/diagnostics/types.ts";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { BrandMark } from "../BrandMark.tsx";
+import { t } from "../i18n.ts";
+import { LanguagePicker } from "../LanguagePicker.tsx";
 import { CopyDiagnosticsAction } from "./CopyDiagnosticsAction.tsx";
 import { deriveRenderCrashFault, recordRenderCrash } from "./hub.ts";
 
@@ -28,19 +30,26 @@ export class RootErrorBoundary extends Component<
 				<section
 					className="auth-card diag-error-fallback"
 					role="alert"
-					aria-label="页面出现异常"
+					aria-label={t("页面出现异常", "Something went wrong")}
 				>
 					<div className="brand auth-brand">
 						<BrandMark />
 					</div>
-					<h1 className="auth-title">页面出现异常</h1>
+					<h1 className="auth-title">
+						{t("页面出现异常", "Something went wrong")}
+					</h1>
 					<div className="auth-lead">
-						<p>刷新可重试，诊断信息已脱敏。</p>
+						<p>
+							{t(
+								"刷新可重试，诊断信息已脱敏。",
+								"Refresh to try again. Sensitive details have been removed from the diagnostic report.",
+							)}
+						</p>
 					</div>
 					<div className="diag-auth-actions">
 						<CopyDiagnosticsAction
 							fault={fault}
-							label="复制诊断信息"
+							label={t("复制诊断信息", "Copy diagnostics")}
 							className="button-block button-large"
 						/>
 						<button
@@ -48,9 +57,10 @@ export class RootErrorBoundary extends Component<
 							className="button button-primary button-block button-large"
 							onClick={() => window.location.reload()}
 						>
-							刷新页面
+							{t("刷新页面", "Refresh page")}
 						</button>
 					</div>
+					<LanguagePicker />
 				</section>
 			</main>
 		);
