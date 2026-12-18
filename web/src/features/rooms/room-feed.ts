@@ -189,7 +189,7 @@ const connect = (id: DeliveryId): (() => void) => {
 				const next = reduceRoom(state, event);
 				if (event.seq <= state.lastSeq) {
 					webDiagnostics.recordEvent({
-						level: "warn",
+						level: "info",
 						domain: "sse",
 						event: "room.event_dropped_seq",
 						traceId: currentTraceId,
@@ -205,7 +205,7 @@ const connect = (id: DeliveryId): (() => void) => {
 					next.workspaces === state.workspaces
 				) {
 					webDiagnostics.recordEvent({
-						level: "warn",
+						level: "info",
 						domain: "sse",
 						event: "room.workspace_update_ignored",
 						traceId: currentTraceId,
@@ -221,7 +221,7 @@ const connect = (id: DeliveryId): (() => void) => {
 					next.context === state.context
 				) {
 					webDiagnostics.recordEvent({
-						level: "warn",
+						level: "info",
 						domain: "sse",
 						event: "room.context_patch_ignored",
 						traceId: currentTraceId,
@@ -328,6 +328,7 @@ const connect = (id: DeliveryId): (() => void) => {
 					event: "feed.frame_malformed",
 					traceId: sseTraceId,
 					fields: {
+						visibility: "ui-visible",
 						deliveryId: id,
 						lastSeq: cursor,
 						byteLength: read.byteLength,
@@ -384,11 +385,12 @@ const connect = (id: DeliveryId): (() => void) => {
 				stalledSinceMs: feed.stalledSinceMs ?? nowMs,
 			}));
 			webDiagnostics.recordEvent({
-				level: nextFailures >= 3 ? "error" : "warn",
+				level: nextFailures >= 3 ? "error" : "info",
 				domain: "sse",
 				event: "feed.reconnect_error",
 				traceId: sseTraceId,
 				fields: {
+					...(nextFailures >= 3 ? { visibility: "ui-visible" } : {}),
 					deliveryId: id,
 					lastSeq: cursor,
 					failures: nextFailures,

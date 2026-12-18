@@ -570,7 +570,6 @@ const startDesktop = async (
 				reconnectNeeded: running.machine.reconnectNeeded(),
 				reconnect: running.machine.reconnect,
 				changeServer: () => void changeServer(),
-				copyDiagnostics: () => void desktopDiag.copyDiagnosticsNow(clipboard),
 				...(updater === undefined
 					? {}
 					: {
