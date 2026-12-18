@@ -8,8 +8,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import manifest from "../package.json" with { type: "json" };
-
-const root = resolve(import.meta.dirname, "..");
+import { closureOf, repo, toRepoPath } from "./import-graph.ts";
 
 export const compileDesktop = (dir: string, extraEntry?: string) => {
 	if (readdirSync(dir).length)
@@ -17,7 +16,7 @@ export const compileDesktop = (dir: string, extraEntry?: string) => {
 	execFileSync(
 		process.execPath,
 		[
-			join(root, "node_modules/typescript/bin/tsc"),
+			join(repo, "node_modules/typescript/bin/tsc"),
 			"--ignoreConfig",
 			"--noCheck",
 			"--module",
@@ -33,23 +32,23 @@ export const compileDesktop = (dir: string, extraEntry?: string) => {
 			manifest.main,
 			...(extraEntry ? [extraEntry] : []),
 		],
-		{ cwd: root, stdio: "inherit" },
+		{ cwd: repo, stdio: "inherit" },
 	);
 	const main = manifest.main.replace(/\.ts$/, ".js");
 	writeFileSync(
 		join(dir, "package.json"),
 		JSON.stringify({ ...manifest, main }),
 	);
+	const hookSources = [
+		...closureOf(join(repo, "src/runtime/runners/confine-hook.ts")),
+	].map(toRepoPath);
 	for (const file of [
-		// Claude copies these TypeScript sources into a separate hook runtime.
-		"src/runtime/runners/confine-hook.ts",
-		"src/runtime/runners/confine.ts",
-		"packages/contract/src/permissions.ts",
+		...hookSources,
 		"packages/contract/package.json",
 		"src/desktop/app-icon.svg",
 		"src/desktop/preload.cjs",
 	]) {
-		cpSync(join(root, file), join(dir, file));
+		cpSync(join(repo, file), join(dir, file));
 	}
 };
 
@@ -62,7 +61,7 @@ export const buildDesktop = (dir: string, extraEntry?: string) => {
 		"packages/contract/node_modules",
 		"dist/web",
 	]) {
-		symlinkSync(join(root, path), join(dir, path), "dir");
+		symlinkSync(join(repo, path), join(dir, path), "dir");
 	}
 };
 
