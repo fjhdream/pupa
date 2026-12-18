@@ -32,10 +32,7 @@ import {
 	offlinePrograms,
 } from "../../../../../packages/contract/src/programs.ts";
 import { offersThinking } from "../../../../../packages/contract/src/thinking.ts";
-import {
-	type Version,
-	versionOf,
-} from "../../../../../packages/contract/src/version.ts";
+import type { Version } from "../../../../../packages/contract/src/version.ts";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
@@ -79,6 +76,8 @@ import {
 	sha256OfStream,
 } from "../../images/index.ts";
 import type { DurableRunCoordinator } from "../../runs/index.ts";
+import type { SandboxKeeper } from "../../sandboxes/index.ts";
+import { machineStanding, readinessOf } from "../agent-readiness.ts";
 import { decideCheck } from "../checks.ts";
 import { addAgent, admit, patchContext, postMessage } from "../decisions.ts";
 import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
@@ -184,6 +183,7 @@ export const deliveryRoutes = (
 		closing,
 		dataDir,
 		callers,
+		sandboxes,
 	}: {
 		store: RoomsStore;
 		rooms: Rooms;
@@ -195,6 +195,7 @@ export const deliveryRoutes = (
 		heartbeatMs: number;
 		closing: AbortSignal;
 		dataDir: string;
+		sandboxes?: SandboxKeeper;
 	},
 ) => {
 	const admissionsAndContractsOf = async (members: readonly Member[]) => {
@@ -229,28 +230,19 @@ export const deliveryRoutes = (
 				contracts.set(machineId, undefined);
 				continue;
 			}
-			const view = coordinator.machineView(mState);
 			const nowMs = Date.now();
 			const withinGrace =
 				(mState.graceUntil !== null && nowMs < Date.parse(mState.graceUntil)) ||
 				(mState.lastSeenAt !== null &&
 					nowMs < Date.parse(mState.lastSeenAt) + coordinator.graceWindowMs);
-			admissions.set(
-				member.id,
-				admissionOf(
-					machineName,
-					runner,
-					view.online ? "online" : "offline",
-					view.programs[runner],
-					!view.online && withinGrace,
-				),
+			const { admission, contract } = machineStanding(
+				{ machineName, runner },
+				mState,
+				coordinator.machineView(mState),
+				{ withinGrace, wakesSandboxes: sandboxes !== undefined },
 			);
-			contracts.set(
-				machineId,
-				view.online && mState.contractVersion !== null
-					? versionOf(mState.contractVersion)
-					: undefined,
-			);
+			admissions.set(member.id, admission);
+			contracts.set(machineId, contract);
 		}
 		return { admissions, contracts };
 	};
@@ -370,10 +362,10 @@ export const deliveryRoutes = (
 			seated,
 			AddAgentRequest,
 			async (c, body, { user, room, member }) => {
-				const mayRunServerAgents = may(
-					"runServerAgents",
-					await callers.in(user, room.delivery.orgId),
-				);
+				const caller = await callers.in(user, room.delivery.orgId);
+				const mayRunServerAgents = may("runServerAgents", caller);
+				const mayRunSandboxAgents =
+					sandboxes !== undefined && may("runSandboxAgents", caller);
 				const placed = await room.transaction(async () => {
 					const machineState =
 						body.host.kind === "machine"
@@ -389,7 +381,7 @@ export const deliveryRoutes = (
 								);
 					const decision = addAgent(
 						room.state(),
-						{ member, mayRunServerAgents },
+						{ member, mayRunServerAgents, mayRunSandboxAgents },
 						body,
 						(id) => (machineState?.id === id ? machineState : undefined),
 						(id, runner) =>
@@ -405,10 +397,24 @@ export const deliveryRoutes = (
 						(id) => (machineState?.id === id ? machineState.mounts : []),
 					);
 					if (!decision.ok) return decision;
-					await room.append(decision.events);
 					const joinedEvent = decision.events.find(
 						(event) => event.kind === "member.joined",
 					);
+					const joinedHost =
+						joinedEvent?.kind === "member.joined" &&
+						joinedEvent.member.kind === "agent"
+							? joinedEvent.member.agent.host
+							: undefined;
+					if (joinedHost?.kind === "machine" && "sandbox" in joinedHost) {
+						await sandboxes?.register({
+							id: joinedHost.machineId,
+							ownerId: user.id,
+							name: joinedHost.machineName,
+							createdAt: new Date().toISOString(),
+							sandbox: true,
+						});
+					}
+					await room.append(decision.events);
 					if (
 						joinedEvent?.kind === "member.joined" &&
 						joinedEvent.member.kind === "agent" &&
@@ -439,6 +445,7 @@ export const deliveryRoutes = (
 					return decision;
 				});
 				if (!placed.ok) return refuse(c, placed.rejection);
+				if (body.host.kind === "sandbox") sandboxes?.kick();
 				return c.json(
 					{ memberId: placed.id } satisfies z.infer<typeof AddAgentResponse>,
 					201,
@@ -453,23 +460,7 @@ export const deliveryRoutes = (
 		readSeated(async (c, { delivery }) => {
 			const members = await store.roomMembers(delivery.id);
 			const { admissions } = await admissionsAndContractsOf(members);
-			const blocked = [...admissions].flatMap(([memberId, admission]) =>
-				blocksMention(admission)
-					? [
-							{
-								memberId,
-								state: admission.kind,
-								machineName: admission.machineName,
-								runner: admission.runner,
-								...(admission.problem === undefined
-									? {}
-									: { problem: admission.problem }),
-								hint: admission.hint,
-							},
-						]
-					: [],
-			);
-			return c.json({ blocked } satisfies AgentReadinessList);
+			return c.json(readinessOf(admissions) satisfies AgentReadinessList);
 		}),
 	);
 

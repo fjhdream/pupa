@@ -237,6 +237,7 @@ export type CoordinatorRole = "all" | "control" | "worker";
 export type DurableRunCoordinator = {
 	readonly machineLeaseTtlMs: number;
 	readonly graceWindowMs: number;
+	readonly sandboxWakeMs: number;
 	ready(): Promise<void>;
 	kickOutbox(): void;
 	drainOutboxOnce(): Promise<number>;
@@ -313,6 +314,7 @@ export const createDurableRunCoordinator = ({
 	dataDir = join(tmpdir(), "pupa-workspaces"),
 	role = "all",
 	graceMs = disconnectGraceMs,
+	sandboxWakeMs = 0,
 	reconcileIntervalMs,
 	serverSyncLeaseTtlMs,
 	heartbeatMs = 25_000,
@@ -328,6 +330,7 @@ export const createDurableRunCoordinator = ({
 	dataDir?: string;
 	role?: CoordinatorRole;
 	graceMs?: number;
+	sandboxWakeMs?: number;
 	reconcileIntervalMs?: number;
 	serverSyncLeaseTtlMs?: number;
 	heartbeatMs?: number;
@@ -604,7 +607,9 @@ export const createDurableRunCoordinator = ({
 		const explicit = m.graceUntil === null ? 0 : Date.parse(m.graceUntil);
 		const fromHeartbeat =
 			m.lastSeenAt === null ? 0 : Date.parse(m.lastSeenAt) + graceMs;
-		return Math.max(explicit, fromHeartbeat);
+		const toWake =
+			m.sandbox === true && sandboxWakeMs > 0 ? now() + sandboxWakeMs : 0;
+		return Math.max(explicit, fromHeartbeat, toWake);
 	};
 
 	const isWithinGrace = (m: MachineStateRecord | undefined, nowMs = now()) =>
@@ -2706,6 +2711,7 @@ export const createDurableRunCoordinator = ({
 	return {
 		machineLeaseTtlMs,
 		graceWindowMs: graceMs,
+		sandboxWakeMs,
 		ready: () => bootReady,
 		kickOutbox: () => {
 			void drainOutboxOnce().then(() => {

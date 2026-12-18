@@ -234,7 +234,11 @@ export const joinOrg = (
 	return { ok: true };
 };
 
-export type Caller = { member: HumanMember; mayRunServerAgents: boolean };
+export type Caller = {
+	member: HumanMember;
+	mayRunServerAgents: boolean;
+	mayRunSandboxAgents?: boolean;
+};
 
 const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
 	const permission = invitePermission(state, {
@@ -304,7 +308,9 @@ export const addAgent = (
 		kind: "remote-desk",
 	};
 	const syncMode: SyncMode = request.workspace?.syncMode ?? "auto";
-	if (placed.host.kind === "server" && backing.kind !== "remote-desk") {
+	const runsOnServer =
+		placed.host.kind === "server" || placed.host.sandbox === true;
+	if (runsOnServer && backing.kind !== "remote-desk") {
 		return reject({ kind: "server_mount_forbidden" });
 	}
 	if (
