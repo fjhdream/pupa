@@ -51,7 +51,6 @@ test("the account footer is one row, and its menu opens upward", async ({
 	await expect(menu.getByText(e2e.ana.email)).toBeVisible();
 	await expect(menu.getByRole("button")).toHaveText([
 		"我的机器",
-		"复制诊断信息",
 		"修改密码",
 		"退出登录",
 	]);
