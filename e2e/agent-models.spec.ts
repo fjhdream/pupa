@@ -20,13 +20,13 @@ test("adding an agent offers current models for each CLI", async ({
 		["Claude Code", "opus"],
 	] as const) {
 		await dialog.getByRole("radio", { name: program, exact: true }).check();
-		const options = await select
-			.locator("option")
-			.evaluateAll((items) => items.map((item) => item.getAttribute("value")));
-		expect.soft(options, program).toContain(value);
-		if (options.includes(value)) {
-			await select.selectOption(value);
-			await expect(select).toHaveValue(value);
-		}
+		await select.selectOption(value);
+		await expect(select).toHaveValue(value);
 	}
+	await dialog.getByRole("button", { name: "添加 Agent" }).click();
+	await expect(dialog).toBeHidden();
+	await page.reload();
+	await expect(
+		page.getByText("Claude 加入了交付 · Opus（跟随 CLI） · 在服务器上运行"),
+	).toBeVisible();
 });

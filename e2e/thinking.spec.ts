@@ -183,6 +183,13 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 	const dialog = page.getByRole("dialog", { name: "添加 Agent" });
 	await dialog.getByRole("radio", { name: "Codex", exact: true }).check();
 	await expect(dialog.getByLabel("名称")).toHaveValue("Codex");
+	const model = dialog.getByLabel("模型");
+	await dialog.getByRole("radio", { name: machineName }).check();
+	await expect(model.getByRole("option")).toHaveText([
+		"GPT-6.3 Astra（默认）",
+		"gpt-7-test",
+	]);
+	await model.selectOption("gpt-7-test");
 	await dialog.getByText("高级设置").click();
 	const effort = dialog.getByRole("button", { name: /思考强度/ });
 	const speed = dialog.getByRole("button", { name: /速度/ });
@@ -214,7 +221,6 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 	await expect(speed).toHaveAccessibleName("速度 fast");
 	await expect(mark(speed, "bolt")).toBeVisible();
 
-	await dialog.getByRole("radio", { name: machineName }).check();
 	await dialog
 		.getByRole("checkbox", {
 			name: `我同意交付里的所有人让它在「${machineName}」上运行命令`,
@@ -225,6 +231,7 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 	);
 	expect(added).toMatchObject({
 		runner: "codex",
+		model: "gpt-7-test",
 		thinking: {
 			runner: "codex",
 			modelReasoningEffort: "high",
@@ -283,12 +290,17 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 		.getByRole("button", { name: "添加 Agent" })
 		.click();
 	await dialog.getByRole("radio", { name: "Grok CLI", exact: true }).check();
+	await dialog.getByRole("radio", { name: machineName }).check();
+	await expect(model.getByRole("option")).toHaveText([
+		"Grok 4.7（默认）",
+		"Grok 4.7 Build Fast",
+	]);
+	await model.selectOption("grok-4.7-build-fast");
 	await dialog.getByText("高级设置").click();
 	await expect(dialog.getByRole("button", { name: /思考强度/ })).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: /速度/ })).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: /超级编码/ })).toHaveCount(0);
 	await expect(dialog.getByText("思考与速度")).toHaveCount(0);
-	await dialog.getByRole("radio", { name: machineName }).check();
 	await dialog
 		.getByRole("checkbox", {
 			name: `我同意交付里的所有人让它在「${machineName}」上运行命令`,
@@ -300,7 +312,7 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 	expect(isRecord(cursorAdded)).toBe(true);
 	if (!isRecord(cursorAdded)) return;
 	expect(cursorAdded.runner).toBe("cursor");
-	expect(cursorAdded.model).toBe("grok-4.7");
+	expect(cursorAdded.model).toBe("grok-4.7-build-fast");
 	expect(cursorAdded).not.toHaveProperty("thinking");
 	await expect(dialog).toBeHidden();
 

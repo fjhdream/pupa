@@ -155,7 +155,7 @@ export const createAntigravityTranscript = () => {
 export const antigravityArgs = (request: RunRequest): string[] => {
 	const permissions = antigravityPermissionsOf(request.permissions);
 	const effort =
-		request.model === "gemini-pro-orchestrator" ||
+		request.model.startsWith("gemini-pro-orchestrator") ||
 		request.thinking?.runner !== "antigravity" ||
 		request.thinking.effort === null
 			? []
@@ -214,7 +214,7 @@ export const createAntigravityRunner =
 		if (images.length > 0) {
 			const permissions = antigravityPermissionsOf(request.permissions);
 			const desiredEffort =
-				request.model === "gemini-pro-orchestrator" ||
+				request.model.startsWith("gemini-pro-orchestrator") ||
 				request.thinking?.runner !== "antigravity" ||
 				request.thinking.effort === null
 					? undefined

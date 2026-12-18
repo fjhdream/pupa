@@ -4918,6 +4918,7 @@ fieldset.field > legend {
 		.proof-current,
 		.artifact-summary-input,
 		.agent-runners .choice,
+		.add-agent-form select.input,
 		.perm-row,
 		.deliverable-kind-choice,
 		.edition-milestone-button,

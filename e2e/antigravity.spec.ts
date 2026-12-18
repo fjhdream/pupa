@@ -145,7 +145,9 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, sends
 	const effort = dialog.getByRole("button", { name: /思考强度/ });
 	await effort.click();
 	await dialog.getByRole("radio", { name: "high", exact: true }).check();
-	await dialog.getByLabel("模型").selectOption({ label: "Orchestrator" });
+	await dialog
+		.getByLabel("模型")
+		.selectOption({ label: "Orchestrator (Carbon)" });
 	await expect(dialog).toContainText("这个模型没有high。");
 	await expect(dialog.getByRole("button", { name: /思考强度/ })).toHaveCount(0);
 	await dialog

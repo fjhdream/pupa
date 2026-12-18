@@ -60,47 +60,82 @@ export const handleFromName = (name: string): Handle | null => {
 	return parsed.success ? parsed.data : null;
 };
 
+// Older machine programs decode jobs with closed enums.
+export const legacyModels = {
+	"claude-code": [
+		"claude-opus-5-5",
+		"claude-sonnet-5-5",
+		"claude-haiku-5-5",
+		"claude-fable-5-2",
+	],
+	codex: [
+		"gpt-6.2-sol",
+		"gpt-6.1-sol",
+		"gpt-6.1-terra",
+		"gpt-6-sol",
+		"gpt-6-luna",
+	],
+	cursor: ["grok-4.7", "grok-4.6", "grok-4.5", "composer-2.5"],
+	antigravity: [
+		"gemini-4-hydrogen",
+		"gemini-4-carbon",
+		"gemini-4-neon",
+		"gemini-pro-orchestrator",
+		"claude-sonnet-5-5",
+		"claude-opus-5-5",
+	],
+} as const;
+
 export const ClaudeModel = z.enum([
-	"claude-opus-5-5",
-	"claude-sonnet-5-5",
-	"claude-haiku-5-5",
-	"claude-fable-5-2",
+	...legacyModels["claude-code"],
+	"opus",
+	"sonnet",
+	"haiku",
+	"fable",
 ]);
 export type ClaudeModel = z.infer<typeof ClaudeModel>;
 
-// Slugs published for `codex --model` / `codex exec -m` on
-// https://developers.openai.com/codex/models (read 2026-11-25).
-export const CodexModel = z.enum([
-	"gpt-6.2-sol",
-	"gpt-6.1-sol",
-	"gpt-6.1-terra",
-	"gpt-6-sol",
-	"gpt-6-luna",
-]);
+const versionedModel = z.string().regex(/^\d+(?:\.\d+)?(?:-[a-z0-9]+)*$/);
+export const CodexModel = z
+	.templateLiteral(["gpt-", versionedModel])
+	.refine((id) => id.length <= 80);
 export type CodexModel = z.infer<typeof CodexModel>;
 
-// Ids published for Cursor's agent CLI and agent config:
-// `grok-4.7` and `composer-2.5` in the agent-sdk reference, and the current
-// Grok model pages (grok-4.7, grok-4.6, grok-4.5).
-export const CursorModel = z.enum([
-	"grok-4.7",
-	"grok-4.6",
-	"grok-4.5",
-	"composer-2.5",
+export const CursorModel = z.union([
+	z.templateLiteral(["grok-", versionedModel]).refine((id) => id.length <= 80),
+	z.literal("composer-2.5"),
 ]);
 export type CursorModel = z.infer<typeof CursorModel>;
 
-// Base ids from the Antigravity enterprise CLI list. Effort is its own flag,
-// so a stored id is never a combined slug such as gemini-4-neon-xhigh.
-export const AntigravityModel = z.enum([
-	"gemini-4-hydrogen",
-	"gemini-4-carbon",
-	"gemini-4-neon",
-	"gemini-pro-orchestrator",
-	"claude-sonnet-5-5",
-	"claude-opus-5-5",
-]);
+// Antigravity takes effort separately from the base model ID.
+export const AntigravityModel = z
+	.union([
+		z.templateLiteral([
+			"gemini-",
+			z.string().regex(/^(?:\d+(?:\.\d+)?|pro)(?:-[a-z0-9]+)+$/),
+		]),
+		z.templateLiteral(["claude-", z.string().regex(/^[a-z]+-\d+(?:-\d+)*$/)]),
+	])
+	.refine(
+		(id) => id.length <= 80 && !/-(?:low|medium|high|xhigh|max)$/.test(id),
+	);
 export type AntigravityModel = z.infer<typeof AntigravityModel>;
+
+const modelSchemas = {
+	"claude-code": ClaudeModel,
+	codex: CodexModel,
+	cursor: CursorModel,
+	antigravity: AntigravityModel,
+};
+
+export const ReportedModels = z
+	.array(
+		z
+			.string()
+			.max(80)
+			.regex(/^[a-z0-9][a-z0-9.-]*$/),
+	)
+	.max(64);
 
 export const AgentHost = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("server") }),
@@ -188,31 +223,63 @@ export const runnerOrder = [
 	"antigravity",
 ] as const satisfies readonly RunnerKind[];
 
-export const defaultModel = {
-	"claude-code": "claude-opus-5-5",
-	codex: "gpt-6.2-sol",
-	cursor: "grok-4.7",
-	antigravity: "gemini-4-hydrogen",
+const builtInModels = {
+	"claude-code": ClaudeModel.options,
+	codex: [
+		"gpt-6.3-astra",
+		"gpt-6.2-astra",
+		...legacyModels.codex,
+		"gpt-6-astra",
+		"gpt-5.6-luna",
+	],
+	cursor: [
+		"grok-4.7",
+		"grok-4.7-build-fast",
+		"grok-4.6",
+		"grok-4.5",
+		"composer-2.5",
+	],
+	antigravity: [
+		...legacyModels.antigravity,
+		"gemini-pro-orchestrator-neon",
+		"gemini-4-argon",
+	],
 } as const satisfies {
-	[K in RunnerKind]: Extract<AgentConfig, { runner: K }>["model"];
+	[K in RunnerKind]: ReadonlyArray<
+		Extract<AgentConfig, { runner: K }>["model"]
+	>;
 };
 
-export const modelsFor = (runner: RunnerKind): readonly AgentModel[] => {
-	switch (runner) {
-		case "claude-code":
-			return ClaudeModel.options;
-		case "codex":
-			return CodexModel.options;
-		case "cursor":
-			return CursorModel.options;
-		case "antigravity":
-			return AntigravityModel.options;
-		default: {
-			const _exhaustive: never = runner;
-			return _exhaustive;
-		}
+export const defaultModel = {
+	"claude-code": "claude-opus-5-5",
+	codex: builtInModels.codex[0],
+	cursor: builtInModels.cursor[0],
+	antigravity: builtInModels.antigravity[0],
+} as const;
+
+export function reportedModelsFor(
+	runner: RunnerKind,
+	candidates: readonly string[],
+): AgentModel[] {
+	const ids = new Set<AgentModel>();
+	for (const candidate of candidates) {
+		const parsed = modelSchemas[runner].safeParse(candidate);
+		if (parsed.success) ids.add(parsed.data);
+		if (ids.size === 64) break;
 	}
-};
+	return [...ids];
+}
+
+export function modelsFor(
+	runner: RunnerKind,
+	reported?: readonly string[],
+): readonly AgentModel[] {
+	if (reported?.length) {
+		const ids = reportedModelsFor(runner, reported);
+		if (ids.length) return ids;
+	}
+	return builtInModels[runner];
+}
 
 export const Role = z.enum(["owner", "member"]);
 export type Role = z.infer<typeof Role>;

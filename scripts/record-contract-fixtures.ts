@@ -580,7 +580,7 @@ try {
 		handle: "laptop-codex",
 		displayName: "Laptop Codex",
 		runner: "codex",
-		model: "gpt-6.2-sol",
+		model: "gpt-6.3-astra",
 		host: {
 			kind: "machine",
 			machineId: createdMachine.machine.id,
@@ -741,6 +741,8 @@ try {
 	if (uploadedSource.kind !== "file") {
 		throw new Error("Expected uploaded artifact to have a file source.");
 	}
+	const programs = readyReport();
+	programs.codex.models = ["gpt-6.3-astra", "gpt-6.2-sol"];
 	const machineSamples = {
 		requests: {
 			heartbeat: [
@@ -752,7 +754,7 @@ try {
 				},
 				{
 					connectionId: newId.machineConnection(),
-					programs: readyReport(),
+					programs,
 					mounts: [{ name: MountName.parse("repo"), label: "主仓库" }],
 					runs: [{ runId, epoch: 1, phase: "alive" }],
 				},
@@ -873,7 +875,7 @@ try {
 					},
 					agent: {
 						runner: "codex",
-						model: "gpt-6.2-sol",
+						model: "gpt-6.3-astra",
 					},
 					historyImages: [uploaded.image],
 					imageHashes: {

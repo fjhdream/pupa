@@ -144,6 +144,13 @@ export const refuse = (c: Context, rejection: Rejection) => {
 				"forbidden",
 				"Choose one of your own machines that is not revoked.",
 			);
+		case "invalid_model":
+			return fail(
+				c,
+				400,
+				"invalid_request",
+				"Choose a model available on this machine.",
+			);
 		case "program_not_ready":
 			return fail(c, 409, "program_not_ready", rejection.hint);
 		case "handle_taken":

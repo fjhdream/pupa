@@ -3,11 +3,12 @@ import {
 	applyContext,
 	openingFocus,
 } from "../../packages/contract/src/context.ts";
-import type {
-	AgentConfig,
-	AgentMember,
-	Message,
-	TimelineEvent,
+import {
+	type AgentConfig,
+	type AgentMember,
+	type Message,
+	modelsFor,
+	type TimelineEvent,
 } from "../../packages/contract/src/events.ts";
 import {
 	DeliveryId,
@@ -390,6 +391,21 @@ export function mountMeshRoomRoutes(app: Hono, ctx: MeshWebApiContext): void {
 		const machine = ctx.getMachineById(parsed.data.host.machineId);
 		if (machine === undefined) {
 			return apiFail(c, 404, "not_found", "找不到目标机器。");
+		}
+		const { runner, model } = parsed.data;
+		const program = machine.programs[runner];
+		if (
+			!modelsFor(
+				runner,
+				program.state === "ready" ? program.models : undefined,
+			).includes(model)
+		) {
+			return apiFail(
+				c,
+				409,
+				"program_not_ready",
+				"所选机器已不提供这个模型。请重新选择模型。",
+			);
 		}
 		if (
 			projected.state.members.some(

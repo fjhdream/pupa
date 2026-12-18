@@ -1,11 +1,4 @@
-import type {
-	AgentModel,
-	AntigravityModel,
-	ClaudeModel,
-	CodexModel,
-	CursorModel,
-	RunnerKind,
-} from "./events.ts";
+import type { AgentModel, RunnerKind } from "./events.ts";
 import {
 	type AttachmentModality,
 	attachmentLimits,
@@ -99,51 +92,27 @@ const antigravityClaudeCapability: RunnerCapability = {
 	inlineTextThresholdBytes,
 };
 
-const emptyCapability: RunnerCapability = {
-	transport: "acp-stdio",
-	nativeModalities: [],
-	maxInlineBytes: {},
-	inlineTextThresholdBytes: 0,
-};
-
-export const capabilityByRunner = {
-	"claude-code": {
-		"claude-opus-5-5": claudeCapability,
-		"claude-sonnet-5-5": claudeCapability,
-		"claude-haiku-5-5": claudeCapability,
-		"claude-fable-5-2": claudeCapability,
-	} satisfies Record<ClaudeModel, RunnerCapability>,
-	codex: {
-		"gpt-6.2-sol": codexCapability,
-		"gpt-6.1-sol": codexCapability,
-		"gpt-6.1-terra": codexCapability,
-		"gpt-6-sol": codexCapability,
-		"gpt-6-luna": codexCapability,
-	} satisfies Record<CodexModel, RunnerCapability>,
-	cursor: {
-		"grok-4.7": grokCapability,
-		"grok-4.6": grokCapability,
-		"grok-4.5": grokCapability,
-		"composer-2.5": composerCapability,
-	} satisfies Record<CursorModel, RunnerCapability>,
-	antigravity: {
-		"gemini-4-hydrogen": antigravityGeminiCapability,
-		"gemini-4-carbon": antigravityGeminiCapability,
-		"gemini-4-neon": antigravityGeminiCapability,
-		"gemini-pro-orchestrator": antigravityGeminiCapability,
-		"claude-opus-5-5": antigravityClaudeCapability,
-		"claude-sonnet-5-5": antigravityClaudeCapability,
-	} satisfies Record<AntigravityModel, RunnerCapability>,
-} as const;
-
-export const capabilityFor = (
+export function capabilityFor(
 	runner: RunnerKind,
 	model: AgentModel,
-): RunnerCapability => {
-	const table: Readonly<Record<string, RunnerCapability>> =
-		capabilityByRunner[runner];
-	return table[model] ?? emptyCapability;
-};
+): RunnerCapability {
+	switch (runner) {
+		case "claude-code":
+			return claudeCapability;
+		case "codex":
+			return codexCapability;
+		case "cursor":
+			return model === "composer-2.5" ? composerCapability : grokCapability;
+		case "antigravity":
+			return model.startsWith("claude-")
+				? antigravityClaudeCapability
+				: antigravityGeminiCapability;
+		default: {
+			const _exhaustive: never = runner;
+			return _exhaustive;
+		}
+	}
+}
 
 const maxSegmentBytes = 180;
 const maxExtBytes = 32;

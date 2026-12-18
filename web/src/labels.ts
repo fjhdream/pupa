@@ -10,16 +10,25 @@ import type { OrgRole } from "@pupa/contract/orgs.ts";
 import type { ProgramStatus } from "@pupa/contract/web-api.ts";
 import type { WorkspaceBacking } from "@pupa/contract/workspaces.ts";
 
-export const modelLabels = {
+const modelLabels: Partial<Record<AgentModel, string>> = {
+	opus: "Opus（跟随 CLI）",
+	sonnet: "Sonnet（跟随 CLI）",
+	haiku: "Haiku（跟随 CLI）",
+	fable: "Fable（跟随 CLI）",
 	"claude-opus-5-5": "Opus 5.5",
 	"claude-sonnet-5-5": "Sonnet 5.5",
 	"claude-haiku-5-5": "Haiku 5.5",
 	"claude-fable-5-2": "Fable 5.2",
+	"gpt-6.3-astra": "GPT-6.3 Astra",
+	"gpt-6.2-astra": "GPT-6.2 Astra",
+	"gpt-6-astra": "GPT-6 Astra",
+	"gpt-5.6-luna": "GPT-5.6 Luna",
 	"gpt-6.2-sol": "GPT-6.2 Sol",
 	"gpt-6.1-sol": "GPT-6.1 Sol",
 	"gpt-6.1-terra": "GPT-6.1 Terra",
 	"gpt-6-sol": "GPT-6 Sol",
 	"gpt-6-luna": "GPT-6 Luna",
+	"grok-4.7-build-fast": "Grok 4.7 Build Fast",
 	"grok-4.7": "Grok 4.7",
 	"grok-4.6": "Grok 4.6",
 	"grok-4.5": "Grok 4.5",
@@ -27,8 +36,10 @@ export const modelLabels = {
 	"gemini-4-hydrogen": "Gemini 4 Hydrogen",
 	"gemini-4-carbon": "Gemini 4 Carbon",
 	"gemini-4-neon": "Gemini 4 Neon",
-	"gemini-pro-orchestrator": "Orchestrator",
-} satisfies Record<AgentModel, string>;
+	"gemini-4-argon": "Gemini 4 Argon",
+	"gemini-pro-orchestrator-neon": "Orchestrator (Neon)",
+	"gemini-pro-orchestrator": "Orchestrator (Carbon)",
+};
 
 // Claude Code keeps "Sonnet 5.5" and "Opus 5.5". The same ids on Antigravity
 // name the vendor, because the picker is a different program.
@@ -39,7 +50,7 @@ export const modelLabel = (runner: RunnerKind, model: AgentModel): string => {
 	if (runner === "antigravity" && model === "claude-opus-5-5") {
 		return "Claude Opus 5.5";
 	}
-	return modelLabels[model];
+	return modelLabels[model] ?? model;
 };
 
 export const orgRoleLabels = {

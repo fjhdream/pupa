@@ -204,7 +204,7 @@ export const AddAgentDialog = ({
 	const [name, setName] = useState(defaultNames["claude-code"]);
 	const [nameEdited, setNameEdited] = useState(false);
 	const [typedHandle, setTypedHandle] = useState<string | null>(null);
-	const [model, setModel] = useState<AgentModel>(defaultModel["claude-code"]);
+	const [pickedModel, setPickedModel] = useState<AgentModel | null>(null);
 	const [thinking, setThinking] = useState<Thinking>(() =>
 		initialThinking("claude-code", defaultModel["claude-code"]),
 	);
@@ -267,6 +267,19 @@ export const AddAgentDialog = ({
 					host.machine.programs[runner],
 				)
 			: null;
+	const models = modelsFor(
+		runner,
+		admission?.kind === "ready" ? admission.models : undefined,
+	);
+	const preferred = models[0] ?? defaultModel[runner];
+	const model = pickedModel ?? preferred;
+	if (pickedModel !== null && !models.includes(pickedModel)) {
+		setPickedModel(null);
+		setConsentedTo(null);
+		setThinking(initialThinking(runner, preferred));
+		setThinkingOpen(null);
+		setThinkingNotice(null);
+	}
 	const programHint =
 		admission !== null && admission.kind !== "ready"
 			? blockedText({ ...admission, state: admission.kind })
@@ -490,10 +503,9 @@ export const AddAgentDialog = ({
 								name={`${id}-runner`}
 								checked={runner === option}
 								onChoose={() => {
-									const nextModel = defaultModel[option];
 									setRunner(option);
-									setModel(nextModel);
-									setThinking(initialThinking(option, nextModel));
+									setPickedModel(null);
+									setThinking(initialThinking(option, defaultModel[option]));
 									setThinkingOpen(null);
 									setThinkingNotice(null);
 									if (!nameEdited) {
@@ -514,19 +526,20 @@ export const AddAgentDialog = ({
 							className="input"
 							value={model}
 							onChange={(event) => {
-								const chosen = modelsFor(runner).find(
+								const chosen = models.find(
 									(option) => option === event.target.value,
 								);
 								if (chosen === undefined) return;
 								const next = retargetThinking(thinking, model, chosen);
-								setModel(chosen);
+								setError(null);
+								setPickedModel(chosen);
 								setThinking(next.thinking);
 								setThinkingNotice(next.notice);
 							}}
 						>
-							{modelsFor(runner).map((option) => (
+							{models.map((option) => (
 								<option key={option} value={option}>
-									{option === defaultModel[runner]
+									{option === preferred
 										? `${modelLabel(runner, option)}（默认）`
 										: modelLabel(runner, option)}
 								</option>
@@ -612,6 +625,7 @@ export const AddAgentDialog = ({
 								open={thinkingOpen}
 								onOpen={setThinkingOpen}
 								onChange={(next) => {
+									setPickedModel(model);
 									setThinking(next);
 									setThinkingNotice(null);
 								}}

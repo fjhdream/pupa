@@ -5,6 +5,7 @@ import {
 	CodexModel,
 	CursorModel,
 	ProblemField,
+	ReportedModels,
 	RunnerFailure,
 	RunStep,
 } from "./events.ts";
@@ -55,6 +56,7 @@ export { antigravityNotInstalled, MachineToken };
 export const ProgramProbe = z
 	.object({
 		installed: z.boolean(),
+		models: ReportedModels.optional(),
 		loggedIn: z.boolean(),
 		hint: z.string().trim().min(1).max(200).nullable(),
 		// Since machine contract 1.2.0.

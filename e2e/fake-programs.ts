@@ -60,6 +60,18 @@ export const fakePrograms = {
 		{ argv: ["--version"], stdout: ["codex-cli 0.98.0"] },
 		{ argv: ["login", "status"], stdout: ["Logged in using ChatGPT"] },
 		{
+			argv: ["debug", "models"],
+			stdout: [
+				JSON.stringify({
+					models: [
+						{ slug: "gpt-6.3-astra", visibility: "list", priority: 1 },
+						{ slug: "gpt-7-test", visibility: "list", priority: 2 },
+						{ slug: "gpt-6.2-sol", visibility: "hide", priority: 3 },
+					],
+				}),
+			],
+		},
+		{
 			argv: ["exec", "--json"],
 			stdout: codexRun.map((line) => JSON.stringify(line)),
 			writes: e2e.machineFile,
@@ -68,7 +80,15 @@ export const fakePrograms = {
 	grok: [
 		{ argv: ["--version"], stdout: ["grok 1.0.106 (e2e)"] },
 		process.env.PUPA_E2E_CURSOR_LOGGED_IN === "1"
-			? { argv: ["models"], stdout: ["You are logged in with grok.com."] }
+			? {
+					argv: ["models"],
+					stdout: [
+						"You are logged in with grok.com.",
+						"Available models:",
+						"  * grok-4.7 (default)",
+						"  - grok-4.7-build-fast",
+					],
+				}
 			: { argv: ["models"], stdout: ["You are not authenticated."], code: 0 },
 	],
 	agy: [
@@ -76,7 +96,13 @@ export const fakePrograms = {
 		process.env.PUPA_E2E_AGY_READY === "1"
 			? {
 					argv: ["models"],
-					stdout: ["gemini-4-hydrogen\tGemini 4 Hydrogen"],
+					stdout: [
+						"gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)",
+						"gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+						"gemini-pro-orchestrator\tOrchestrator (Carbon)",
+						"claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)",
+						"claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+					],
 				}
 			: {
 					argv: ["models"],

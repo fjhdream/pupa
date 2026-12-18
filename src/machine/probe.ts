@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
+import { z } from "zod";
 import {
 	type ProbeProblem,
 	type RunnerKind,
+	reportedModelsFor,
 	runnerOrder,
 } from "../../packages/contract/src/events.ts";
 import type {
@@ -273,6 +275,59 @@ const antigravitySignal = (
 	return "unknown";
 };
 
+const codexCatalog = z.object({
+	models: z.array(
+		z
+			.object({
+				slug: z.string(),
+				visibility: z.literal("list"),
+				priority: z.number().default(Number.MAX_SAFE_INTEGER),
+			})
+			.optional()
+			.catch(undefined),
+	),
+});
+
+function modelIds(
+	runner: Exclude<RunnerKind, "claude-code">,
+	stdout: string,
+): string[] {
+	if (runner === "codex") {
+		let raw: unknown;
+		try {
+			raw = JSON.parse(stdout);
+		} catch {
+			return [];
+		}
+		const rows = codexCatalog.safeParse(raw).data?.models ?? [];
+		return rows
+			.filter((row) => row !== undefined)
+			.sort((a, b) => a.priority - b.priority)
+			.map((row) => row.slug);
+	}
+	const lines = stdout.split("\n");
+	if (runner === "antigravity") {
+		return lines
+			.filter((line) => antigravityModelRow.test(line))
+			.map((line) =>
+				line
+					.slice(0, line.indexOf("\t"))
+					.replace(/-(low|medium|high|xhigh|max)$/, ""),
+			);
+	}
+	const ids: string[] = [];
+	for (const line of lines) {
+		const row = /^(?:([*-])\s+)?(\S+)(?:\s+\(default\))?$/.exec(line.trim());
+		if (row?.[2] === undefined) continue;
+		if (row[1] === "*") {
+			ids.unshift(row[2]);
+		} else {
+			ids.push(row[2]);
+		}
+	}
+	return ids;
+}
+
 const looksInstalled = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) => {
 	if (outcome.code === 0) return true;
 	const text = textOf(outcome);
@@ -297,6 +352,8 @@ export const runProbeCommand: ProbeCommand = ({
 			return;
 		}
 		const childEnv = env ?? process.env;
+		const catalog = args[0] === "debug" && args[1] === "models";
+		const stdoutLimit = catalog ? 2 * 1024 * 1024 : outputLimit;
 		const target = spawnTarget(command, args, process.platform, {
 			cwd,
 			env: childEnv,
@@ -349,40 +406,15 @@ export const runProbeCommand: ProbeCommand = ({
 		child.stdout.setEncoding("utf8");
 		child.stderr.setEncoding("utf8");
 		child.stdout.on("data", (chunk: string) => {
-			stdout = (stdout + chunk.replaceAll("\r", "")).slice(-outputLimit);
+			stdout = (stdout + chunk.replaceAll("\r", "")).slice(-stdoutLimit);
 		});
 		child.stderr.on("data", (chunk: string) => {
 			stderr = (stderr + chunk.replaceAll("\r", "")).slice(-outputLimit);
 		});
-		child.once("exit", (code) => {
+		child.once(catalog ? "close" : "exit", (code) => {
 			setImmediate(() => finish({ kind: "exited", code, stdout, stderr }));
 		});
 	});
-
-const runChecked = async (
-	run: ProbeCommand,
-	command: string,
-	args: readonly string[],
-	timeoutMs: number,
-	signal: AbortSignal,
-	env: NodeJS.ProcessEnv | undefined,
-	cwd: string,
-	blocked: readonly string[],
-): Promise<Exclude<ProbeOutcome, { kind: "aborted" }>> => {
-	if (signal.aborted) throw new ProbeAbortedError();
-	const outcome = await run({
-		command,
-		args,
-		timeoutMs,
-		signal,
-		env,
-		cwd,
-		blocked,
-	});
-	if (outcome.kind === "aborted") throw new ProbeAbortedError();
-	if (signal.aborted) throw new ProbeAbortedError();
-	return outcome;
-};
 
 const blockedRootsOf = (
 	workspacesRoot: string | undefined,
@@ -404,7 +436,7 @@ const blockedRootsOf = (
 };
 
 const resolveCommand = (
-	runner: "claude-code" | "cursor",
+	runner: "claude-code" | "cursor" | "codex",
 	cwd: string,
 	blocked: readonly string[],
 	hasBlockedRoots: boolean,
@@ -430,20 +462,19 @@ const probeOne = async (
 	if (signal.aborted) throw new ProbeAbortedError();
 	const spec = specs[runner];
 	let command: string = spec.command;
-	let spawnEnv: NodeJS.ProcessEnv | undefined;
+	let spawnEnv: NodeJS.ProcessEnv;
 	const hasBlockedRoots =
 		(workspacesRoot !== undefined && workspacesRoot !== "") ||
 		(blockedRoots?.some((root) => root !== "") ?? false);
 	const blocked = blockedRootsOf(workspacesRoot, blockedRoots);
 	const cwd = workspacesRoot ?? process.cwd();
-	if (runner === "claude-code" || runner === "cursor") {
+	if (runner !== "antigravity") {
 		const resolved = resolveCommand(runner, cwd, blocked, hasBlockedRoots, env);
 		if (!("command" in resolved)) return resolved;
 		command = resolved.command;
 		const safeEnv = hasBlockedRoots ? envWithSafePath(env, cwd, blocked) : env;
 		spawnEnv = runner === "claude-code" ? withoutNodeStartup(safeEnv) : safeEnv;
-	}
-	if (runner === "antigravity") {
+	} else {
 		const looked = lookupCommand(command, cwd, env, [confineRuntimeDir()]);
 		if (looked.kind !== "found") {
 			return looked.kind === "blocked"
@@ -453,16 +484,23 @@ const probeOne = async (
 		command = looked.path;
 		spawnEnv = env;
 	}
-	const version = await runChecked(
-		run,
-		command,
-		spec.versionArgs,
-		versionTimeoutMs,
-		signal,
-		spawnEnv,
-		cwd,
-		blocked,
-	);
+	async function check(args: readonly string[], timeoutMs: number) {
+		if (signal.aborted) throw new ProbeAbortedError();
+		const outcome = await run({
+			command,
+			args,
+			timeoutMs,
+			signal,
+			env: spawnEnv,
+			cwd,
+			blocked,
+		});
+		if (outcome.kind === "aborted" || signal.aborted) {
+			throw new ProbeAbortedError();
+		}
+		return outcome;
+	}
+	const version = await check(spec.versionArgs, versionTimeoutMs);
 	if (version.kind === "missing") return missingProbe(runner);
 	if (version.kind === "timeout") {
 		return notReady(runner, false, "timeout");
@@ -476,16 +514,7 @@ const probeOne = async (
 	if (runner === "claude-code" && !claudeVersionSupported(textOf(version))) {
 		return outdatedClaude();
 	}
-	const auth = await runChecked(
-		run,
-		command,
-		spec.authArgs,
-		authTimeoutMs,
-		signal,
-		spawnEnv,
-		cwd,
-		blocked,
-	);
+	const auth = await check(spec.authArgs, authTimeoutMs);
 	if (auth.kind === "missing") return missingProbe(runner);
 	if (auth.kind === "timeout") {
 		return notReady(runner, true, "timeout");
@@ -497,7 +526,15 @@ const probeOne = async (
 				? grokSignal(auth)
 				: loginSignal(auth);
 	if (signalOf === "yes") {
-		return { installed: true, loggedIn: true, hint: null };
+		const ready: ProgramProbe = { installed: true, loggedIn: true, hint: null };
+		if (runner === "claude-code") return ready;
+		const catalog =
+			runner === "codex"
+				? await check(["debug", "models"], versionTimeoutMs)
+				: auth;
+		if (catalog.kind !== "exited" || catalog.code !== 0) return ready;
+		const models = reportedModelsFor(runner, modelIds(runner, catalog.stdout));
+		return models.length === 0 ? ready : { ...ready, models };
 	}
 	if (signalOf === "no") {
 		return notReady(runner, true, "login");

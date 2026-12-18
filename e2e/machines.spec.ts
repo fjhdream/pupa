@@ -115,7 +115,7 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 
 	await page.goto(`/d/${delivery.id}`);
 	const joined =
-		"Ben 的 Codex 加入了交付 · GPT-6.2 Sol · 在「Ben 的笔记本」上运行";
+		"Ben 的 Codex 加入了交付 · GPT-6.3 Astra · 在「Ben 的笔记本」上运行";
 	await expect(timeline(page).getByText(joined)).toBeVisible();
 	await expect(timeline(ben.page).getByText(joined)).toBeVisible();
 
