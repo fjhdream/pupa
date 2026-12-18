@@ -18,12 +18,15 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { machineHostOf } from "../../agent-hosts.ts";
 import type { BlockedAgents } from "../../agent-readiness.ts";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { t } from "../../i18n.ts";
 import { ArrowDownIcon } from "../../icons.tsx";
 import {
 	failureSentence,
+	hostLabel,
+	inSandbox,
 	modelLabel,
 	retryWarning,
 	runsWhere,
@@ -108,14 +111,15 @@ const RecoveryCard = ({
 	const [error, setError] = useState<ClientError | null>(null);
 	const [retrying, setRetrying] = useState(false);
 	const revoked = entry.cause === "revoked";
+	const host = machineHostOf(memberById, entry.machineId);
+	const sandbox = inSandbox(host);
+	const machineName =
+		host !== undefined && sandbox ? hostLabel(host) : entry.machineName;
 	const pending = entry.requests.filter((request) => !request.followUp);
 	const unavailable = pending.find(({ run }) => blocked.has(run.agentId));
 	const blockedHint = unavailable && blocked.get(unavailable.run.agentId)?.hint;
 	const sentence = revoked
-		? failureSentence({
-				reason: "machine-revoked",
-				machineName: entry.machineName,
-			})
+		? failureSentence({ reason: "machine-revoked", machineName }, host)
 		: retryWarning();
 	const retryAll = async () => {
 		if (retrying || revoked || blockedHint) return;
@@ -142,8 +146,8 @@ const RecoveryCard = ({
 		>
 			<p>
 				{t(
-					`「${entry.machineName}」有 ${entry.runIds.length} 条任务没能恢复。`,
-					`Could not recover ${entry.runIds.length} ${entry.runIds.length === 1 ? "task" : "tasks"} on “${entry.machineName}”.`,
+					`「${machineName}」有 ${entry.runIds.length} 条任务没能恢复。`,
+					`Could not recover ${entry.runIds.length} ${entry.runIds.length === 1 ? "task" : "tasks"} on “${machineName}”.`,
 				)}
 			</p>
 			{entry.requests.map(({ run, source, followUp }) => (
@@ -157,7 +161,7 @@ const RecoveryCard = ({
 					{followUp && (
 						<p className="recovery-result">
 							{t("已重新发起 ·", "Retried ·")}{" "}
-							{headline[runState(followUp.status)]}
+							{headline(runState(followUp.status), host)}
 						</p>
 					)}
 				</div>
@@ -166,22 +170,24 @@ const RecoveryCard = ({
 				<>
 					{!revoked && (
 						<div className="run-recovery">
-							<button
-								type="button"
-								className="button button-small"
-								title={
-									owns
-										? undefined
-										: t(
-												"只有这台电脑的主人能重试连接。",
-												"Only the machine owner can reconnect.",
-											)
-								}
-								disabled={!owns}
-								onClick={() => void reconnect()}
-							>
-								{t("重连机器", "Reconnect machine")}
-							</button>
+							{!sandbox && (
+								<button
+									type="button"
+									className="button button-small"
+									title={
+										owns
+											? undefined
+											: t(
+													"只有这台电脑的主人能重试连接。",
+													"Only the machine owner can reconnect.",
+												)
+									}
+									disabled={!owns}
+									onClick={() => void reconnect()}
+								>
+									{t("重连机器", "Reconnect machine")}
+								</button>
+							)}
 							<button
 								type="button"
 								className="button button-small"
@@ -197,7 +203,7 @@ const RecoveryCard = ({
 						</div>
 					)}
 					<p>{sentence}</p>
-					{!revoked && !owns && (
+					{!revoked && !owns && !sandbox && (
 						<p>
 							{t(
 								"只有这台电脑的主人能重试连接。",

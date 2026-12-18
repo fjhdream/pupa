@@ -246,7 +246,8 @@ export function retryWarning() {
 	return t("重新发起可能重复上次的修改。", "Retrying may repeat past changes.");
 }
 
-export const failureSentence = (failure: RunFailure) => {
+export const failureSentence = (failure: RunFailure, host?: AgentHost) => {
+	const sandbox = inSandbox(host);
 	switch (failure.reason) {
 		case "agent":
 			return t("Agent 运行出错。", "The agent encountered an error.");
@@ -261,16 +262,34 @@ export const failureSentence = (failure: RunFailure) => {
 				"The agent didn’t reply. Add more detail and @mention it again.",
 			);
 		case "machine-offline":
+			if (sandbox) {
+				return t(
+					"云端沙箱没能启动，这次没有运行。再 @ 一次可重试。",
+					"The cloud sandbox didn’t start, so the agent didn’t run. @mention the agent again to retry.",
+				);
+			}
 			return t(
 				`「${failure.machineName}」离线，请机主启动 Pupa 机器程序后重试。`,
 				`“${failure.machineName}” is offline. Ask its owner to start the Pupa machine client, then try again.`,
 			);
 		case "machine-disconnected":
+			if (sandbox) {
+				return t(
+					"云端沙箱在运行中断开，再 @ 一次可重试。",
+					"The cloud sandbox disconnected during the run. @mention the agent again to retry.",
+				);
+			}
 			return t(
 				`「${failure.machineName}」连接中断，再 @ 一次可重试。`,
 				`“${failure.machineName}” disconnected. @mention the agent again to retry.`,
 			);
 		case "machine-revoked":
+			if (sandbox) {
+				return t(
+					"这个云端沙箱已停用，请重新添加 Agent。",
+					"This cloud sandbox was retired. Add the agent again.",
+				);
+			}
 			return t(
 				`「${failure.machineName}」的凭证已撤销，原 Agent 无法重试。请重新添加机器和 Agent。`,
 				`The credentials for “${failure.machineName}” were revoked. This agent can’t retry. Add the machine and agent again.`,
@@ -278,7 +297,7 @@ export const failureSentence = (failure: RunFailure) => {
 		case "machine-not-ready":
 			return failure.state === undefined
 				? failure.hint
-				: blockedText({ ...failure, state: failure.state });
+				: blockedText({ ...failure, state: failure.state }, host);
 		case "server-restarted":
 			return t(
 				"服务重启中断了任务，再 @ 一次可重试。",

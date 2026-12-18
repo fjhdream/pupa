@@ -1,5 +1,5 @@
 import type { DiagnosticFault } from "@pupa/contract/diagnostics/types.ts";
-import type { Member, RunFailure } from "@pupa/contract/events.ts";
+import type { AgentHost, Member, RunFailure } from "@pupa/contract/events.ts";
 import type {
 	DeliveryId,
 	MachineId,
@@ -8,6 +8,7 @@ import type {
 } from "@pupa/contract/ids.ts";
 import type { Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
+import { agentHostOf } from "../../agent-hosts.ts";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { duration } from "../../format.ts";
@@ -22,7 +23,7 @@ import {
 	Spinner,
 	StopIcon,
 } from "../../icons.tsx";
-import { failureSentence, retryWarning } from "../../labels.ts";
+import { failureSentence, inSandbox, retryWarning } from "../../labels.ts";
 import { pollWhileVisible } from "../../visibility.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
@@ -203,11 +204,14 @@ const StatusIcon = ({
 	}
 };
 
-const faultFromRunFailure = (failure: RunFailure): DiagnosticFault => {
+const faultFromRunFailure = (
+	failure: RunFailure,
+	host: AgentHost | undefined,
+): DiagnosticFault => {
 	const base = {
 		visibility: "ui-visible" as const,
 		faultClass: "system" as const,
-		uiMessageShown: failureSentence(failure),
+		uiMessageShown: failureSentence(failure, host),
 	};
 	if (failure.reason === "machine-not-ready") {
 		return {
@@ -248,23 +252,25 @@ const FailureCopy = ({
 	deliveryId,
 	runId,
 	machineId,
+	host,
 	failure,
 }: {
 	deliveryId: DeliveryId;
 	runId: RunId;
 	machineId: MachineId | null;
+	host: AgentHost | undefined;
 	failure: RunFailure;
 }) => (
 	<>
 		{(failure.reason !== "agent" || !failure.detail.trim()) && (
-			<p>{failureSentence(failure)}</p>
+			<p>{failureSentence(failure, host)}</p>
 		)}
 		{"detail" in failure && failure.detail.trim() && (
 			<p className="run-error-detail">{failure.detail}</p>
 		)}
 		<div className="diag-inline-row">
 			<CopyDiagnosticsAction
-				fault={faultFromRunFailure(failure)}
+				fault={faultFromRunFailure(failure, host)}
 				causal={{
 					deliveryId,
 					runId,
@@ -279,6 +285,7 @@ const FailureNote = (props: {
 	deliveryId: DeliveryId;
 	runId: RunId;
 	machineId: MachineId | null;
+	host: AgentHost | undefined;
 	failure: RunFailure;
 }) => (
 	<div className="run-error">
@@ -293,6 +300,7 @@ const FailureConclusion = ({
 	deliveryId: DeliveryId;
 	runId: RunId;
 	machineId: MachineId | null;
+	host: AgentHost | undefined;
 	agentName: string;
 	failure: RunFailure;
 }) => (
@@ -303,7 +311,7 @@ const FailureConclusion = ({
 			</span>
 			<span>
 				<strong>{agentName}</strong>{" "}
-				<span className="run-conclusion-state">{headline.failed}</span>
+				<span className="run-conclusion-state">{headline("failed")}</span>
 			</span>
 		</p>
 		<FailureCopy {...props} />
@@ -311,10 +319,8 @@ const FailureConclusion = ({
 );
 
 const machineIdOf = (run: Run, memberById: ReadonlyMap<MemberId, Member>) => {
-	const agent = memberById.get(run.agentId);
-	return agent?.kind === "agent" && agent.agent.host.kind === "machine"
-		? agent.agent.host.machineId
-		: null;
+	const host = agentHostOf(memberById, run.agentId);
+	return host?.kind === "machine" ? host.machineId : null;
 };
 
 const ownsOf = (
@@ -357,11 +363,9 @@ const RecoveryActions = ({
 	followedUp: boolean;
 }) => {
 	const failure = recoverable(run);
-	const agent = memberById.get(run.agentId);
-	const machineId =
-		agent?.kind === "agent" && agent.agent.host.kind === "machine"
-			? agent.agent.host.machineId
-			: null;
+	const host = agentHostOf(memberById, run.agentId);
+	const machineId = host?.kind === "machine" ? host.machineId : null;
+	const sandbox = inSandbox(host);
 	const revoked = failure?.reason === "machine-revoked";
 	const [error, setError] = useState<ClientError | null>(null);
 	if (failure === null || machineId === null || followedUp) return null;
@@ -376,10 +380,10 @@ const RecoveryActions = ({
 		if (!result.ok) setError(result.error);
 	};
 	const retryHint = revoked
-		? failureSentence(failure)
+		? failureSentence(failure, host)
 		: (blockedHint ?? retryWarning());
 	const notes =
-		!revoked && !owns
+		!revoked && !owns && !sandbox
 			? [
 					t(
 						"只有这台电脑的主人能重试连接。",
@@ -399,7 +403,7 @@ const RecoveryActions = ({
 					/>
 				</span>
 			)}
-			{!revoked && (
+			{!revoked && !sandbox && (
 				<button
 					type="button"
 					className="button button-small"
@@ -549,7 +553,9 @@ const RunRow = memo(
 		].filter((part) => part !== null);
 		const failed = failedToolCount(steps);
 		const warning = over && failed > 0 ? failedStepCount(failed) : null;
-		const summary = [`${agentName} ${headline[state]}`, ...meta, warning]
+		const host = agentHostOf(memberById, run.agentId);
+		const said = headline(state, host);
+		const summary = [`${agentName} ${said}`, ...meta, warning]
 			.filter((part) => part !== null)
 			.join(" · ");
 		const title = (
@@ -558,7 +564,7 @@ const RunRow = memo(
 					<StatusIcon state={state} />
 				</span>
 				<span className="run-title">
-					<strong>{agentName}</strong> {headline[state]}
+					<strong>{agentName}</strong> {said}
 				</span>
 				{meta.map((part) => (
 					<span key={part} className="run-meta">
@@ -579,8 +585,8 @@ const RunRow = memo(
 				data-state={state}
 				data-expanded={stepsExpanded}
 				aria-label={t(
-					`${agentName} 的运行：${headline[state]}`,
-					`${agentName} run · ${headline[state]}`,
+					`${agentName} 的运行：${said}`,
+					`${agentName} run · ${said}`,
 				)}
 			>
 				<div className="run-header">
@@ -623,6 +629,7 @@ const RunRow = memo(
 							deliveryId={deliveryId}
 							runId={run.id}
 							machineId={machineIdOf(run, memberById)}
+							host={host}
 							failure={run.status.outcome.failure}
 						/>
 					)}
@@ -674,6 +681,7 @@ const RunConclusionView = ({
 	deliveryId,
 	runId,
 	machineId,
+	host,
 	conclusion,
 	agentName,
 	memberById,
@@ -681,6 +689,7 @@ const RunConclusionView = ({
 	deliveryId: DeliveryId;
 	runId: RunId;
 	machineId: MachineId | null;
+	host: AgentHost | undefined;
 	conclusion: RunConclusion;
 	agentName: string;
 	memberById: ReadonlyMap<MemberId, Member>;
@@ -701,6 +710,7 @@ const RunConclusionView = ({
 					deliveryId={deliveryId}
 					runId={runId}
 					machineId={machineId}
+					host={host}
 					agentName={agentName}
 					failure={conclusion.failure}
 				/>
@@ -734,7 +744,9 @@ export const RunGroup = memo(
 		const [override, setOverride] = useState<boolean | null>(null);
 		const hasFailedSteps = groupHasFailedSteps(plain);
 		const expanded = groupExpanded(active, hasFailedSteps, override);
-		const summary = groupSummary(plain);
+		const summary = groupSummary(plain, false, (agentId) =>
+			agentHostOf(memberById, agentId),
+		);
 		const appearance = groupAppearance(plain);
 		const compact =
 			runs.length === 1 && !hasFailedSteps && appearance.state === "succeeded";
@@ -761,6 +773,7 @@ export const RunGroup = memo(
 						deliveryId={deliveryId}
 						runId={row.run.id}
 						machineId={machineIdOf(row.run, memberById)}
+						host={agentHostOf(memberById, row.run.agentId)}
 						conclusion={conclusion}
 						agentName={agentName(row)}
 						memberById={memberById}

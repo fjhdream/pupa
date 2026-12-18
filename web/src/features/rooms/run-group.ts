@@ -1,4 +1,4 @@
-import type { RunFailure } from "@pupa/contract/events.ts";
+import type { AgentHost, RunFailure } from "@pupa/contract/events.ts";
 import type { MemberId, MessageId, RunId } from "@pupa/contract/ids.ts";
 import {
 	emptyRoom,
@@ -8,6 +8,7 @@ import {
 	type TimelineItem,
 } from "@pupa/contract/room.ts";
 import { t } from "../../i18n.ts";
+import { inSandbox } from "../../labels.ts";
 import { failedToolCount, pairSteps } from "./run-view.ts";
 
 export type RunState =
@@ -20,7 +21,7 @@ export type RunState =
 	| "failed"
 	| "cancelled";
 
-export const headline = {
+const headlines = {
 	get queued() {
 		return t("排队中", "Queued");
 	},
@@ -46,6 +47,12 @@ export const headline = {
 		return t("已停止", "Stopped");
 	},
 } satisfies Record<RunState, string>;
+
+export function headline(state: RunState, host?: AgentHost): string {
+	return state === "waiting" && inSandbox(host)
+		? t("正在唤醒", "Waking")
+		: headlines[state];
+}
 
 export function stepCount(count: number) {
 	return t(`${count} 步`, `${count} ${count === 1 ? "step" : "steps"}`);
@@ -190,13 +197,18 @@ const failedStepsIn = (runs: readonly Run[]): number =>
 export const groupHasFailedSteps = (runs: readonly Run[]): boolean =>
 	failedStepsIn(runs) > 0;
 
-export const groupSummary = (runs: readonly Run[], compact = false): string => {
+export const groupSummary = (
+	runs: readonly Run[],
+	compact = false,
+	hostOf: (agentId: MemberId) => AgentHost | undefined = () => undefined,
+): string => {
 	const current = currentAttempts(runs);
 	const [only] = current;
 	if (only && current.length === 1 && runs.length > 1 && only === runs.at(-1)) {
+		const said = headline(runState(only.status), hostOf(only.agentId));
 		return t(
-			`1 个 Agent · 第 ${runs.length} 次${headline[runState(only.status)]}`,
-			`1 agent · Attempt ${runs.length} · ${headline[runState(only.status)]}`,
+			`1 个 Agent · 第 ${runs.length} 次${said}`,
+			`1 agent · Attempt ${runs.length} · ${said}`,
 		);
 	}
 	let live = 0;
