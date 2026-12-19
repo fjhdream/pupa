@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { newId } from "@pupa/contract/ids.ts";
 import { MountName } from "@pupa/contract/workspaces.ts";
 import { applyLanguage } from "./i18n.ts";
 import {
 	agentBlockLabels,
 	blockedText,
 	failureSentence,
+	hostLabel,
 	modelLabel,
 	orgRoleLabels,
 	problemText,
 	programFactMarks,
 	programProblemText,
+	restingLabels,
 	retryWarning,
+	runsWhere,
 	workspaceBackingLabel,
 } from "./labels.ts";
 
@@ -208,5 +212,81 @@ test("labels workspace backings clearly", () => {
 			mountName: MountName.parse("docs"),
 		}),
 		"本机挂载:docs",
+	);
+});
+
+test("a sandbox agent runs in a cloud sandbox, whatever its machine is called", (context) => {
+	context.after(() => applyLanguage("zh-CN", []));
+	const host = {
+		kind: "machine",
+		machineId: newId.machine(),
+		machineName: "sbx-7",
+		sandbox: true,
+	} as const;
+	const { sandbox: _, ...laptop } = { ...host, machineName: "笔记本" };
+	applyLanguage("zh-CN", []);
+	assert.equal(hostLabel(host), "云端沙箱");
+	assert.equal(runsWhere(host), "在云端沙箱里运行");
+	assert.equal(restingLabels.preparing.label, "准备中");
+	assert.equal(restingLabels.asleep.label, "休眠中");
+	assert.equal(hostLabel(laptop), "笔记本");
+	assert.equal(runsWhere(laptop), "在「笔记本」上运行");
+	applyLanguage("en", []);
+	assert.equal(hostLabel(host), "Cloud sandbox");
+	assert.equal(runsWhere(host), "Runs in a cloud sandbox");
+	assert.equal(restingLabels.preparing.label, "Preparing");
+	assert.equal(restingLabels.asleep.label, "Asleep");
+	assert.equal(runsWhere(laptop), "Runs on “笔记本”");
+});
+
+test("a cloud sandbox that does not wake, drops or is retired says what to do next", (context) => {
+	context.after(() => applyLanguage("zh-CN", []));
+	const cloud = {
+		kind: "machine",
+		machineId: newId.machine(),
+		machineName: "云端沙箱",
+		sandbox: true,
+	} as const;
+	const machineName = "云端沙箱";
+	const offline = { reason: "machine-offline", machineName } as const;
+	const dropped = { reason: "machine-disconnected", machineName } as const;
+	const retired = { reason: "machine-revoked", machineName } as const;
+	applyLanguage("zh-CN", []);
+	assert.equal(
+		failureSentence(offline, cloud),
+		"云端沙箱没能启动，这次没有运行。再 @ 一次可重试。",
+	);
+	assert.equal(
+		failureSentence(dropped, cloud),
+		"云端沙箱在运行中断开，再 @ 一次可重试。",
+	);
+	assert.equal(
+		failureSentence(retired, cloud),
+		"这个云端沙箱已停用，请重新添加 Agent。",
+	);
+	const laptop = {
+		kind: "machine",
+		machineId: newId.machine(),
+		machineName: "笔记本",
+	} as const;
+	assert.equal(
+		failureSentence(
+			{ reason: "machine-offline", machineName: "笔记本" },
+			laptop,
+		),
+		"「笔记本」离线，请机主启动 Pupa 机器程序后重试。",
+	);
+	applyLanguage("en", []);
+	assert.equal(
+		failureSentence(offline, cloud),
+		"The cloud sandbox didn’t start, so the agent didn’t run. @mention the agent again to retry.",
+	);
+	assert.equal(
+		failureSentence(dropped, cloud),
+		"The cloud sandbox disconnected during the run. @mention the agent again to retry.",
+	);
+	assert.equal(
+		failureSentence(retired, cloud),
+		"This cloud sandbox was retired. Add the agent again.",
 	);
 });

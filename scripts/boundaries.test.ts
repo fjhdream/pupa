@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { relativeImportsOf } from "../src/runtime/import-closure.ts";
 import {
 	moduleOf,
 	moduleRoots,
-	relativeImportsOf,
 	repo,
 	sourceFilesUnder,
 	toRepoPath,
@@ -225,6 +225,7 @@ const tablesOf: Record<string, readonly string[]> = {
 		"client_message_ids",
 	],
 	"src/server/modules/runs": ["durable_runs", "machines"],
+	"src/server/modules/sandboxes": ["machine_sandboxes"],
 	"src/server/modules/workspaces": [
 		"workspaces",
 		"workspace_syncs",
@@ -245,6 +246,11 @@ const foreignTables: Record<string, readonly string[]> = {
 		"users",
 	],
 	"src/server/modules/runs": ["workspace_syncs", "workspaces"],
+	"src/server/modules/sandboxes": [
+		"durable_runs",
+		"machines",
+		"workspace_syncs",
+	],
 	"src/server/modules/workspaces": ["durable_runs"],
 };
 

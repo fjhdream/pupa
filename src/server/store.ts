@@ -79,6 +79,10 @@ import type {
 	RenewDurableRunLeaseInput,
 } from "./modules/runs/rows.ts";
 import { runsStoreOver } from "./modules/runs/store.ts";
+import {
+	type SandboxStore,
+	sandboxesStoreOver,
+} from "./modules/sandboxes/store.ts";
 import type {
 	FileRoomArtifactRowRecord,
 	RoomArtifactRowRecord,
@@ -133,6 +137,7 @@ export type MachineRecord = {
 	ownerId: UserId;
 	name: string;
 	createdAt: string;
+	sandbox?: true;
 };
 
 export type MachineStateRecord = MachineRecord & {
@@ -237,7 +242,7 @@ type Session = {
 
 export type Lane = DeliveryId | "accounts" | "outbox" | "runs" | "machines";
 
-export type Store = MaintenanceStore & {
+type CoreStore = MaintenanceStore & {
 	transaction<T>(lane: Lane, work: () => Promise<T>): Promise<T>;
 	backfillReadModels(): Promise<void>;
 	insertUser(account: Account, createdAt: string): Promise<void>;
@@ -692,6 +697,8 @@ export type Store = MaintenanceStore & {
 	close(): Promise<void>;
 };
 
+export type Store = CoreStore & SandboxStore;
+
 export type Sql = {
 	query(
 		sql: string,
@@ -920,6 +927,7 @@ export const storeOver = (database: Database): Store => {
 		},
 		...runsStoreOver(sql),
 		...maintenanceStoreOver(sql),
+		...sandboxesStoreOver(sql),
 		...orgsStoreOver(sql),
 		...workspacesStoreOver(sql, deliveryReviewMarker(sql)),
 		close: async () => {

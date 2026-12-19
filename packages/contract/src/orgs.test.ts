@@ -37,6 +37,20 @@ test("an org owner or admin runs server agents only while the org holds the capa
 	);
 });
 
+test("an org owner or admin may run sandbox agents without the server-agent capability", () => {
+	assert.equal(may("runSandboxAgents", { ...outsider, role: "owner" }), true);
+	assert.equal(may("runSandboxAgents", { ...outsider, role: "admin" }), true);
+	assert.equal(
+		may("runSandboxAgents", {
+			...outsider,
+			role: "member",
+			capabilities: ["server_agents"],
+		}),
+		false,
+	);
+	assert.equal(may("runSandboxAgents", outsider), false);
+});
+
 test("anyone may create an org only while the server takes sign-ups", () => {
 	assert.equal(may("createOrg", outsider), false);
 	assert.equal(may("createOrg", { ...outsider, selfServe: true }), true);

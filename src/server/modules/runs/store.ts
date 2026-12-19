@@ -879,13 +879,13 @@ export const runsStoreOver = ({
 	},
 	machinesOf: (ownerId) =>
 		many(
-			`SELECT ${machineColumns} FROM machines WHERE owner_id = $1 AND revoked_at IS NULL ORDER BY created_at, row_id`,
+			`SELECT ${machineColumns} FROM machines WHERE owner_id = $1 AND revoked_at IS NULL AND NOT sandbox ORDER BY created_at, row_id`,
 			[ownerId],
 			(row) => MachineRow.parse(row),
 		),
 	machineStatesOf: (ownerId) =>
 		many(
-			`SELECT ${machineStateColumns} FROM machines WHERE owner_id = $1 AND revoked_at IS NULL ORDER BY created_at, row_id`,
+			`SELECT ${machineStateColumns} FROM machines WHERE owner_id = $1 AND revoked_at IS NULL AND NOT sandbox ORDER BY created_at, row_id`,
 			[ownerId],
 			(row) => MachineStateRow.parse(row),
 		),

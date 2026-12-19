@@ -143,6 +143,9 @@ export const AgentHost = z.discriminatedUnion("kind", [
 		kind: z.literal("machine"),
 		machineId: MachineId,
 		machineName: z.string().min(1).max(60),
+		// Since web contract 5.1.0: the server runs this machine's program in a
+		// cloud sandbox it wakes on demand. Older pages see a plain machine.
+		sandbox: z.literal(true).optional(),
 	}),
 ]);
 export type AgentHost = z.infer<typeof AgentHost>;

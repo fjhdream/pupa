@@ -46,6 +46,7 @@ export const policy = {
 		by: ["owner", "admin"],
 		rolesNeed: "server_agents",
 	},
+	runSandboxAgents: { on: "org", by: ["owner", "admin"] },
 } as const satisfies Record<string, Rule>;
 
 export type Action = keyof typeof policy;

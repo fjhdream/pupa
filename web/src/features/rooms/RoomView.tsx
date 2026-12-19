@@ -26,7 +26,7 @@ import {
 	VersionsIcon,
 } from "../../icons.tsx";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
-import { useBlockedAgents } from "../../readiness.ts";
+import { useAgentReadiness } from "../../readiness.ts";
 import { formatReviewLabel, type Review, reviewOf } from "../../review.ts";
 import {
 	ArtifactPanel,
@@ -64,9 +64,11 @@ export const RoomView = ({
 	onReconnect,
 	onOpenNav,
 	onOpenMachines,
+	sandboxAgents,
 }: {
 	me: User;
 	caller: Caller;
+	sandboxAgents: boolean;
 	delivery: Delivery;
 	onReconnect: () => void;
 	onReview: (id: Delivery["id"], status: Review) => void;
@@ -101,7 +103,7 @@ export const RoomView = ({
 			onReconnect();
 		previousConnection.current = connection;
 	}, [connection, onReconnect]);
-	const blocked = useBlockedAgents(delivery.id);
+	const { blocked, resting } = useAgentReadiness(delivery.id, state.members);
 	const pages = useMemo(() => historyPages(delivery.id), [delivery.id]);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
@@ -220,6 +222,7 @@ export const RoomView = ({
 	);
 	const self = humanOf(state, me.id);
 	const mayRunServerAgents = may("runServerAgents", caller);
+	const mayRunSandboxAgents = sandboxAgents && may("runSandboxAgents", caller);
 	const permission = invitePermission(state, {
 		id: me.id,
 		mayRunServerAgents,
@@ -273,6 +276,7 @@ export const RoomView = ({
 							deliveryId={delivery.id}
 							state={state}
 							blocked={blocked}
+							resting={resting}
 							selfId={self?.id}
 							inviteNote={inviteNote}
 							wide={rail.wide}
@@ -500,6 +504,7 @@ export const RoomView = ({
 					deliveryId={delivery.id}
 					state={state}
 					blocked={blocked}
+					resting={resting}
 					selfId={self?.id}
 					inviteNote={inviteNote}
 				/>
@@ -509,6 +514,7 @@ export const RoomView = ({
 					members={state.members}
 					deliveryId={delivery.id}
 					canUseServer={mayRunServerAgents}
+					canUseSandbox={mayRunSandboxAgents}
 					onOpenMachines={onOpenMachines}
 					onClose={close}
 				/>

@@ -4,6 +4,7 @@ import type {
 	HumanMember,
 } from "@pupa/contract/events.ts";
 import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
+import type { Resting } from "@pupa/contract/programs.ts";
 import {
 	type RoomState,
 	type RoomWorkspaceState,
@@ -19,6 +20,11 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { Avatar } from "../../Avatar.tsx";
+import type {
+	AgentBlock,
+	BlockedAgents,
+	RestingAgents,
+} from "../../agent-readiness.ts";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { usePanelEscape } from "../../Dialog.tsx";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
@@ -41,11 +47,12 @@ import {
 import {
 	agentBlockLabels,
 	hostLabel,
+	inSandbox,
 	modelLabel,
+	restingLabels,
 	runnerLabels,
 	workspaceBackingLabel,
 } from "../../labels.ts";
-import type { AgentBlock, BlockedAgents } from "../../readiness.ts";
 import { ThinkingMark } from "../../ThinkingControls.tsx";
 import {
 	defaultWorkspaceOpen,
@@ -77,14 +84,18 @@ interface MemberRosterProps {
 	deliveryId: DeliveryId;
 	state: RoomState;
 	blocked: BlockedAgents;
+	resting: RestingAgents;
 	selfId: MemberId | undefined;
 	inviteNote: string | null;
 }
 
-const hostIcons = {
-	server: <ServerIcon />,
-	machine: <LaptopIcon />,
-} satisfies Record<AgentHost["kind"], ReactNode>;
+function hostIcon(host: AgentHost): ReactNode {
+	return host.kind === "server" || inSandbox(host) ? (
+		<ServerIcon />
+	) : (
+		<LaptopIcon />
+	);
+}
 
 type WorkspaceFeedback =
 	| { tone: "error"; error: ClientError }
@@ -124,11 +135,13 @@ function AgentRow({
 	agent,
 	workspace,
 	block,
+	resting,
 }: {
 	deliveryId: DeliveryId;
 	agent: AgentMember;
 	workspace: RoomWorkspaceState | undefined;
 	block: AgentBlock | undefined;
+	resting: Resting | undefined;
 }) {
 	const controlsId = useId();
 	const toggleRef = useRef<HTMLButtonElement>(null);
@@ -275,7 +288,9 @@ function AgentRow({
 				>
 					<AgentIcon />
 				</span>
-				{(block !== undefined || status?.kind === "error") && (
+				{(block !== undefined ||
+					resting !== undefined ||
+					status?.kind === "error") && (
 					<span className="member-row-badges">
 						{block !== undefined && (
 							<>
@@ -287,6 +302,19 @@ function AgentRow({
 									{agentBlockLabels[block.state]}
 								</span>
 								<span className="sr-only">{block.hint}</span>
+							</>
+						)}
+						{resting !== undefined && (
+							<>
+								<span
+									className="badge badge-resting"
+									title={restingLabels[resting].sentence}
+								>
+									{restingLabels[resting].label}
+								</span>
+								<span className="sr-only">
+									{restingLabels[resting].sentence}
+								</span>
 							</>
 						)}
 						{status?.kind === "error" && (
@@ -319,7 +347,7 @@ function AgentRow({
 			)}
 			<div className="member-row-detail">
 				<span className="member-row-fact">
-					{hostIcons[agent.agent.host.kind]}
+					{hostIcon(agent.agent.host)}
 					<span className="sr-only">{t("运行位置：", "Run location · ")}</span>
 					{hostLabel(agent.agent.host)}
 				</span>
@@ -460,6 +488,7 @@ function MemberRoster({
 	deliveryId,
 	state,
 	blocked,
+	resting,
 	selfId,
 	inviteNote,
 }: MemberRosterProps) {
@@ -487,6 +516,7 @@ function MemberRoster({
 							agent={member}
 							workspace={workspaceOfMember(state, member.id)}
 							block={blocked.get(member.id)}
+							resting={resting.get(member.id)}
 						/>
 					),
 				)}
@@ -525,6 +555,7 @@ export function MemberPanel({
 	deliveryId,
 	state,
 	blocked,
+	resting,
 	selfId,
 	inviteNote,
 	wide,
@@ -629,6 +660,7 @@ export function MemberPanel({
 						deliveryId={deliveryId}
 						state={state}
 						blocked={blocked}
+						resting={resting}
 						selfId={selfId}
 						inviteNote={inviteNote}
 					/>
@@ -643,6 +675,7 @@ export function MemberRail({
 	deliveryId,
 	state,
 	blocked,
+	resting,
 	selfId,
 	inviteNote,
 }: MemberRosterProps & { id: string }) {
@@ -662,6 +695,7 @@ export function MemberRail({
 					deliveryId={deliveryId}
 					state={state}
 					blocked={blocked}
+					resting={resting}
 					selfId={selfId}
 					inviteNote={inviteNote}
 				/>

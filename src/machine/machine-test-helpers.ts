@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:net";
 import type { Http2Bindings, HttpBindings } from "@hono/node-server";
 import type { Hono } from "hono";
 import {
@@ -9,6 +10,7 @@ import { readyReport } from "../../packages/contract/src/programs.ts";
 import { MachineList, paths } from "../../packages/contract/src/web-api.ts";
 import type { Logger } from "../runtime/log.ts";
 import type { AgentRunner, Runners } from "../runtime/runner.ts";
+import { createFakeSandboxDriver } from "../server/modules/sandboxes/index.ts";
 import {
 	addAgent,
 	type Client,
@@ -81,12 +83,14 @@ export const setUp = async (
 			runners,
 			probe = async () => readyReport(),
 			graceMs,
+			idleExitMs,
 		}: {
 			token?: MachineToken;
 			log?: Logger;
 			runners?: Runners;
 			probe?: (signal: AbortSignal) => Promise<ReturnType<typeof readyReport>>;
 			graceMs?: number;
+			idleExitMs?: number;
 		} = {},
 	) => {
 		const stopping = new AbortController();
@@ -100,6 +104,7 @@ export const setUp = async (
 			retryDelaysMs: [5, 5],
 			probe,
 			graceMs,
+			idleExitMs,
 			childrenDir: workspacesRoot,
 		});
 		running.catch(() => {});
@@ -142,6 +147,53 @@ export const setUp = async (
 	};
 };
 
+export function sandboxPlatform({
+	url,
+	runner,
+	idleExitMs,
+}: {
+	url: () => string;
+	runner: AgentRunner;
+	idleExitMs: number;
+}) {
+	const programs = new Set<Promise<unknown>>();
+	const workspacesRoot = tempDir();
+	let stopped = false;
+	const driver = createFakeSandboxDriver({
+		startMachine: async ({ token, signal }) => {
+			if (stopped) return;
+			const running = runMachine({
+				serverUrl: url(),
+				token,
+				workspacesRoot,
+				runners: { "claude-code": runner },
+				log: quietLog,
+				signal,
+				retryDelaysMs: [5, 5],
+				probe: async () => readyReport(),
+				idleExitMs,
+				childrenDir: workspacesRoot,
+			});
+			programs.add(running);
+			try {
+				await running;
+			} finally {
+				programs.delete(running);
+			}
+		},
+	});
+	return {
+		driver,
+		stop: async () => {
+			stopped = true;
+			for (const ref of driver.sandboxes.keys()) {
+				driver.vanish(ref);
+			}
+			await Promise.allSettled([...programs]);
+		},
+	};
+}
+
 export const waitingRunner = () => {
 	let aborted = () => {};
 	const sawAbort = new Promise<void>((resolve) => {
@@ -173,3 +225,14 @@ export const waitUntil = async (
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 };
+
+export function unusedPort() {
+	return new Promise<number>((resolve) => {
+		const probe = createServer().listen(0, "127.0.0.1", () => {
+			const address = probe.address();
+			probe.close(() =>
+				resolve(typeof address === "object" && address ? address.port : 0),
+			);
+		});
+	});
+}

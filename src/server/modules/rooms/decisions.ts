@@ -5,13 +5,11 @@ import {
 } from "../../../../packages/contract/src/context.ts";
 import {
 	AgentConfig,
-	type AgentHost,
 	type EventBody,
 	Handle,
 	type HumanMember,
 	handleFromName,
 	type Member,
-	modelsFor,
 	type Role,
 	type RunFailure,
 } from "../../../../packages/contract/src/events.ts";
@@ -71,6 +69,7 @@ import {
 	parseReplyControlFences,
 	resolveRepliedBody,
 } from "./deliverable-reply.ts";
+import { hostFor } from "./placement.ts";
 
 export type Rejection =
 	| { kind: "not_member" }
@@ -95,6 +94,8 @@ export type Rejection =
 	| { kind: "org_invite_closed"; state: Exclude<InviteState, "open"> }
 	| { kind: "mount_unavailable"; mountName: MountName }
 	| { kind: "server_mount_forbidden" }
+	| { kind: "sandbox_mount_forbidden" }
+	| { kind: "sandboxes_unavailable" }
 	| { kind: "artifact_not_found" }
 	| { kind: "stale_acceptance" }
 	| { kind: "stale_edition" }
@@ -235,7 +236,12 @@ export const joinOrg = (
 	return { ok: true };
 };
 
-export type Caller = { member: HumanMember; mayRunServerAgents: boolean };
+export type Caller = {
+	member: HumanMember;
+	mayRunServerAgents: boolean;
+	mayRunSandboxAgents?: boolean;
+	wakesSandboxes?: boolean;
+};
 
 const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
 	const permission = invitePermission(state, {
@@ -288,45 +294,6 @@ export const inviteTo = (
 	return { ok: true };
 };
 
-const hostFor = (
-	by: Caller,
-	request: AddAgentRequest,
-	machineOf: (id: MachineId) => MachineRecord | undefined,
-	programOf: (id: MachineId, runner: AddAgentRequest["runner"]) => Admission,
-): { ok: true; host: AgentHost } | Rejected => {
-	const { host: placement, runner, model } = request;
-	switch (placement.kind) {
-		case "server":
-			return by.mayRunServerAgents
-				? { ok: true, host: { kind: "server" } }
-				: reject({
-						kind: "admin_only",
-						action: "add an agent that runs on the server",
-					});
-		case "machine": {
-			const machine = machineOf(placement.machineId);
-			if (machine?.ownerId !== by.member.userId) {
-				return reject({ kind: "machine_unavailable" });
-			}
-			const admission = programOf(machine.id, runner);
-			if (admission.kind !== "ready") {
-				return reject({ kind: "program_not_ready", hint: admission.hint });
-			}
-			if (!modelsFor(runner, admission.models).includes(model)) {
-				if (!admission.models) return reject({ kind: "invalid_model" });
-				const hint = "所选机器已不提供这个模型。请重新选择模型。";
-				return reject({ kind: "program_not_ready", hint });
-			}
-			const { id: machineId, name: machineName } = machine;
-			return { ok: true, host: { kind: "machine", machineId, machineName } };
-		}
-		default: {
-			const _exhaustive: never = placement;
-			return _exhaustive;
-		}
-	}
-};
-
 export const addAgent = (
 	state: RoomState,
 	by: Caller,
@@ -344,8 +311,13 @@ export const addAgent = (
 		kind: "remote-desk",
 	};
 	const syncMode: SyncMode = request.workspace?.syncMode ?? "auto";
-	if (placed.host.kind === "server" && backing.kind !== "remote-desk") {
-		return reject({ kind: "server_mount_forbidden" });
+	if (backing.kind !== "remote-desk") {
+		if (placed.host.kind === "server") {
+			return reject({ kind: "server_mount_forbidden" });
+		}
+		if (placed.host.sandbox === true) {
+			return reject({ kind: "sandbox_mount_forbidden" });
+		}
 	}
 	if (
 		placed.host.kind === "machine" &&

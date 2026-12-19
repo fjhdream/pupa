@@ -447,6 +447,7 @@ export const Workspace = ({
 						key={view.delivery.id}
 						me={me}
 						caller={callerOf(view.org)}
+						sandboxAgents={view.org?.sandboxAgents === true}
 						delivery={view.delivery}
 						onOpenNav={openNav}
 						onOpenMachines={openMachines}

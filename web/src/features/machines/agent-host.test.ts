@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
-import type { Machine } from "@pupa/contract/web-api.ts";
+import { AddAgentRequest, type Machine } from "@pupa/contract/web-api.ts";
 import { MountName } from "@pupa/contract/workspaces.ts";
 import {
 	chooseHost,
@@ -53,6 +53,49 @@ test("a machine is placed only once its owner consents to that machine", () => {
 	assert.deepEqual(placementOf({ kind: "server" }, null), {
 		kind: "server",
 	});
+});
+
+test("a cloud sandbox is offered only with the right, and needs no machine consent", () => {
+	const asleep = machine("asleep", false);
+	const awake = machine("awake", true);
+	const allowed = { canUseServer: false, canUseSandbox: true };
+	assert.deepEqual(
+		chooseHost({ picked: "sandbox", ...allowed, machines: [] }),
+		{
+			kind: "sandbox",
+		},
+	);
+	assert.deepEqual(
+		chooseHost({ picked: null, ...allowed, machines: [asleep] }),
+		{ kind: "sandbox" },
+	);
+	assert.deepEqual(
+		chooseHost({ picked: null, ...allowed, machines: [asleep, awake] }),
+		{ kind: "machine", machine: awake },
+	);
+	assert.deepEqual(
+		chooseHost({ picked: "sandbox", canUseServer: true, machines: [awake] }),
+		{ kind: "server" },
+	);
+	assert.deepEqual(
+		chooseHost({ picked: "sandbox", canUseServer: false, machines: [asleep] }),
+		{ kind: "machine", machine: asleep },
+	);
+
+	const host = placementOf({ kind: "sandbox" }, null);
+	assert.deepEqual(host, { kind: "sandbox" });
+	const request = AddAgentRequest.parse({
+		handle: "sandy",
+		displayName: "Sandy",
+		runner: "claude-code",
+		model: "claude-haiku-5-5",
+		host,
+	});
+	assert.deepEqual(request.host, { kind: "sandbox" });
+	assert.deepEqual(
+		resolveWorkspaceBacking({ kind: "sandbox" }, MountName.parse("docs")),
+		{ kind: "remote-desk" },
+	);
 });
 
 test("without the server an agent goes on the picked machine, else the first one online", () => {

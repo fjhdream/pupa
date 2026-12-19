@@ -55,6 +55,7 @@ import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { type AppOptions, createApp } from "./app.ts";
 import { createPasswords, type Passwords } from "./modules/accounts/index.ts";
+import type { SandboxConfig } from "./modules/sandboxes/index.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];
@@ -73,6 +74,15 @@ export const quietLog = createLogger(() => {});
 const LogEntry = z.looseObject({ level: z.string(), event: z.string() });
 export type LogEntry = z.infer<typeof LogEntry>;
 
+const testSandboxes: SandboxConfig = {
+	railway: {
+		token: "unused-by-a-fake-driver",
+		destroyAfterIdleMinutes: 10_080,
+	},
+	serverUrl: "http://pupa.test",
+	modelEnv: { ANTHROPIC_AUTH_TOKEN: "test-model-key" },
+};
+
 export const startPupa = async ({
 	runner = createScriptedRunner(),
 	dataDir = tempDir(),
@@ -88,6 +98,9 @@ export const startPupa = async ({
 	const url = await databaseUrl;
 	const pupa = await createApp({
 		...options,
+		...(options.sandboxDriver === undefined
+			? {}
+			: { sandboxes: options.sandboxes ?? testSandboxes }),
 		dataDir,
 		runners: { "claude-code": runner },
 		databaseUrl: url,

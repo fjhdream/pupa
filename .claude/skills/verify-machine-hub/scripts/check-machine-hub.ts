@@ -51,7 +51,7 @@ const skillDir = resolve(scriptDir, "..");
 const repoRoot = resolve(skillDir, "../../..");
 const specFile = join(skillDir, "DurableRunCoordinator.tla");
 
-export const syncCommit = "92f9d1b506340052dbfa91f05f4f0f466c1df34e";
+export const syncCommit = "3ca61094dd5246294143a9743e8038169b6545ec";
 export const coveredPaths = [
 	"src/server/modules/runs/durable-runs.ts",
 	"src/server/full-restart.ts",
@@ -149,6 +149,7 @@ type ActionName =
 
 type TlcStateVars = {
 	mMode: "pull" | "legacy";
+	mWakeable: boolean;
 	nextConn: number;
 	mConn: number;
 	mProg: "none" | "ready" | "not_ready";
@@ -304,6 +305,7 @@ const parseTupleInts = (block: string, name: string) => {
 
 const parseStateBlock = (block: string): TlcStateVars => ({
 	mMode: parseStringVar(block, "mMode", "pull") as "pull" | "legacy",
+	mWakeable: parseBoolVar(block, "mWakeable"),
 	nextConn: parseIntVar(block, "nextConn"),
 	mConn: parseIntVar(block, "mConn"),
 	mProg: parseStringVar(block, "mProg", "none") as
@@ -619,6 +621,7 @@ const replayTraceOnRealCode = async (
 ): Promise<{ broken: Set<InvariantName>; summary: string }> => {
 	const dir = mkdtempSync(join(tmpdir(), "pupa-durable-replay-"));
 	const graceMs = 10_000;
+	const wakeable = steps[0]?.from.mWakeable === true;
 	let clock = Date.parse("2026-12-03T00:00:00.000Z");
 
 	const rawStore = await openPostgresStore(await createTestDatabase());
@@ -649,6 +652,7 @@ const replayTraceOnRealCode = async (
 			log: silentLog,
 			role: "control",
 			graceMs,
+			sandboxWakeMs: wakeable ? graceMs : 0,
 			heartbeatMs: 25_000,
 			now: () => clock,
 		});
@@ -666,16 +670,18 @@ const replayTraceOnRealCode = async (
 		new Date(clock).toISOString(),
 	);
 	const machineId: MachineId = newId.machine();
-	const machineName = "Verify-Box";
-	await rawStore.insertMachine(
-		{
-			id: machineId,
-			ownerId: user.id,
-			name: machineName,
-			createdAt: new Date(clock).toISOString(),
-		},
-		`hash_${machineId}`,
-	);
+	const machineName = wakeable ? "云端沙箱" : "Verify-Box";
+	const machine = {
+		id: machineId,
+		ownerId: user.id,
+		name: machineName,
+		createdAt: new Date(clock).toISOString(),
+	};
+	if (wakeable) {
+		await rawStore.insertSandboxMachine(machine, `hash_${machineId}`);
+	} else {
+		await rawStore.insertMachine(machine, `hash_${machineId}`);
+	}
 
 	let { rawRooms, coordinator } = await makeRoomsAndCoord(false);
 	const created = await rawRooms.create(
@@ -704,7 +710,12 @@ const replayTraceOnRealCode = async (
 						runner: "claude-code",
 						model: "claude-sonnet-5-5",
 						permissions: defaultClaudePermissions,
-						host: { kind: "machine", machineId, machineName },
+						host: {
+							kind: "machine",
+							machineId,
+							machineName,
+							...(wakeable ? { sandbox: true as const } : {}),
+						},
 					},
 				},
 			},

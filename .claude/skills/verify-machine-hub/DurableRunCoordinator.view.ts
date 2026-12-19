@@ -4,6 +4,7 @@ type Vars = {
 	mConn: number;
 	mProg: string;
 	mGraceActive: boolean;
+	mWakeable: boolean;
 	outboxState: string;
 	rStatus: string;
 	rHolder: number;
@@ -46,7 +47,9 @@ export const state = (v: Vars) => {
 		: v.mConn === 0
 			? v.mGraceActive
 				? "offline in grace"
-				: "offline"
+				: v.mWakeable
+					? "asleep, wakeable"
+					: "offline"
 			: v.mProg === "ready"
 				? `conn ${v.mConn} ready`
 				: v.mProg === "not_ready"

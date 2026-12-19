@@ -275,6 +275,123 @@ test("parses PUPA_ROLE and S3 object store settings and rejects partial S3 confi
 		},
 	);
 });
+
+test("turns cloud sandboxes on with a Railway token, a model key and a public address", () => {
+	const sandboxes = {
+		DATABASE_URL: databaseUrl,
+		PUPA_PUBLIC_URL: "https://pupa.example.com/app",
+		PUPA_SANDBOX_RAILWAY_TOKEN: "railway-secret",
+		PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN: "model-secret",
+	};
+	assert.equal(
+		loadConfig({ DATABASE_URL: databaseUrl }, defaults).sandboxes,
+		undefined,
+	);
+	assert.deepEqual(loadConfig(sandboxes, defaults).sandboxes, {
+		railway: { token: "railway-secret", destroyAfterIdleMinutes: 10_080 },
+		serverUrl: "https://pupa.example.com",
+		modelEnv: { ANTHROPIC_AUTH_TOKEN: "model-secret" },
+	});
+	assert.deepEqual(
+		loadConfig(
+			{
+				...sandboxes,
+				PUPA_SANDBOX_RAILWAY_ENVIRONMENT_ID: "env-1",
+				PUPA_SANDBOX_ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+				PUPA_SANDBOX_DESTROY_AFTER_IDLE_MINUTES: "60",
+			},
+			defaults,
+		).sandboxes,
+		{
+			railway: {
+				token: "railway-secret",
+				environmentId: "env-1",
+				destroyAfterIdleMinutes: 60,
+			},
+			serverUrl: "https://pupa.example.com",
+			modelEnv: {
+				ANTHROPIC_AUTH_TOKEN: "model-secret",
+				ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+			},
+		},
+	);
+	assert.throws(
+		() =>
+			loadConfig(
+				{ ...sandboxes, PUPA_SANDBOX_DESTROY_AFTER_IDLE_MINUTES: "1" },
+				defaults,
+			),
+		{
+			name: "ConfigError",
+			message:
+				"PUPA_SANDBOX_DESTROY_AFTER_IDLE_MINUTES must be a whole number of minutes from 2, or 0 on a Railway plan that keeps idle sandboxes.",
+		},
+	);
+});
+
+test("names every setting cloud sandboxes still lack, and never a secret", () => {
+	assert.throws(
+		() =>
+			loadConfig(
+				{
+					DATABASE_URL: databaseUrl,
+					PUPA_SANDBOX_ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+				},
+				defaults,
+			),
+		{
+			name: "ConfigError",
+			message:
+				"PUPA_SANDBOX_RAILWAY_TOKEN must be a Railway token that is not empty. PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN must be the model service's API key, for Claude Code in a sandbox. PUPA_PUBLIC_URL must be the address a cloud sandbox reaches this server at.",
+		},
+	);
+	assert.throws(
+		() =>
+			loadConfig(
+				{
+					DATABASE_URL: databaseUrl,
+					PUPA_PUBLIC_URL: "https://pupa.example.com",
+					PUPA_SANDBOX_RAILWAY_TOKEN: "railway-secret",
+				},
+				defaults,
+			),
+		(error: unknown) =>
+			error instanceof Error &&
+			error.message ===
+				"PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN must be the model service's API key, for Claude Code in a sandbox.",
+	);
+});
+
+test("refuses a Railway token the SDK or an agent would pick up on its own", () => {
+	for (const name of ["RAILWAY_TOKEN", "RAILWAY_API_TOKEN"]) {
+		const env = {
+			DATABASE_URL: databaseUrl,
+			PUPA_PUBLIC_URL: "https://pupa.example.com",
+			PUPA_SANDBOX_RAILWAY_TOKEN: "railway-secret",
+			PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN: "model-secret",
+			[name]: "other-railway-secret",
+		};
+		assert.throws(
+			() => loadConfig(env, defaults),
+			(error: unknown) =>
+				error instanceof Error &&
+				error.name === "ConfigError" &&
+				error.message.startsWith(
+					`Unset ${name} on a server with cloud sandboxes`,
+				) &&
+				!error.message.includes("secret"),
+		);
+		assert.equal(
+			loadConfig(
+				{ DATABASE_URL: databaseUrl, [name]: "other-railway-secret" },
+				defaults,
+			).sandboxes,
+			undefined,
+			"a server without sandboxes leaves the variable alone",
+		);
+	}
+});
+
 test("parses scalability pool, reconcile, shutdown drain, and signup rate-limit settings", () => {
 	const parsed = loadConfig(
 		{

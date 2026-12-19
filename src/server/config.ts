@@ -8,6 +8,7 @@ import {
 } from "../runtime/runners/confine.ts";
 import type { S3ObjectStoreOptions } from "./modules/images/index.ts";
 import type { CoordinatorRole } from "./modules/runs/index.ts";
+import type { SandboxConfig } from "./modules/sandboxes/index.ts";
 
 const commaList = z
 	.string()
@@ -65,6 +66,16 @@ const Environment = z.object({
 	PUPA_SHUTDOWN_DRAIN_MS: z.coerce.number().int().min(0).max(60_000).optional(),
 	PUPA_SIGNUP_RATE_LIMIT: z.coerce.number().int().min(0).max(10_000).optional(),
 	PUPA_TRUST_PROXY: z.enum(["1", "true", "0", "false"]).optional(),
+	PUPA_SANDBOX_RAILWAY_TOKEN: z.string().trim().min(1).optional(),
+	PUPA_SANDBOX_RAILWAY_ENVIRONMENT_ID: z.string().trim().min(1).optional(),
+	PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN: z.string().trim().min(1).optional(),
+	PUPA_SANDBOX_ANTHROPIC_BASE_URL: httpUrlString.optional(),
+	PUPA_SANDBOX_DESTROY_AFTER_IDLE_MINUTES: z.coerce
+		.number()
+		.int()
+		.min(0)
+		.refine((minutes) => minutes !== 1)
+		.optional(),
 });
 
 const expected = {
@@ -91,6 +102,14 @@ const expected = {
 	PUPA_SHUTDOWN_DRAIN_MS: "a whole number from 0 to 60000",
 	PUPA_SIGNUP_RATE_LIMIT: "a whole number from 0 to 10000",
 	PUPA_TRUST_PROXY: "1, true, 0, or false",
+	PUPA_SANDBOX_RAILWAY_TOKEN: "a Railway token that is not empty",
+	PUPA_SANDBOX_RAILWAY_ENVIRONMENT_ID: "a Railway environment ID",
+	PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN:
+		"the model service's API key, for Claude Code in a sandbox",
+	PUPA_SANDBOX_ANTHROPIC_BASE_URL:
+		"an http or https address of a service that speaks the Anthropic API",
+	PUPA_SANDBOX_DESTROY_AFTER_IDLE_MINUTES:
+		"a whole number of minutes from 2, or 0 on a Railway plan that keeps idle sandboxes",
 	PUPA_AGENT_ALLOW_READ:
 		"absolute paths, or paths that start with ~/, separated by commas",
 	PUPA_AGENT_ALLOW_DOMAINS:
@@ -120,6 +139,7 @@ export type ServerConfig = {
 	shutdownDrainMs?: number;
 	signupRateLimitPerHour?: number;
 	trustProxy?: boolean;
+	sandboxes?: SandboxConfig;
 };
 
 const parseS3Options = (
@@ -163,6 +183,74 @@ const parseS3Options = (
 	};
 };
 
+const sandboxVariables = [
+	"PUPA_SANDBOX_RAILWAY_TOKEN",
+	"PUPA_SANDBOX_RAILWAY_ENVIRONMENT_ID",
+	"PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN",
+	"PUPA_SANDBOX_ANTHROPIC_BASE_URL",
+	"PUPA_SANDBOX_DESTROY_AFTER_IDLE_MINUTES",
+] as const;
+
+const implicitRailwayTokens = ["RAILWAY_TOKEN", "RAILWAY_API_TOKEN"] as const;
+
+function parseSandboxConfig(
+	parsed: z.output<typeof Environment>,
+	env: NodeJS.ProcessEnv,
+): SandboxConfig | undefined {
+	if (sandboxVariables.every((name) => parsed[name] === undefined)) {
+		return undefined;
+	}
+	const token = parsed.PUPA_SANDBOX_RAILWAY_TOKEN;
+	const modelKey = parsed.PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN;
+	const publicUrl = parsed.PUPA_PUBLIC_URL;
+	const missing: string[] = [];
+	if (token === undefined) {
+		missing.push(
+			`PUPA_SANDBOX_RAILWAY_TOKEN must be ${expected.PUPA_SANDBOX_RAILWAY_TOKEN}.`,
+		);
+	}
+	if (modelKey === undefined) {
+		missing.push(
+			`PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN must be ${expected.PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN}.`,
+		);
+	}
+	if (publicUrl === undefined) {
+		missing.push(
+			"PUPA_PUBLIC_URL must be the address a cloud sandbox reaches this server at.",
+		);
+	}
+	if (
+		token === undefined ||
+		modelKey === undefined ||
+		publicUrl === undefined
+	) {
+		throw new ConfigError(missing.join(" "));
+	}
+	const inherited = implicitRailwayTokens.filter(
+		(name) => (env[name] ?? "") !== "",
+	);
+	if (inherited.length > 0) {
+		throw new ConfigError(
+			`Unset ${inherited.join(" and ")} on a server with cloud sandboxes: the Railway SDK would read it on its own, and agents on this server would inherit it. Put the token in PUPA_SANDBOX_RAILWAY_TOKEN only.`,
+		);
+	}
+	const environmentId = parsed.PUPA_SANDBOX_RAILWAY_ENVIRONMENT_ID;
+	const baseUrl = parsed.PUPA_SANDBOX_ANTHROPIC_BASE_URL;
+	return {
+		railway: {
+			token,
+			...(environmentId === undefined ? {} : { environmentId }),
+			destroyAfterIdleMinutes:
+				parsed.PUPA_SANDBOX_DESTROY_AFTER_IDLE_MINUTES ?? 10_080,
+		},
+		serverUrl: publicUrl.origin,
+		modelEnv: {
+			ANTHROPIC_AUTH_TOKEN: modelKey,
+			...(baseUrl === undefined ? {} : { ANTHROPIC_BASE_URL: baseUrl }),
+		},
+	};
+}
+
 export function loadConfig(
 	env: NodeJS.ProcessEnv,
 	defaults: Defaults,
@@ -179,6 +267,7 @@ export function loadConfig(
 	const parsed = result.data;
 	const dataDir = resolve(parsed.PUPA_DATA_DIR ?? defaults.dataDir);
 	const s3 = parseS3Options(parsed);
+	const sandboxes = parseSandboxConfig(parsed, env);
 	return {
 		port: parsed.PORT ?? defaults.port,
 		dataDir,
@@ -223,5 +312,6 @@ export function loadConfig(
 						parsed.PUPA_TRUST_PROXY === "true" ||
 						parsed.PUPA_TRUST_PROXY === "1",
 				}),
+		...(sandboxes === undefined ? {} : { sandboxes }),
 	};
 }

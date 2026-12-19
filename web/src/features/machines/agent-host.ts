@@ -17,14 +17,18 @@ export const machineLabel = (
 	return `${machine.name} · ${tag}`;
 };
 
-export type HostKey = "server" | MachineId;
+export type HostKey = "server" | "sandbox" | MachineId;
 
-export type Host = { kind: "server" } | { kind: "machine"; machine: Machine };
+export type Host =
+	| { kind: "server" }
+	| { kind: "sandbox" }
+	| { kind: "machine"; machine: Machine };
 
 export const hostKey = (host: Host): HostKey => {
 	switch (host.kind) {
 		case "server":
-			return "server";
+		case "sandbox":
+			return host.kind;
 		case "machine":
 			return host.machine.id;
 		default: {
@@ -37,20 +41,26 @@ export const hostKey = (host: Host): HostKey => {
 export const chooseHost = ({
 	picked,
 	canUseServer,
+	canUseSandbox = false,
 	machines,
 }: {
 	picked: HostKey | null;
 	canUseServer: boolean;
+	canUseSandbox?: boolean;
 	machines: readonly Machine[];
 }): Host | null => {
 	if (picked === "server" && canUseServer) return { kind: "server" };
+	if (picked === "sandbox" && canUseSandbox) return { kind: "sandbox" };
 	const pickedMachine = machines.find((machine) => machine.id === picked);
 	if (pickedMachine !== undefined) {
 		return { kind: "machine", machine: pickedMachine };
 	}
 	if (canUseServer) return { kind: "server" };
-	const fallback = machines.find((machine) => machine.online) ?? machines[0];
-	return fallback === undefined ? null : { kind: "machine", machine: fallback };
+	const online = machines.find((machine) => machine.online);
+	if (online !== undefined) return { kind: "machine", machine: online };
+	if (canUseSandbox) return { kind: "sandbox" };
+	const [first] = machines;
+	return first === undefined ? null : { kind: "machine", machine: first };
 };
 
 export const placementOf = (
@@ -59,7 +69,8 @@ export const placementOf = (
 ): AgentPlacement | null => {
 	switch (host.kind) {
 		case "server":
-			return { kind: "server" };
+		case "sandbox":
+			return { kind: host.kind };
 		case "machine":
 			return consentedTo === host.machine.id
 				? {
@@ -79,7 +90,7 @@ export const resolveWorkspaceBacking = (
 	host: Host,
 	selectedMount: MountName | null,
 ): WorkspaceBacking => {
-	if (host.kind === "server" || selectedMount === null) {
+	if (host.kind !== "machine" || selectedMount === null) {
 		return { kind: "remote-desk" };
 	}
 	return host.machine.mounts.some((mount) => mount.name === selectedMount)

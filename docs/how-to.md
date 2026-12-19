@@ -181,6 +181,100 @@ Pupa 把账号、会话、交付、事件、邀请和机器记录在 PostgreSQL 
 - 同一个令牌同一时间只允许一个机器程序在线。用同一个令牌启动第二个程序时，新程序会接管连接，旧程序退出，旧程序上正在运行的任务会标记为断线失败。
 - 在 **我的机器** 里撤销一台机器后，它的令牌立即失效，正在运行的机器程序会退出，尚未送出的任务不再派发。
 
+## 让 Agent 在云端沙箱里运行
+
+配置以后，团队的所有者和管理员添加 Claude Code 时，运行位置多出「云端沙箱」。每个这样的 Agent 有一台自己的 Railway 沙箱，空闲时休眠，有人 @ 它时醒来。它怎么工作见[云端沙箱里的 Agent](agents.md#云端沙箱里的-agent)。
+
+开始前要有：
+
+- 一个能用 Railway 沙箱的 Railway 账号。
+- 一个沙箱能从公网连到的 Pupa 地址。沙箱里的机器程序用 `PUPA_PUBLIC_URL` 连回服务。
+- 一个模型密钥。它可以是 Anthropic 的，也可以是兼容 Anthropic 接口的服务的，例如 DeepSeek。
+
+1. 在 Railway 新建一个只放沙箱的项目，或者在已有项目里新建一个只放沙箱的环境。原因见[Railway 令牌能碰到什么](#railway-令牌能碰到什么)。
+2. 在这个环境里新建一个项目令牌。
+3. 在运行 Pupa 服务的机器上设置下面这些环境变量。把尖括号里的内容换成实际的值：
+
+   ```sh
+   PUPA_PUBLIC_URL=https://pupa.example.com
+   PUPA_SANDBOX_RAILWAY_TOKEN=<项目令牌>
+   PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN=<模型密钥>
+   ```
+
+4. 从服务的环境里去掉 `RAILWAY_TOKEN` 和 `RAILWAY_API_TOKEN`。Railway SDK 会自己读这两个变量，服务器上的 Agent 也会继承它们，所以设了它们时服务拒绝启动。
+5. 重启服务。只设了一部分变量时，服务拒绝启动，并写出缺哪一个。
+6. 用 `scripts/sandbox-smoke.ts` 检查一遍，见[检查云端沙箱](#检查云端沙箱)。
+
+要用账号令牌或工作区令牌时，再把 `PUPA_SANDBOX_RAILWAY_ENVIRONMENT_ID` 设为放沙箱的环境的编号。不设这个变量时，Pupa 把令牌当作项目令牌。所有变量见[配置](reference.md#配置)。
+
+### 用 DeepSeek 的模型
+
+设置下面两个变量：
+
+```sh
+PUPA_SANDBOX_ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
+PUPA_SANDBOX_ANTHROPIC_AUTH_TOKEN=<DeepSeek 的 API key>
+```
+
+沙箱里的 Claude Code 拿到的是 `ANTHROPIC_BASE_URL` 和 `ANTHROPIC_AUTH_TOKEN`。`claude auth status` 这时报告已登录，所以[连接门禁](agents.md#连接门禁)能通过。添加 Agent 时选的模型编号照常传给 Claude Code，DeepSeek 自己把 `claude-*` 模型名对应到它的模型。
+
+### 沙箱里装了什么
+
+服务器用 Railway 的默认镜像加上 `socat` 包新建沙箱，也就是 `Sandbox.template().withPackages("socat")`。默认镜像里有 Node.js、Claude Code 和 bubblewrap，但是没有 `socat`。Linux 上 Claude Code 给 shell 命令设的沙箱要用 `socat` 转发网络，没有它时每次运行都以 `sandbox-unavailable` 失败。Railway 按内容缓存这个模板，所以每个环境只装一次。
+
+机器程序不在镜像里。服务器启动程序前，把自己这一版的机器程序写进沙箱。服务升级以后，下一次启动用的就是新版。
+
+### Railway 令牌能碰到什么
+
+服务器拿 `PUPA_SANDBOX_RAILWAY_TOKEN` 新建、唤醒和删除沙箱。令牌只在服务器上，不进沙箱。Agent 进程看不到以 `PUPA_` 开头的变量。
+
+项目令牌能对它所在的整个环境操作，不只是沙箱：那里的服务、服务的变量和部署它都能碰到。账号令牌和工作区令牌能碰到账号或工作区里的每个项目。能读到服务器环境变量的人都能拿到这个令牌。所以要把沙箱放进一个只放沙箱的环境。这样令牌泄露时，碰得到的只有沙箱，碰不到数据库和其他服务。
+
+### 套餐的沙箱上限
+
+每个云端沙箱 Agent 占一台沙箱，休眠时也占。Railway 套餐限制每个环境里的沙箱数量，2026 年 12 月时 Hobby 套餐是 50 台。到了上限，新建沙箱失败，服务日志里有 `step` 为 `create` 的 `sandbox.wake_failed`。
+
+Pupa 还不能删除 Agent。不再用的 Agent 也占着沙箱，直到它空闲满 `PUPA_SANDBOX_DESTROY_AFTER_IDLE_MINUTES` 分钟，Railway 删掉它。默认是 10080 分钟，也就是 7 天。要更快空出名额，就把这个值调小。
+
+### 找到漏掉的沙箱
+
+服务器拿到 Railway 新建的沙箱后，立刻记一行 `sandbox.created`，带着 `machineId` 和 `sandboxId`，然后才把它记进数据库表 `machine_sandboxes`。服务在这两步之间崩溃时，这台沙箱不在表里，以后没有人再用它。按下面的步骤找到它：
+
+1. 从服务日志里取出每一行 `sandbox.created` 的 `sandboxId`。
+2. 去掉日志里后来又出现在 `sandbox.destroyed`、`sandbox.retired` 或 `sandbox.gone` 里的 `sandboxId`。
+3. 在数据库里运行 `SELECT sandbox_id FROM machine_sandboxes WHERE sandbox_id IS NOT NULL;`。
+4. 第 2 步剩下的、第 3 步里没有的，就是漏掉的沙箱。
+
+`sandbox.destroy_failed` 里的 `sandboxId` 是服务器想删却没删掉的沙箱，也按漏掉的处理。
+
+漏掉的沙箱里没有程序在跑。它几分钟内休眠，空闲到期后被 Railway 删掉，在那之前占一个名额。要马上删掉它，在 Pupa 的代码目录里、设置了 `PUPA_SANDBOX_RAILWAY_TOKEN` 的 shell 里运行下面的命令，把 `<sandboxId>` 换成沙箱编号。用账号令牌时，同时设置 `PUPA_SANDBOX_RAILWAY_ENVIRONMENT_ID`。
+
+```sh
+node --input-type=module -e '
+import { Sandbox } from "railway";
+const token = process.env.PUPA_SANDBOX_RAILWAY_TOKEN;
+const environmentId = process.env.PUPA_SANDBOX_RAILWAY_ENVIRONMENT_ID;
+const auth = environmentId ? { token, environmentId } : { token, authType: "project-token" };
+await (await Sandbox.connect(process.argv[1], auth)).destroy();
+' <sandboxId>
+```
+
+### 检查云端沙箱
+
+`scripts/sandbox-smoke.ts` 只通过 HTTP 接口走一遍：注册一个新用户，新建交付，添加一个在云端沙箱里运行的 Claude Code Agent，模型是 `claude-haiku-5-5`。等它准备好以后，@ 它写一个文件。等它休眠以后，再 @ 一次。服务要允许新用户注册，最好用一个新的数据库。
+
+在 Pupa 的代码目录里运行：
+
+```sh
+PUPA_SANDBOX_RAILWAY_TOKEN=<项目令牌> node scripts/sandbox-smoke.ts --server https://pupa.example.com --destroy
+```
+
+- 每项检查打印一行 `PASS` 或 `FAIL`，每个阶段打印用了多少秒。有一项失败时，退出码是 1。
+- 环境里有 `PUPA_SANDBOX_RAILWAY_TOKEN` 时，它还列出这次新建的沙箱和它们在 Railway 上的状态，并检查第二次 @ 之前有一台是 `SLEEPING`。用账号令牌时，同时设置 `PUPA_SANDBOX_RAILWAY_ENVIRONMENT_ID`。
+- `--destroy` 在最后删掉这次新建的沙箱。它需要上面的令牌。
+- `--deadline <秒数>` 设总时限，默认 900 秒。程序空闲 120 秒才退出，沙箱再过 1 到 3 分钟才休眠，所以不要设得太短。
+- 它不打印令牌。
+
 ## 让多台机器协作
 
 在每台电脑上登录同一台 Pupa 服务器，或按[机器接入步骤](#在自己的电脑上运行-agent)为每台电脑签发独立令牌。不要在几台电脑间复制令牌。
