@@ -107,7 +107,7 @@ IsOnline ==
 \* sandbox machine now + sandboxWakeMs, which is always ahead.
 GraceOpen == mGraceActive \/ (mWakeable /\ ~mRevoked)
 
-\* Exact SQL WHERE predicate of store.settleDurableRun (src/server/store.ts:2520-2567)
+\* Exact SQL WHERE predicate of store.settleDurableRun (src/server/modules/runs/store.ts:782-837)
 \* epochArg = -1 represents undefined (no epoch filter).
 SettleEligible(epochArg, ifExpiredArg, reqUncancelled, reqNotReran) ==
   /\ rStatus \in {"queued", "leased", "waiting", "settling"}
@@ -143,7 +143,7 @@ ApplySettle(targetOutcome, epochArg, ifExpiredArg, reqUncancelled, reqNotReran, 
     /\ violation' = extraViol
     /\ UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, roomStatus, roomOutcome>>
 
-\* settleFailureOrAbort (src/server/modules/runs/durable-runs.ts:497-518):
+\* settleFailureOrAbort (src/server/modules/runs/durable-runs.ts:539-560):
 \* requires cancel_requested = false; if fenced by a concurrent cancel, settles as aborted.
 ApplyFailureOrAbortWithViol(targetOutcome, epochArg, ifExpiredArg, extraViol) ==
   IF SettleEligible(epochArg, ifExpiredArg, TRUE, FALSE) THEN
@@ -230,7 +230,7 @@ Init ==
   /\ violation = "none"
 
 \* ---------------------------------------------------------------------------
-\* 1. Enqueue & Outbox materialization (deliveries.ts:825-918, durable-runs.ts:524-612)
+\* 1. Enqueue & Outbox materialization (deliveries.ts:825-929, durable-runs.ts:621-770)
 \* ---------------------------------------------------------------------------
 
 EnqueueRun ==
@@ -284,7 +284,7 @@ OutboxDrainBegin ==
        sweepOrigHolder, connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
-\* Second step of drainOutboxOnce (durable-runs.ts:623-687): fenced on leaseEpoch = 0
+\* Second step of drainOutboxOnce (durable-runs.ts:679-744): fenced on leaseEpoch = 0
 OutboxDrainFinish ==
   /\ outboxState \in {"processing_revoked", "processing_waiting", "processing_offline"}
   /\ outboxState' = "done"
@@ -319,7 +319,7 @@ OutboxDrainFinish ==
      >>
 
 \* Boot adoption of an already-started machine run during grace
-\* (rooms.ts:171-217, durable-runs.ts:2563-2637)
+\* (rooms.ts:170-216, durable-runs.ts:2629-2704)
 AdoptStarted ==
   /\ outboxState = "none"
   /\ rStatus = "none"
@@ -621,7 +621,7 @@ HeartbeatApply ==
      >>
 
 \* Guarded room.append((state) => ...) after renewDurableRunLease
-\* (durable-runs.ts:2950-2969, 3853-3872): skips append if run already finished
+\* (durable-runs.ts:3013-3035, 3888-3910): skips append if run already finished
 HeartbeatAppendResumed ==
   /\ hbPhase = "alive_append_resumed"
   /\ ClearHb
@@ -643,7 +643,7 @@ HeartbeatAppendResumed ==
      >>
 
 \* ---------------------------------------------------------------------------
-\* 3. Legacy SSE protocol actions (durable-runs.ts:3645-4017)
+\* 3. Legacy SSE protocol actions (durable-runs.ts:3686-4059)
 \* ---------------------------------------------------------------------------
 
 LegacyConnect ==
@@ -775,7 +775,7 @@ LegacyTouch(c) ==
      >>
 
 \* ---------------------------------------------------------------------------
-\* 4. Pull & dispatch pipeline (durable-runs.ts:1053-1557, 2507-2703)
+\* 4. Pull & dispatch pipeline (durable-runs.ts:1697-2206, 2510-2546, 3221-3536)
 \* ---------------------------------------------------------------------------
 
 \* Pull consumer stops keeping an open long-poll (e.g. between polls while TTL elapses)
@@ -798,7 +798,7 @@ ClosePull(c) ==
        connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
-\* claimReadyMachineJobsOnce -> store.claimMachineRuns (durable-runs.ts:1784-2063, store.ts:406-526)
+\* claimReadyMachineJobsOnce -> store.claimMachineRuns (durable-runs.ts:1906-2206, store.ts:407-521)
 PullClaim(c) ==
   /\ c \in 1..nextConn
   /\ ~mRevoked
@@ -847,7 +847,7 @@ PullClaim(c) ==
      >>
 
 \* handleClaimedMachineRun -> buildMachineJobForRun -> updateDurableRunStart
-\* (durable-runs.ts:1576-1782, store.ts:527-598, full-restart.ts:4-26)
+\* (durable-runs.ts:1697-1905, store.ts:522-578, full-restart.ts:13-36)
 PullBuildStart ==
   /\ pullPhase = "claimed"
   /\ LET startOk ==
@@ -868,7 +868,7 @@ PullBuildStart ==
          /\ rStarted' = TRUE
          /\ rReranPending' = FALSE
          /\ IF ~pullWasStarted THEN
-              \* preserveGrace = false (store.ts:527-598)
+              \* preserveGrace = false (store.ts:522-578)
               /\ rGraceSet' = FALSE
               /\ rGraceExpired' = FALSE
               /\ rStaleGrace' = FALSE
@@ -876,10 +876,10 @@ PullBuildStart ==
               /\ pullPhase' = "started"
               /\ violation' = "none"
             ELSE
-              \* rerunning = TRUE -> preserveGrace = TRUE until dispatch (durable-runs.ts:1657)
+              \* rerunning = TRUE -> preserveGrace = TRUE until dispatch (durable-runs.ts:1778)
               /\ UNCHANGED <<rGraceSet, rGraceExpired, rStaleGrace, roomStatus>>
               /\ IF rFullRestarts > 0 \/ roomHasReranNote THEN
-                   \* repeated full restart -> return "restarted" (durable-runs.ts:1680-1686)
+                   \* repeated full restart -> return "restarted" (durable-runs.ts:1801-1807)
                    /\ pullPhase' = "restarted_stop"
                    /\ violation' = "none"
                  ELSE
@@ -888,7 +888,7 @@ PullBuildStart ==
          /\ UNCHANGED <<rStatus, rHolder, rLeaseSet, rLeaseExpired, rDispatched, roomOutcome,
                         pullConn, pullEpoch, pullWasStarted>>
        ELSE
-         \* Fenced fallback (durable-runs.ts:1735-1775)
+         \* Fenced fallback (durable-runs.ts:1857-1896)
          /\ pullPhase' = "none"
          /\ pullConn' = 0 /\ pullEpoch' = 0 /\ pullWasStarted' = FALSE
          /\ IF rCancelReq THEN
@@ -929,7 +929,7 @@ PullBuildStart ==
      >>
 
 \* Second step of handleClaimedMachineRun when buildMachineJobForRun returns "restarted"
-\* (durable-runs.ts:1706-1708, full-restart.ts:15-26)
+\* (durable-runs.ts:1828-1830, full-restart.ts:24-36)
 PullStopRepeatedRestart ==
   /\ pullPhase = "restarted_stop"
   /\ pullPhase' = "none"
@@ -948,7 +948,7 @@ PullStopRepeatedRestart ==
 
 \* dispatchMachineJobs -> store.markMachineRunsDispatched (both pull and legacy SSE)
 \* Atomically clears grace_since/grace_deadline and increments full_restarts (guarding full_restarts = 0).
-\* (full-restart.ts:244-272, store.ts:600-650)
+\* (full-restart.ts:244-294, store.ts:579-630)
 PullDispatch ==
   /\ pullPhase = "started"
   /\ LET dispatchOk ==
@@ -996,7 +996,7 @@ PullDispatch ==
                  /\ UNCHANGED <<roomHasReranNote, roomStatus, notePhase, noteConn, noteEpoch, fullRestarts>>
             /\ UNCHANGED <<rStatus, rHolder, rStarted, rReranPending, roomOutcome>>
           ELSE
-            \* Fenced at markMachineRunsDispatched (full-restart.ts:255-272)
+            \* Fenced at markMachineRunsDispatched (full-restart.ts:269-293)
             /\ IF pullWasStarted /\ rStatus = "leased" /\ rHolder = pullConn /\ rEpoch = pullEpoch /\ rFullRestarts > 0 /\ ~rCancelReq THEN
                  /\ ApplyFailureOrAbort("failed_disconnected", pullEpoch, "none")
                  /\ UNCHANGED <<rHolder, rGraceSet, rGraceExpired, rStarted, rDispatched, rReranPending>>
@@ -1045,7 +1045,7 @@ PullDispatch ==
 
 \* Pull HTTP request aborts after buildMachineJobForRun but before markMachineRunsDispatched:
 \* dispatchMachineJobs releases undelivered jobs via releaseUndeliveredMachineJob
-\* (full-restart.ts:68-123, 231-235)
+\* (full-restart.ts:68-129, 245-248)
 PullAbortBeforeDispatch ==
   /\ mMode = "pull"
   /\ pullPhase = "started"
@@ -1097,7 +1097,7 @@ PullAbortBeforeDispatch ==
 
 \* Pull HTTP request aborts after markMachineRunsDispatched and before noteDispatchedRestart commits:
 \* dispatchMachineJobs releases the run with undoRestart=true (restoring full_restarts=0 and grace)
-\* without appending run.resumed(reran: true) (full-restart.ts:274-283, 297-313).
+\* without appending run.resumed(reran: true) (full-restart.ts:295-305, 317-335).
 PullAbortAfterDispatch ==
   /\ mMode = "pull"
   /\ notePhase = "pull"
@@ -1139,7 +1139,7 @@ PullAbortAfterDispatch ==
 \* noteDispatchedRestart runs inside room.transaction, verifying room not finished,
 \* durable run still leased/uncancelled on (noteConn, noteEpoch), and machine still live/unstopped
 \* on noteConn before appending [run.recovering, run.resumed(reran: true)] and delivering the job
-\* (full-restart.ts:194-243, 297-317).
+\* (full-restart.ts:190-242, 306-336).
 PullNoteRestart ==
   /\ notePhase \in {"pull", "legacy"}
   /\ LET noteOk ==
@@ -1210,7 +1210,7 @@ PullNoteRestart ==
      >>
 
 \* ---------------------------------------------------------------------------
-\* 5. Disconnect & detach (durable-runs.ts:2518-2587, 2873-2941, store.ts:2731-2772)
+\* 5. Disconnect & detach (durable-runs.ts:3287-3356, 3715-3786, store.ts:944-976)
 \* ---------------------------------------------------------------------------
 
 DisconnectBegin(c) ==
@@ -1245,7 +1245,7 @@ DisconnectBegin(c) ==
      >>
 
 \* Second step of disconnectOnClientAbort / connectLegacyStream detach
-\* (durable-runs.ts:3238-3292, 3688-3746)
+\* (durable-runs.ts:3287-3356, 3715-3786)
 \* Both renewDurableRunLease calls pass expectedLeaseHolder = discConn, and room.append runs only if moved.
 DisconnectApply ==
   /\ discPhase /= "none"
@@ -1290,7 +1290,7 @@ DisconnectApply ==
      >>
 
 \* ---------------------------------------------------------------------------
-\* 6. Machine execution, steps, and result settlement (durable-runs.ts:3475-3589)
+\* 6. Machine execution, steps, and result settlement (durable-runs.ts:3537-3651)
 \* ---------------------------------------------------------------------------
 
 JobExitsOnMachine(c) ==
@@ -1311,7 +1311,7 @@ JobExitsOnMachine(c) ==
        connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
-\* recordMachineSteps (durable-runs.ts:3475-3527, store.ts:746-827)
+\* recordMachineSteps (durable-runs.ts:3537-3589, store.ts:735-781)
 RecordSteps(c) ==
   /\ c \in 1..nextConn
   /\ ~mRevoked
@@ -1352,7 +1352,7 @@ RecordSteps(c) ==
        connClaimed, dispatchCredit, fullRestarts
      >>
 
-\* First half of finishMachineRun (durable-runs.ts:3528-3569)
+\* First half of finishMachineRun (durable-runs.ts:3590-3631)
 FinishBegin(c) ==
   /\ c \in 1..nextConn
   /\ ~mRevoked
@@ -1399,7 +1399,7 @@ FinishBegin(c) ==
        connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
-\* Second half of finishMachineRun (durable-runs.ts:3570-3589)
+\* Second half of finishMachineRun (durable-runs.ts:3632-3651)
 FinishApply ==
   /\ finPhase = "settling"
   /\ LET accepted == SettleEligible(finEpoch, "none", TRUE, TRUE)
@@ -1440,7 +1440,7 @@ FinishApply ==
      >>
 
 \* ---------------------------------------------------------------------------
-\* 7. Time ticks & control sweeper reconcileOnce (durable-runs.ts:2141-2457)
+\* 7. Time ticks & control sweeper reconcileOnce (durable-runs.ts:2209-2508)
 \* ---------------------------------------------------------------------------
 
 TickLeaseTtl ==
@@ -1504,7 +1504,7 @@ TickGrace ==
        dispatchCredit, fullRestarts
      >>
 
-\* Snapshot & decision phase of reconcileOnce (durable-runs.ts:2149-2422)
+\* Snapshot & decision phase of reconcileOnce (durable-runs.ts:2217-2492)
 ReconcileBegin ==
   /\ sweepPhase = "none"
   /\ ActiveInflight < MaxInflight
@@ -1592,7 +1592,7 @@ ReconcileBegin ==
        fullRestarts
      >>
 
-\* Commit phase of reconcileOnce (durable-runs.ts:2152-2422)
+\* Commit phase of reconcileOnce (durable-runs.ts:2220-2492)
 ReconcileApply ==
   /\ sweepPhase /= "none"
   /\ sweepPhase' = "none"
@@ -1664,7 +1664,7 @@ ReconcileApply ==
             UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired>>
        /\ UNCHANGED <<mGraceActive, rHolder, rReranPending, roomStatus, roomOutcome, dispatchCredit>>
      ELSE
-       \* sweepPhase = "settling_fail" (durable-runs.ts:2388-2421)
+       \* sweepPhase = "settling_fail" (durable-runs.ts:2456-2491)
        LET staleGraceKill ==
              /\ rStaleGrace
              /\ rStatus = "settling"
@@ -1697,7 +1697,7 @@ CancelRunBegin ==
   /\ violation' = "none"
   /\ IF rStatus = "none" THEN
        \* requestDurableRunCancel returned undefined; awaits rooms.withRoom -> tombstoneDurableRunCancel
-       \* (durable-runs.ts:2658-2702, store.ts:169-215)
+       \* (durable-runs.ts:2726-2779, store.ts:170-216)
        /\ ActiveInflight < MaxInflight
        /\ cancelPhase' = "tombstone"
        /\ UNCHANGED <<rStatus, rCancelReq, roomStatus, roomOutcome>>
@@ -1727,7 +1727,7 @@ CancelRunSettle ==
        /\ UNCHANGED rCancelReq
      ELSE
        \* room.transaction -> store.tombstoneDurableRunCancel (WHERE durable_runs.status != 'finished')
-       \* (durable-runs.ts:2664-2702, store.ts:178-196)
+       \* (durable-runs.ts:2733-2769, store.ts:179-196)
        /\ violation' = "none"
        /\ IF roomStatus = "finished" \/ rStatus = "finished" THEN
             UNCHANGED <<rStatus, rCancelReq, rLeaseSet, rLeaseExpired, roomStatus, roomOutcome>>
@@ -1754,7 +1754,7 @@ CancelRunSettle ==
      >>
 
 \* DELETE /api/machines/:id -> store.revokeMachine + coordinator.revokeMachine
-\* (routes/machines.ts:153-162, durable-runs.ts:3646)
+\* (routes/machines.ts:153-162, durable-runs.ts:3652-3685)
 RevokeMachine ==
   /\ rStatus /= "finished"
   /\ ~mRevoked

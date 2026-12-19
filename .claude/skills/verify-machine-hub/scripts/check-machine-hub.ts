@@ -51,7 +51,7 @@ const skillDir = resolve(scriptDir, "..");
 const repoRoot = resolve(skillDir, "../../..");
 const specFile = join(skillDir, "DurableRunCoordinator.tla");
 
-export const syncCommit = "3ca61094dd5246294143a9743e8038169b6545ec";
+export const syncCommit = "9b0445ee6be3aa238f79de068570236583b34970";
 export const coveredPaths = [
 	"src/server/modules/runs/durable-runs.ts",
 	"src/server/full-restart.ts",
@@ -2061,7 +2061,10 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 					);
 					await flushAsync();
 					abort1.abort();
-					await flushAsync();
+					await Promise.race([discGate.reached, discPromise]);
+					if (!discGate.hit) {
+						throw new Error("aborted pull did not reach the disconnect update");
+					}
 
 					// conn2 reconnects and claims surviving run at epoch1 -> status="leased", leaseHolder=conn2
 					await coordinator.heartbeatMachine(machineId, {
@@ -2128,7 +2131,10 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 						{ kind: "sweep", preGate: sweepGate },
 						() => coordinator.reconcileOnce(),
 					);
-					await flushAsync();
+					await Promise.race([sweepGate.reached, sweepPromise]);
+					if (!sweepGate.hit) {
+						throw new Error("reconcileOnce did not reach settlement");
+					}
 
 					// Concurrently commit cancel_requested = true
 					await coordinator.cancelRun(deliveryId, runId);
@@ -2207,7 +2213,10 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 								runs: [{ runId, epoch: epoch1, phase: "alive" }],
 							}),
 					);
-					await flushAsync();
+					await Promise.race([appendGate.reached, hbPromise]);
+					if (!appendGate.hit) {
+						throw new Error("heartbeat did not reach the run.resumed append");
+					}
 
 					// Revoke machine while heartbeat waits to append run.resumed
 					await rawStore.revokeMachine(
@@ -2524,6 +2533,13 @@ const main = async () => {
 		"--",
 		...coveredPaths,
 	]);
+	if (diffSinceSync.code !== 0) {
+		process.stderr.write(
+			`Cannot diff the covered files against sync commit ${syncCommit}: ${diffSinceSync.stderr.trim()}\n` +
+				"Fetch that commit, or re-sync this skill to a commit on main, before trusting a pass.\n",
+		);
+		process.exit(2);
+	}
 	const uncommittedDiff = await runCmd("git", [
 		"diff",
 		"--name-only",
