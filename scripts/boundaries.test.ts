@@ -246,7 +246,11 @@ const foreignTables: Record<string, readonly string[]> = {
 		"users",
 	],
 	"src/server/modules/runs": ["workspace_syncs", "workspaces"],
-	"src/server/modules/sandboxes": ["durable_runs", "machines"],
+	"src/server/modules/sandboxes": [
+		"durable_runs",
+		"machines",
+		"workspace_syncs",
+	],
 	"src/server/modules/workspaces": ["durable_runs"],
 };
 

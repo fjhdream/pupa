@@ -6,6 +6,7 @@ import { at, delivery, person, stores } from "../../store-test-helpers.ts";
 import { SandboxRef, type SandboxState } from "./rows.ts";
 
 const sandboxRef = SandboxRef.parse("sbx-1");
+const wakeWindowSeconds = 30;
 
 async function sandboxMachine(t: { after(fn: () => Promise<void>): void }) {
 	const [postgres] = stores;
@@ -26,6 +27,7 @@ async function sandboxMachine(t: { after(fn: () => Promise<void>): void }) {
 			holder,
 			now: at(second),
 			leaseUntil: at(second + 10),
+			syncsAskedSince: at(second - wakeWindowSeconds),
 			limit: 10,
 		});
 	}
@@ -132,6 +134,64 @@ test("a launched sandbox is owed a wake only while it has an unfinished run, and
 	});
 	await store.settleDurableRun({ runId, updatedAt: at(7) });
 	assert.deepEqual(await claim("node-a", 8), []);
+});
+
+test("a launched sandbox is owed a wake while a sync asked of it within the wake window is unfinished", async (t) => {
+	const { store, machine, claim } = await sandboxMachine(t);
+	await claim("node-a", 2);
+	await store.settleSandbox({
+		machineId: machine.id,
+		holder: "node-a",
+		state: launched,
+	});
+	const room = delivery("room", at(1));
+	await store.insertDelivery(room);
+	const workspace = await store.insertWorkspace({
+		id: newId.workspace(),
+		deliveryId: room.id,
+		memberId: newId.member(),
+		hostKind: "machine",
+		machineId: machine.id,
+		backing: { kind: "remote-desk" },
+		syncMode: "manual",
+		createdAt: at(3),
+		updatedAt: at(3),
+	});
+	assert.deepEqual(await claim("node-a", 6), []);
+
+	const sync = await store.enqueueWorkspaceSync({
+		id: newId.workspaceSync(),
+		workspaceId: workspace.id,
+		deliveryId: room.id,
+		machineId: machine.id,
+		direction: "pull",
+		requestedBy: newId.member(),
+		createdAt: at(7),
+	});
+	const [owed] = await claim("node-a", 8);
+	assert.equal(owed?.machineId, machine.id);
+	await store.settleSandbox({
+		machineId: machine.id,
+		holder: "node-a",
+		state: launched,
+	});
+
+	assert.deepEqual(await claim("node-a", 7 + wakeWindowSeconds + 1), []);
+	const [stillOwed] = await claim("node-a", 7 + wakeWindowSeconds);
+	assert.equal(stillOwed?.machineId, machine.id);
+	await store.settleSandbox({
+		machineId: machine.id,
+		holder: "node-a",
+		state: launched,
+	});
+
+	await store.completeWorkspaceSync({
+		syncId: sync.id,
+		machineId: machine.id,
+		ok: true,
+		updatedAt: at(9),
+	});
+	assert.deepEqual(await claim("node-a", 10), []);
 });
 
 test("only the lease holder binds a sandbox, and the machine then signs in with the new token", async (t) => {

@@ -22,6 +22,7 @@ export interface SandboxStore {
 		holder: string;
 		now: string;
 		leaseUntil: string;
+		syncsAskedSince: string;
 		limit: number;
 	}): Promise<SandboxRecord[]>;
 	renewSandboxLease(lease: Lease & { leaseUntil: string }): Promise<boolean>;
@@ -57,7 +58,7 @@ export function sandboxesStoreOver({
 				],
 			);
 		},
-		claimDueSandboxes: ({ holder, now, leaseUntil, limit }) =>
+		claimDueSandboxes: ({ holder, now, leaseUntil, syncsAskedSince, limit }) =>
 			many(
 				`UPDATE machine_sandboxes s
 				SET lease_holder = $1, lease_until = $3
@@ -72,13 +73,18 @@ export function sandboxesStoreOver({
 							SELECT 1 FROM durable_runs r
 							WHERE r.machine_id = d.machine_id
 							  AND r.host_kind = 'machine' AND r.status != 'finished')
+						OR EXISTS (
+							SELECT 1 FROM workspace_syncs w
+							WHERE w.machine_id = d.machine_id
+							  AND w.status IN ('pending', 'running')
+							  AND w.created_at >= $6)
 						END
 					ORDER BY d.retry_at, d.machine_id
 					LIMIT $4
 					FOR UPDATE OF d SKIP LOCKED
 				)
 				RETURNING ${sandboxColumns}`,
-				[holder, now, leaseUntil, limit, preparingAttempts],
+				[holder, now, leaseUntil, limit, preparingAttempts, syncsAskedSince],
 				(row) => SandboxRow.parse(row),
 			),
 		renewSandboxLease: ({ machineId, holder, leaseUntil }) =>

@@ -10,6 +10,7 @@ import {
 	type AgentReadinessList,
 	OrgList,
 	paths,
+	WorkspaceSyncResponse,
 	webApi,
 } from "../../packages/contract/src/web-api.ts";
 import {
@@ -320,6 +321,33 @@ test("mentions while the sandbox sleeps wait, wake it once, and get their replie
 		).length,
 		2,
 	);
+	assert.deepEqual(oneSandbox(sandboxes).launches, ["started", "started"]);
+});
+
+test("a pull asked of a sleeping sandbox wakes it, and the sync completes", async (t) => {
+	const { pupa, ana, delivery, sandboxes } = await sandboxRoom(t, {
+		idleExitMs: 300,
+	});
+	const cloud = await addAgent(ana.client, delivery.id, "cloud", {
+		kind: "sandbox",
+	});
+	await asleep(ana.client, delivery, cloud);
+	const workspace = await pupa.store.workspaceByMember(delivery.id, cloud);
+	assert.ok(workspace);
+
+	const asked = await ana.client.post(
+		paths.syncWorkspace(delivery.id, workspace.id),
+		{ direction: "pull" },
+	);
+	assert.equal(asked.status, 202);
+	const { syncId } = WorkspaceSyncResponse.parse(await json(asked));
+	const settled = await until(
+		() => pupa.store.workspaceSync(syncId),
+		(sync) => sync?.status === "completed" || sync?.status === "failed",
+		"the sync settles",
+	);
+
+	assert.equal(settled?.status, "completed");
 	assert.deepEqual(oneSandbox(sandboxes).launches, ["started", "started"]);
 });
 

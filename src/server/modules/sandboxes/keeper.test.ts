@@ -51,6 +51,7 @@ async function world(t: TestContext) {
 			coordinator: {
 				isMachineOnline: async () => online.now,
 				machineLeaseTtlMs: 1_000,
+				sandboxWakeMs: 300_000,
 			},
 			wakeups: { onControl: () => () => {} },
 			settings: {
@@ -316,6 +317,7 @@ test("a run wakeup on the event stream wakes the sandbox without waiting for the
 		coordinator: {
 			isMachineOnline: async () => false,
 			machineLeaseTtlMs: 1_000,
+			sandboxWakeMs: 300_000,
 		},
 		wakeups: events,
 		settings: { driver, serverUrl, modelEnv, sweepMs: 600_000 },

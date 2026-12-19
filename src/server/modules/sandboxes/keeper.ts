@@ -83,7 +83,7 @@ export function createSandboxKeeper({
 	store: SandboxStore;
 	coordinator: Pick<
 		DurableRunCoordinator,
-		"isMachineOnline" | "machineLeaseTtlMs"
+		"isMachineOnline" | "machineLeaseTtlMs" | "sandboxWakeMs"
 	>;
 	wakeups: Pick<EventStream, "onControl">;
 	settings: SandboxSettings;
@@ -269,6 +269,7 @@ export function createSandboxKeeper({
 			holder,
 			now: at(),
 			leaseUntil: at(leaseMs),
+			syncsAskedSince: at(-coordinator.sandboxWakeMs),
 			limit: claimLimit,
 		});
 		await Promise.all(rows.map(wakeHeld));
