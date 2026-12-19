@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
 	failureAt,
 	type LaunchEnv,
@@ -39,21 +38,13 @@ export interface ShellSandbox {
 
 type Step = <T>(step: SandboxStep, work: () => Promise<T>) => Promise<T>;
 
-type Retry = <T>(work: () => Promise<T>) => Promise<T>;
-
 function liveOver(
 	{ ref, shell, destroy }: ShellSandbox,
-	{
-		at,
-		retryWhileWaking,
-		earlyExitMs,
-	}: { at: Step; retryWhileWaking: Retry; earlyExitMs: number },
+	{ at, earlyExitMs }: { at: Step; earlyExitMs: number },
 ): LiveSandbox {
 	async function start({ bundle, idleExitSeconds, env }: MachineLaunch) {
 		const script = launchScript(bundle.sha256, idleExitSeconds);
-		return retryWhileWaking(() =>
-			at("launch", () => shell.start(script, { env, earlyExitMs })),
-		);
+		return at("launch", () => shell.start(script, { env, earlyExitMs }));
 	}
 	async function install({ bundle }: MachineLaunch) {
 		const upload = `/tmp/pupa-bundle-${bundle.sha256}-${randomBytes(6).toString("hex")}.json`;
@@ -107,15 +98,11 @@ export function createShellDriver({
 	open,
 	codeOf = () => undefined,
 	earlyExitMs = 3_000,
-	wakingRetryDelaysMs = [1_000, 2_000, 3_000, 4_000, 5_000],
-	pause = (ms) => sleep(ms),
 }: {
 	create(): Promise<ShellSandbox>;
 	open(ref: SandboxRef): Promise<ShellSandbox | "gone">;
 	codeOf?: (error: unknown) => SandboxErrorCode | undefined;
 	earlyExitMs?: number;
-	wakingRetryDelaysMs?: readonly number[];
-	pause?: (ms: number) => Promise<unknown>;
 }): SandboxDriver {
 	async function at<T>(step: SandboxStep, work: () => Promise<T>) {
 		try {
@@ -125,20 +112,7 @@ export function createShellDriver({
 			throw new SandboxError(codeOf(error) ?? failureAt[step], step);
 		}
 	}
-	async function retryWhileWaking<T>(work: () => Promise<T>): Promise<T> {
-		for (const delayMs of wakingRetryDelaysMs) {
-			try {
-				return await work();
-			} catch (error) {
-				const unreachable =
-					error instanceof SandboxError && error.code === "network";
-				if (!unreachable) throw error;
-				await pause(delayMs);
-			}
-		}
-		return work();
-	}
-	const options = { at, retryWhileWaking, earlyExitMs };
+	const options = { at, earlyExitMs };
 	return {
 		create: async () => liveOver(await at("create", create), options),
 		open: async (ref) => {
