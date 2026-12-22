@@ -225,30 +225,35 @@ test("an open stream hears of new jobs, and of a session that replaced it elsewh
 	await stream.report();
 	await beside.report();
 	await queueRun("server");
-	// One piece of news may reach a stream twice, and in any order with others.
+	// A stop may reach a stream twice, and in any order with a job. A job that
+	// came twice would run twice.
 	function heard() {
-		const named = stream.events.map((event) => {
-			if (event.kind === "job") return `job ${event.job.runId}`;
+		const jobs = stream.events.flatMap((event) =>
+			event.kind === "job" ? [event.job.runId] : [],
+		);
+		const others = stream.events.flatMap((event) => {
+			if (event.kind === "job") return [];
 			return event.kind === "cancel" ? `cancel ${event.runId}` : event.kind;
 		});
-		return new Set([...named, ...stream.ends]);
+		return { jobs, others: new Set([...others, ...stream.ends]) };
 	}
 	const first = await queueRun(machineId);
 	await quiet();
-	const news = [`job ${first}`];
-	assert.deepEqual(heard(), new Set(news));
+	assert.deepEqual(heard(), { jobs: [first], others: new Set() });
 
 	// Another server took the stop, and this one finds it with the next job.
 	await store.requestDurableRunCancel(first, at(0));
-	news.push(`cancel ${first}`, `job ${await queueRun(machineId)}`);
+	const jobs = [first, await queueRun(machineId)];
 	await quiet();
-	assert.deepEqual(heard(), new Set(news));
+	const stop = `cancel ${first}`;
+	assert.deepEqual(heard(), { jobs, others: new Set([stop]) });
 
 	const other = await gateway.startAnother();
 	const next = await openStream(other, staged, "second");
 	const second = await queueRun(machineId);
 	await quiet();
-	assert.deepEqual(heard(), new Set([...news, "replaced", "closed"]));
+	const others = new Set([stop, "replaced", "closed"]);
+	assert.deepEqual(heard(), { jobs, others });
 	await next.report();
 	assert.equal((await next.nextJob).runId, second);
 	assert.deepEqual([beside.events, beside.ends, next.ends], [[], [], []]);
@@ -295,6 +300,66 @@ test("a stream that closes leaves the queue to the next session, which may have 
 			{ closes, story },
 		);
 	}
+});
+
+test("a job that is about to leave goes to the session that takes over", async (t) => {
+	const gateway = await openGateway(t);
+	const staged = await gateway.stage(idle);
+	const stream = await openStream(gateway, staged);
+	const runId = await gateway.queueRun(staged.machineId);
+	let next: Awaited<ReturnType<typeof openStream>> | undefined;
+	await gateScope.run(
+		{
+			afterStore: {
+				markMachineRunsDispatched: once(async () => {
+					next = await openStream(gateway, staged, "second");
+				}),
+			},
+		},
+		stream.report,
+	);
+	await gateway.quiet();
+	assert.deepEqual(stream.events, [{ kind: "replaced" }]);
+	assert.ok(next);
+	await next.report();
+	assert.equal((await next.nextJob).runId, runId);
+});
+
+test("a stream that closes while it takes an interrupted run again leaves it until its machine is given up", async (t) => {
+	const gateway = await openGateway(t);
+	const staged = await gateway.stage({
+		...running,
+		contract: streamContract,
+		status: "waiting",
+		lease: null,
+		dispatched: false,
+		rerun: true,
+		grace: 5,
+	});
+	const { runId, machineId } = staged;
+	const stream = await openStream(gateway, staged);
+	const close = once(stream.close);
+	let isClaimed = false;
+	await gateScope.run(
+		{
+			afterStore: {
+				claimMachineRuns: async () => {
+					isClaimed = true;
+				},
+			},
+			beforeWithRoom: async () => {
+				if (isClaimed) await close();
+			},
+		},
+		stream.report,
+	);
+	await gateway.quiet();
+	assert.equal(await whereabouts(gateway, machineId), "gone until 10");
+	await gateway.pass(7);
+	assert.equal((await gateway.store.durableRun(runId))?.status, "waiting");
+	const next = await openStream(gateway, staged, "second");
+	await next.report();
+	assert.equal((await next.nextJob).runId, runId);
 });
 
 test("a heartbeat tells a session that it is no longer the current one", async (t) => {
