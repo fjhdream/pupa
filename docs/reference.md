@@ -172,6 +172,13 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 
 Web 5.0 移除了机器网络身份绑定接口和相应的响应字段。升级服务后，3.x 和 4.x 页面需要刷新，旧桌面应用需要更新。Machine 2.5 只做加法：运行结果可以带 `syncError`，表示回复有效但工作区没有同步；上传 blob 的应答可以带 `stored`，表示服务已有这份内容，机器不用再传。2.4 的机器程序照常能用。
 
+Web 5.2 和 machine 2.6 让 Agent 请电脑的主人代跑一条命令，两边都只做加法：
+
+- 机器程序用 `POST /api/machine/jobs/:runId/commands` 交上请求，并用同一个编号反复问，直到应答不再是 `waiting`。`allowed` 可以运行，`refused` 不能运行，`parked` 表示这次运行不再等，请求仍然开着。请求必须带当前的租约编号，否则得到 404。领到的任务带 `ownerCommands: true` 时才可以问。成员自己的电脑、机器程序在 2.6 以上时才有这个字段，云端沙箱和服务器上的 Agent 没有。
+- 页面用 `POST /api/deliveries/:id/commands/:commandId` 答复，内容是 `{ "allowed": true }` 或 `{ "allowed": false }`。只有这台电脑的主人能答，别人得到 403。同样的答复再发一次得到 204。改口、运行已被停止，或者电脑的凭证已撤销时得到 409。
+- 每次运行最多交 20 条请求。主人十分钟没有答，这条请求就转为 `parked`，同一次运行后面的请求不再等。之后主人同意时，服务新排一次运行，它的 `run.queued` 带 `continues`，可以把那条命令原样用一次。电脑不在线时，服务先记下答复，等电脑连回来再排。
+- 时间线多了 `command.requested`、`command.parked`、`command.decided` 和 `command.claimed` 四种事件。机器交回的结果和 `run.finished` 可以带 `unpushed`，列出留在电脑上还没推送的提交。5.1 的页面会跳过这四种事件，并提示刷新。2.5 的机器程序照常能用，只是没有这个工具。
+
 页面、服务和机器程序之间的约定写在 `packages/contract/src/` 里。服务升级以后，没刷新的旧页面和没更新的机器程序还会连上来，所以约定按下面的规则变。
 
 `packages/contract/src/version.ts` 里有两个 SemVer 版本号：`contractVersion.web` 给页面，`contractVersion.machine` 给机器程序。两者分开升，机器程序的破坏性改动不会让所有页面都刷新，页面的破坏性改动也不会让成员去更新机器程序。
