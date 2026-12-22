@@ -1307,6 +1307,7 @@ interface LogSpan {
 	readonly shown: string;
 	// Only on a hidden span: what shows when the log ends inside it.
 	readonly torn?: string;
+	readonly isCut?: boolean;
 }
 
 interface LogStyle {
@@ -1423,7 +1424,9 @@ function cutOff(spans: readonly LogSpan[], end: number): LogSpan[] {
 		at += span.text.length;
 		if (text === "") continue;
 		left.push(
-			text === span.text ? span : { ...span, text, shown: span.torn ?? text },
+			text === span.text
+				? span
+				: { ...span, text, shown: span.torn ?? text, isCut: true },
 		);
 	}
 	return left;
@@ -1456,11 +1459,15 @@ function nest(node: JsonNode, levels: number): JsonNode {
 // A secret cut right after its opening quote, inside a value that is hidden
 // whole, gets a second marker: ["cookie",{"cookie":" shows
 // ["cookie","[REDACTED]"[REDACTED]. That is a known flaw and leaks nothing.
-function scrubJsonText(text: string, policy: RedactionPolicy = jsonPolicy) {
-	return scrubText(text, policy).replace(
-		/(\[REDACTED\]\\?"\]?)\[REDACTED\]/g,
-		"$1",
-	);
+// Only a log with such a cut may show it.
+function scrubJsonText(
+	spans: readonly LogSpan[],
+	policy: RedactionPolicy = jsonPolicy,
+): string {
+	const scrubbed = scrubText(textOf(spans), policy);
+	return spans.some(({ text, isCut }) => isCut && /^[[{].*"$/s.test(text))
+		? scrubbed.replace(/(\[REDACTED\]\\?"\]?)\[REDACTED\]/g, "$1")
+		: scrubbed;
 }
 
 const stringPieceArb = fc.constantFrom(
@@ -1568,9 +1575,8 @@ test("P9: JSON in a log hides exactly the sensitive values", () => {
 			(doc, gap, identityMode) => {
 				const spans = layOut(doc, { gap, encode: asIs });
 				const policy = { identityMode, maxStringChars: endless };
-				const scrubbed = scrubJsonText(textOf(spans), policy);
-				assert.equal(scrubbed, shownOf(spans));
-				JSON.parse(scrubbed);
+				assert.equal(scrubJsonText(spans, policy), shownOf(spans));
+				JSON.parse(scrubText(textOf(spans), policy));
 			},
 		),
 		pbtOptions("diagnostics/redact/p9-json-model", { runs: 2000 }),
@@ -1593,7 +1599,7 @@ test("P10: a log cut anywhere hides every sensitive value it still names", () =>
 				}
 				const spans = cutOff(layOut(doc, style, end), end);
 				assert.equal(textOf(spans), whole.slice(0, end));
-				assert.equal(scrubJsonText(textOf(spans)), shownOf(spans));
+				assert.equal(scrubJsonText(spans), shownOf(spans));
 			},
 		),
 		pbtOptions("diagnostics/redact/p10-cut-json", {
@@ -1633,7 +1639,7 @@ test("P11: nesting past the depth limit hides sensitive keys and confuses nothin
 					gap: "",
 					encode: escaped ? asJsonStringBody : asIs,
 				});
-				assert.equal(scrubJsonText(textOf(spans)), shownOf(spans));
+				assert.equal(scrubJsonText(spans), shownOf(spans));
 			},
 		),
 		pbtOptions("diagnostics/redact/p11-deep-json", { runs: 300 }),
@@ -1700,7 +1706,7 @@ test("P12: the documents on one log line do not disturb each other", () => {
 					plainText(lead),
 					...layOut(doc, { gap, encode }),
 				]);
-				assert.equal(scrubJsonText(textOf(spans)), shownOf(spans));
+				assert.equal(scrubJsonText(spans), shownOf(spans));
 			},
 		),
 		pbtOptions("diagnostics/redact/p12-json-line", {
@@ -1720,7 +1726,7 @@ test("P13: a log that starts inside JSON hides the sensitive values that follow"
 				const spans = layOut(doc, { gap, encode });
 				const opening = /^(?:[[{\s]|\\[nrt])+/;
 				assert.equal(
-					scrubJsonText(textOf(spans).replace(opening, "")),
+					scrubText(textOf(spans).replace(opening, ""), jsonPolicy),
 					shownOf(spans).replace(opening, ""),
 				);
 			},
