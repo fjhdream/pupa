@@ -1,0 +1,300 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readyReport } from "../../../../packages/contract/src/programs.ts";
+import {
+	checkRows,
+	type Gateway,
+	interrupted,
+	type Outcome,
+	openGateway,
+	pullContract,
+	running,
+	type Scene,
+	type Staged,
+	streamContract,
+	whereabouts,
+} from "../../gateway-testing.ts";
+import { at } from "../../run-queue-testing.ts";
+
+type Row = [Partial<Scene>, Outcome<string>];
+
+const finished = { status: "finished" };
+const leaseEnded = { ...finished, leaseExpiresAt: null };
+const cancelled = { story: ["cancelled"] };
+const lost = { story: ["failed: machine-disconnected", "card: timeout"] };
+const neverBack = { story: ["failed: machine-offline", "card: timeout"] };
+const revoked = { story: ["failed: machine-revoked", "card: revoked"] };
+
+const overdue: Scene = { ...running, lease: 0, seen: -1 };
+const waiting: Partial<Scene> = { status: "waiting", lease: null, grace: 5 };
+const settling: Partial<Scene> = { status: "settling", lease: null };
+const queued: Partial<Scene> = {
+	epoch: 0,
+	status: "queued",
+	lease: null,
+	started: false,
+	dispatched: false,
+};
+const away: Partial<Scene> = { connected: "none" };
+const stream: Partial<Scene> = { contract: streamContract };
+
+function waits(since: number, until: number) {
+	return {
+		run: {
+			status: "waiting",
+			leaseExpiresAt: null,
+			graceSince: since,
+			graceDeadline: until,
+		},
+		story: [`waits from ${since} to ${until}`],
+	};
+}
+
+const leases: Row[] = [
+	[{ lease: 1 }, { answer: "connected" }],
+	[{}, { answer: "connected", ...waits(-1, 9) }],
+	// The machine never got it, so the next pull may take it again.
+	[
+		{ dispatched: false },
+		{
+			answer: "connected",
+			run: { ...waits(-1, 9).run, reranPending: true },
+			story: waits(-1, 9).story,
+		},
+	],
+	[
+		{ grace: 5 },
+		{
+			answer: "connected",
+			run: { status: "waiting", leaseExpiresAt: null },
+			story: ["waits from -51 to 5"],
+		},
+	],
+	[{ connected: "second" }, { answer: "connected", ...waits(-1, 9) }],
+	[away, { answer: "gone until 9", ...waits(-1, 9) }],
+	[{ seen: -4.4 }, { answer: "connected", ...waits(-4.4, 5.6) }],
+	[{ seen: -4.5 }, { answer: "gone until 5.5", ...waits(-4.5, 5.5) }],
+	[{ seen: -10 }, { answer: "gone until 0", run: leaseEnded, ...lost }],
+	[
+		{ connected: "revoked" },
+		{ answer: "revoked", run: leaseEnded, ...revoked },
+	],
+	[{ cancelled: true }, { answer: "connected", run: leaseEnded, ...cancelled }],
+	[
+		{ ...stream, seen: -74 },
+		{ answer: "connected", run: { leaseExpiresAt: 75 } },
+	],
+	[
+		{ ...stream, seen: -75 },
+		{ answer: "gone until -65", run: leaseEnded, ...lost },
+	],
+	[
+		{ ...stream, connected: "second", dispatched: false },
+		{ answer: "connected", ...waits(-1, 9) },
+	],
+	[{ host: "server", lease: 1 }, { answer: "connected" }],
+	[
+		{ host: "server" },
+		{
+			answer: "connected",
+			run: leaseEnded,
+			story: ["failed: server-restarted"],
+		},
+	],
+];
+
+const graces: Row[] = [
+	[{ ...waiting, grace: 1 }, { answer: "connected" }],
+	[
+		{ ...waiting, grace: 0 },
+		{ answer: "connected", run: finished, ...lost },
+	],
+	[
+		{ ...waiting, started: false, dispatched: false, grace: 0 },
+		{ answer: "connected", run: finished, ...neverBack },
+	],
+	[
+		{ ...waiting, cancelled: true },
+		{ answer: "connected", run: finished, ...cancelled },
+	],
+	[
+		{ ...waiting, ...away, grace: 0, machineGrace: 0 },
+		{ answer: "gone", run: finished, ...lost },
+	],
+	[
+		{ ...waiting, ...away, grace: 0, machineGrace: 1 },
+		{ answer: "gone until 1", run: finished, ...lost },
+	],
+	[{ ...settling, grace: 1 }, { answer: "connected" }],
+	[
+		{ ...settling, grace: 0 },
+		{ answer: "connected", run: finished, ...lost },
+	],
+	[settling, { answer: "connected" }],
+	[{ ...settling, lease: 1 }, { answer: "connected" }],
+	// Its result may still come while the machine can return.
+	[
+		{ ...settling, lease: 0, seen: -9 },
+		{ answer: "connected", run: { leaseExpiresAt: null, graceDeadline: 1 } },
+	],
+	[
+		{ ...settling, lease: 0, seen: -10 },
+		{ answer: "connected", run: leaseEnded, ...lost },
+	],
+	[
+		{ ...settling, cancelled: true },
+		{ answer: "connected", run: finished, ...cancelled },
+	],
+];
+
+const queue: Row[] = [
+	[queued, { answer: "connected" }],
+	[
+		{ ...queued, cancelled: true },
+		{ answer: "connected", run: finished, ...cancelled },
+	],
+	[
+		{ ...queued, ...away, seen: -1, machineGrace: 5 },
+		{
+			answer: "gone until 5",
+			run: { status: "waiting", graceSince: 0, graceDeadline: 9 },
+			story: ["waits from 0 to 9"],
+		},
+	],
+	[
+		{ ...queued, ...away, seen: -10, machineGrace: 5 },
+		{
+			answer: "gone until 5",
+			run: { status: "waiting", graceSince: 0, graceDeadline: 5 },
+			story: ["waits from 0 to 5"],
+		},
+	],
+	[
+		{ ...queued, ...away, seen: -10 },
+		{ answer: "gone", run: finished, ...neverBack },
+	],
+	[
+		{ ...queued, connected: "revoked" },
+		{ answer: "revoked", run: finished, ...revoked },
+	],
+];
+
+function sweeps(gateway: Gateway) {
+	return async ({ machineId }: Staged) => {
+		await gateway.coordinator.reconcileOnce();
+		return whereabouts(gateway, machineId);
+	};
+}
+
+test("a sweep ends or parks every run whose time is over, and no other", async (t) => {
+	const gateway = await openGateway(t);
+	const sweep = sweeps(gateway);
+	await t.test("leases", () => checkRows(gateway, overdue, leases, sweep));
+	await t.test("graces", () => checkRows(gateway, overdue, graces, sweep));
+	await t.test("queue", () => checkRows(gateway, overdue, queue, sweep));
+
+	await t.test("an open pull keeps an overdue lease", async () => {
+		const staged = await gateway.stage({ ...overdue, seen: -20 });
+		const client = new AbortController();
+		const { machineId, sessions } = staged;
+		const pull = gateway.startPull(machineId, sessions.first, client.signal);
+		await pull.waits;
+		await gateway.coordinator.reconcileOnce();
+		assert.deepEqual(await staged.changes(), {
+			run: { leaseExpiresAt: 4.5 },
+			story: [],
+		});
+		client.abort();
+		await pull.answer;
+	});
+});
+
+test("a sweep loses to a stop or a machine that comes first", async (t) => {
+	const gateway = await openGateway(t);
+	const { store, coordinator } = gateway;
+	const lateScenes: Array<Partial<Scene>> = [
+		{ seen: -10 },
+		{ ...waiting, grace: 0 },
+		{ ...settling, grace: 0 },
+		{ ...queued, ...away, seen: -10 },
+		{ host: "server" },
+	];
+	for (const scene of lateScenes) {
+		const staged = await gateway.stage({ ...overdue, ...scene });
+		await interrupted(
+			"in the room",
+			() => store.requestDurableRunCancel(staged.runId, at(0)),
+			() => coordinator.reconcileOnce(),
+		);
+		assert.deepEqual((await staged.changes()).story, ["cancelled"]);
+	}
+
+	function returns({ machineId, sessions, runId }: Staged) {
+		return coordinator.heartbeatMachine(machineId, {
+			connectionId: sessions.second,
+			register: true,
+			contractVersion: pullContract,
+			programs: readyReport(),
+			runs: [{ runId, epoch: 1, phase: "alive" }],
+		});
+	}
+	const back = { leaseHolder: "second", leaseExpiresAt: 4.5 };
+	const [parked, ended, given] = [
+		await gateway.stage(overdue),
+		await gateway.stage({ ...overdue, seen: -10 }),
+		await gateway.stage({ ...overdue, ...waiting, grace: 0 }),
+	];
+	await store.renewDurableRunLease({
+		runId: ended.runId,
+		epoch: 1,
+		leaseExpiresAt: at(5),
+		updatedAt: at(0),
+	});
+	await interrupted(
+		"renewDurableRunLease",
+		() => returns(parked),
+		() => coordinator.reconcileOnce(),
+	);
+	assert.deepEqual(await parked.changes(), { run: back, story: [] });
+	assert.deepEqual((await given.changes()).story, lost.story);
+
+	for (const scene of [{ seen: -10 }, { ...waiting, grace: 0 }]) {
+		const staged = await gateway.stage({ ...overdue, ...scene });
+		await interrupted(
+			"in the room",
+			() => returns(staged),
+			() => coordinator.reconcileOnce(),
+		);
+		const { run, story } = await staged.changes();
+		assert.equal((await store.durableRun(staged.runId))?.status, "leased");
+		assert.equal(run.leaseHolder, "second");
+		assert.ok(!story.some((line) => line.startsWith("failed")));
+	}
+});
+
+test("a mention of a machine agent queues, waits or fails by where the machine is", async (t) => {
+	const gateway = await openGateway(t);
+	const idle: Scene = { ...running, status: "finished" };
+	const rows: Row[] = [
+		[{}, { answer: "queued" }],
+		[{ ...away, seen: -1 }, { answer: "waiting, waits from 0 to 9" }],
+		[
+			{ ...away, seen: -10, machineGrace: 5 },
+			{ answer: "waiting, waits from 0 to 5" },
+		],
+		[
+			{ ...away, seen: -10 },
+			{ answer: "finished, failed: machine-offline, card: timeout" },
+		],
+		[
+			{ connected: "revoked" },
+			{ answer: "finished, failed: machine-revoked, card: revoked" },
+		],
+	];
+	await checkRows(gateway, idle, rows, async ({ machineId }) => {
+		const runId = await gateway.queueRun("machine", machineId);
+		const run = await gateway.store.durableRun(runId);
+		const story = await gateway.storyOf(runId);
+		return [run?.status, ...story].join(", ");
+	});
+});
