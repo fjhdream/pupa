@@ -15,6 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import type { RunStep } from "../../../packages/contract/src/events.ts";
 import { imageSentences } from "../../../packages/contract/src/images.ts";
 import {
 	CodexSandboxMode,
@@ -1961,6 +1962,217 @@ test("codex rejects non-image attachments defensively", async () => {
 		},
 	);
 	assert.equal(ran, false);
+});
+
+interface GrokAcpCall {
+	readonly args: readonly string[];
+	readonly env?: NodeJS.ProcessEnv;
+	readonly sent: Array<Record<string, unknown>>;
+}
+
+// Grok's side of one ACP run: it sends these messages while the prompt is
+// open, then replies "Done.".
+function grokAcp(duringPrompt: ReadonlyArray<Record<string, unknown>>) {
+	const calls: GrokAcpCall[] = [];
+	const acpSpawn: AcpSpawn = ({ args, env }) => {
+		const sent: Array<Record<string, unknown>> = [];
+		calls.push({ args, env, sent });
+		let deliver: ((message: unknown) => void) | undefined;
+		return {
+			send: (message) => {
+				sent.push(message);
+				queueMicrotask(() => {
+					if (message.method === "session/prompt") {
+						for (const step of duringPrompt) {
+							deliver?.(step);
+						}
+						deliver?.({
+							method: "session/update",
+							params: {
+								update: {
+									sessionUpdate: "agent_message_chunk",
+									content: { type: "text", text: "Done." },
+								},
+							},
+						});
+					}
+					if (message.method !== undefined) {
+						deliver?.({ id: message.id, result: { sessionId: "grok-1" } });
+					}
+				});
+			},
+			onMessage: (handler) => {
+				deliver = handler;
+			},
+			onExit: () => {},
+			close: () => {},
+		};
+	};
+	return { acpSpawn, calls };
+}
+
+const ownerToolUrl = "http://127.0.0.1:4100/mcp/run-1";
+
+test("grok gets the owner tool as an ACP server, in the same sandbox and trusted folder", async () => {
+	const grok = grokAcp([]);
+	const reply = await createCursorRunner({ acpSpawn: grok.acpSpawn })(
+		{ ...request("grok-4.7"), ownerTool: { url: ownerToolUrl } },
+		() => {},
+	);
+	assert.deepEqual(reply, { reply: "Done." });
+	const [call] = grok.calls;
+	assert.deepEqual(call?.args, [
+		"--trust",
+		"agent",
+		"--no-leader",
+		"--model",
+		"grok-4.7",
+		"stdio",
+	]);
+	assert.equal(call?.env?.GROK_SANDBOX, "workspace");
+	const session = call?.sent.find((m) => m.method === "session/new");
+	assert.deepEqual(
+		(session?.params as { mcpServers?: unknown } | undefined)?.mcpServers,
+		[{ type: "http", name: "pupa", url: ownerToolUrl, headers: [] }],
+	);
+});
+
+test("grok reaches the owner tool directly when the user has a proxy", async () => {
+	async function proxyBypass(env: NodeJS.ProcessEnv) {
+		const grok = grokAcp([]);
+		await createCursorRunner({ acpSpawn: grok.acpSpawn, env })(
+			{ ...request("grok-4.7"), ownerTool: { url: ownerToolUrl } },
+			() => {},
+		);
+		const child = grok.calls[0]?.env;
+		return [child?.NO_PROXY, child?.no_proxy];
+	}
+	assert.deepEqual(await proxyBypass({}), ["127.0.0.1", undefined]);
+	assert.deepEqual(await proxyBypass({ NO_PROXY: "corp.example" }), [
+		"corp.example,127.0.0.1",
+		undefined,
+	]);
+	assert.deepEqual(await proxyBypass({ no_proxy: "corp.example" }), [
+		undefined,
+		"corp.example,127.0.0.1",
+	]);
+});
+
+test("grok may call the owner tool unasked, and nothing else", async () => {
+	const inputs = [
+		{ variant: "UseTool", tool_name: "pupa__run_as_owner", tool_input: {} },
+		{ variant: "UseTool", tool_name: "pupa__other", tool_input: {} },
+		{ variant: "UseTool", tool_name: "other__run_as_owner", tool_input: {} },
+		{ variant: "Bash", command: "pupa__run_as_owner" },
+		{ variant: "Bash", tool_name: "pupa__run_as_owner", command: "id" },
+	];
+	const grok = grokAcp(
+		inputs.map((rawInput, index) => ({
+			id: `ask-${index}`,
+			method: "session/request_permission",
+			params: {
+				toolCall: { toolCallId: `call-${index}`, rawInput },
+				options: [
+					{ optionId: "always-allow", kind: "allow_always" },
+					{ optionId: "allow-once", kind: "allow_once" },
+					{ optionId: "reject-once", kind: "reject_once" },
+				],
+			},
+		})),
+	);
+	await createCursorRunner({ acpSpawn: grok.acpSpawn })(
+		{ ...request("grok-4.7"), ownerTool: { url: ownerToolUrl } },
+		() => {},
+	);
+	const answers = grok.calls[0]?.sent.flatMap((message) =>
+		message.method === undefined
+			? [(message.result as { outcome: { optionId: string } }).outcome.optionId]
+			: [],
+	);
+	assert.deepEqual(answers, [
+		"allow-once",
+		"reject-once",
+		"reject-once",
+		"reject-once",
+		"reject-once",
+	]);
+});
+
+test("a grok run with the owner tool shows the same steps as one without, minus grok's own steps for the tool", async () => {
+	function call(
+		toolCallId: string,
+		title: string,
+		rawInput: unknown,
+		rawOutput: unknown = {},
+	) {
+		const updates = [
+			{ sessionUpdate: "tool_call", toolCallId, title, rawInput },
+			{
+				sessionUpdate: "tool_call_update",
+				toolCallId,
+				status: "completed",
+				rawOutput,
+			},
+		];
+		return updates.map((update) => ({
+			method: "session/update",
+			params: { update },
+		}));
+	}
+	const grok = grokAcp([
+		...call("look-up", "search_tool", { query: "pupa run_as_owner", limit: 5 }),
+		...call("ask", "use_tool", {
+			tool_input: { command: "git push origin docs", reason: "Publish it." },
+			tool_name: "pupa__run_as_owner",
+		}),
+		...call("other", "use_tool", {
+			tool_name: "docs__search",
+			tool_input: {},
+		}),
+		...call("read", "read_file", { target_file: "README.md" }),
+		...call(
+			"commit",
+			"run_terminal_command",
+			{ command: "git commit -m docs", description: "Commit" },
+			{ type: "Bash", exit_code: 0 },
+		),
+		...call(
+			"push",
+			"run_terminal_command",
+			{ command: "git push origin docs", description: "Push" },
+			{ type: "Bash", exit_code: 128 },
+		),
+	]);
+	const steps: RunStep[] = [];
+	await createCursorRunner({ acpSpawn: grok.acpSpawn })(
+		{ ...request("grok-4.7"), ownerTool: { url: ownerToolUrl } },
+		(step) => steps.push(step),
+	);
+	assert.deepEqual(steps, [
+		{
+			kind: "tool",
+			callId: "other",
+			tool: "use_tool",
+			summary: '{"tool_name":"docs__search","tool_input":{}}',
+		},
+		{ kind: "tool-result", callId: "other", ok: true },
+		{ kind: "tool", callId: "read", tool: "Read", summary: "README.md" },
+		{ kind: "tool-result", callId: "read", ok: true },
+		{
+			kind: "tool",
+			callId: "commit",
+			tool: "Shell",
+			summary: "git commit -m docs",
+		},
+		{ kind: "tool-result", callId: "commit", ok: true },
+		{
+			kind: "tool",
+			callId: "push",
+			tool: "Shell",
+			summary: "git push origin docs",
+		},
+		{ kind: "tool-result", callId: "push", ok: false },
+	]);
 });
 
 test("grok routes PDF and text attachments through ACP with GROK_SANDBOX=workspace or unset when disabled", async () => {
