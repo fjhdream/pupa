@@ -8,6 +8,10 @@ import pg from "pg";
 // No test file runs for five minutes, so an older database is finished with.
 const minutes = 5;
 
+// PUPA_TEST_ADMIN_URL can also name a server that somebody else uses. Only the
+// temporary one from test-postgres.ts holds nothing but test databases.
+const temporary = "pupa-postgres-";
+
 async function connected(
 	admin: string,
 	work: (client: pg.Client) => Promise<void>,
@@ -26,11 +30,12 @@ async function dropFinished(admin: string) {
 	await connected(admin, async (client) => {
 		const { rows } = await client.query<{ datname: string }>(
 			`SELECT datname FROM pg_database
-			WHERE datname LIKE 't\\_%' AND NOT EXISTS (
+			WHERE datname ~ '^t_[0-9a-f]{16}$'
+			AND strpos(current_setting('data_directory'), $2) > 0 AND NOT EXISTS (
 				SELECT 1 FROM pg_stat_activity used WHERE used.datname = pg_database.datname
 			) AND (pg_stat_file('base/' || oid || '/PG_VERSION', true)).modification
 				< now() - $1 * interval '1 minute'`,
-			[minutes],
+			[minutes, temporary],
 		);
 		finished.push(...rows.map(({ datname }) => datname));
 	});

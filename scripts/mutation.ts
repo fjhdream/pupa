@@ -121,6 +121,10 @@ const label = values.label ?? (values.again ? "after" : "baseline");
 if (values.again && label === "baseline") {
 	throw new Error("--again reads the baseline, so it needs another --label.");
 }
+// The label names a folder that a run deletes first.
+if (!/^[\w-]+$/.test(label)) {
+	throw new Error("--label takes letters, digits, _ and -.");
+}
 const source = targets.includes(target) ? readFileSync(target, "utf8") : "";
 function dirOf(label: string) {
 	return join(out, label, basename(target, ".ts") + (values.sql ? "-sql" : ""));
@@ -199,7 +203,7 @@ async function casesOf(file: string): Promise<Covered["cases"]> {
 	const suites = /\b(?:describe|suite)\(/.test(readFileSync(file, "utf8"));
 	const names = new Set(profiles.map(({ name }) => name));
 	names.delete("");
-	const tests = suites ? 0 : names.size;
+	const tests = suites ? 1 : names.size;
 	const whole = { file, seconds, tests, files: others };
 	if (seconds <= 3 || suites) {
 		for (const { scripts } of profiles) {
@@ -624,6 +628,13 @@ async function run() {
 async function typecheck() {
 	const mutants = await mutantsOfTarget();
 	const rejected = [...uncompilable(label)];
+	const tsc = ["node_modules/typescript/lib/tsc.js", "-p", "tsconfig.json"];
+	async function compiles() {
+		return (await node(tsc, {}, true)) === 0;
+	}
+	if (!(await compiles())) {
+		throw new Error("The code does not compile before any mutation.");
+	}
 	try {
 		for (const { id, start, end, replacement } of mutants) {
 			if (!missed.has(verdictOf(label, id))) continue;
@@ -631,8 +642,7 @@ async function typecheck() {
 				target,
 				source.slice(0, start) + replacement + source.slice(end),
 			);
-			const tsc = ["node_modules/typescript/lib/tsc.js", "-p", "tsconfig.json"];
-			if ((await node(tsc, {}, true)) !== 0) rejected.push(id);
+			if (!(await compiles())) rejected.push(id);
 		}
 	} finally {
 		writeFileSync(target, source);
@@ -707,8 +717,9 @@ async function report() {
 			continue;
 		}
 		const counts = Map.groupBy(group, ({ id }) => verdictOf(label, id));
+		const measured = group.filter(({ id }) => existsSync(recordOf(label, id)));
 		console.log(
-			`${name}: ${group.length} mutants, ${[...counts].map(([verdict, { length }]) => `${length} ${verdict}`).join(", ")}`,
+			`${name}: ${group.length} mutants, ${[...counts].map(([verdict, { length }]) => `${length} ${verdict}`).join(", ")}, ${measured.length} of them run under ${label}`,
 		);
 		for (const mutant of group) {
 			const verdict = verdictOf(label, mutant.id);

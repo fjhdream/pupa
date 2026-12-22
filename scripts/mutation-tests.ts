@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { testArguments } from "./mutation-hook.ts";
 
 // Stryker names the mutant in __STRYKER_ACTIVE_MUTANT__. Without it this is
@@ -32,6 +32,7 @@ export interface TestRun {
 	// Postgres refused the mutated statement, so the failure proves nothing.
 	refused?: string;
 	flaky?: boolean;
+	failed?: string[];
 }
 
 const preload = join(import.meta.dirname, "mutation-hook.ts");
@@ -51,11 +52,11 @@ function namesOf(cases: TestCase[]) {
 
 function expectedOf(cases: TestCase[]) {
 	const whole = cases.find(({ name }) => name === undefined);
-	return whole ? (whole.tests ?? 0) : cases.length;
+	return whole ? (whole.tests ?? 1) : cases.length;
 }
 
 function runFile(file: string, cases: TestCase[]): Promise<TestRun> {
-	return new Promise((resolve, reject) => {
+	return new Promise((done, reject) => {
 		const started = performance.now();
 		const child = spawn(
 			process.execPath,
@@ -86,20 +87,27 @@ function runFile(file: string, cases: TestCase[]): Promise<TestRun> {
 		child.once("close", (code) => {
 			clearTimeout(timer);
 			const refused = code === 0 ? undefined : refusal.exec(output)?.[0];
-			const reported = output.match(/^(?:not )?ok /gm)?.length ?? 0;
-			const passed = reported < expectedOf(cases) ? "vanished" : "pass";
-			resolve({
+			// A file in which no test ran reports itself as one test that passed.
+			const reports = [...output.matchAll(/^(not )?ok \d+ - (.*)$/gm)].filter(
+				([, , name]) => name !== file && name !== resolve(file),
+			);
+			const passed = reports.length < expectedOf(cases) ? "vanished" : "pass";
+			const failed = reports.flatMap(([, not, name = ""]) =>
+				not ? [name] : [],
+			);
+			done({
 				file,
 				result: timedOut ? "timeout" : code === 0 ? passed : "fail",
 				seconds: (performance.now() - started) / 1000,
 				...(refused === undefined ? {} : { refused }),
+				...(failed.length === 0 ? {} : { failed }),
 			});
 		});
 	});
 }
 
 // Tests that start real programs and wait for real timeouts fail now and then
-// on a busy machine. Only a failure that repeats says something about a mutant.
+// on a busy machine. Only the same failure twice says something about a mutant.
 async function runTwiceIfFailing(
 	file: string,
 	cases: TestCase[],
@@ -107,6 +115,12 @@ async function runTwiceIfFailing(
 	const first = await runFile(file, cases);
 	if (first.result === "pass" || first.result === "vanished") return first;
 	const second = await runFile(file, cases);
+	if (second.result === "fail") {
+		if (first.result === "timeout") return first;
+		const { failed } = second;
+		const same = first.failed?.some((name) => failed?.includes(name)) ?? true;
+		return same ? second : { ...second, result: "pass", flaky: true };
+	}
 	return second.result === "pass" ? { ...second, flaky: true } : second;
 }
 
