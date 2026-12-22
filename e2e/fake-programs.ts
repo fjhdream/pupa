@@ -325,7 +325,10 @@ async function runOwnerPush(
 	if (url === undefined) throw new Error("Codex got no owner tool.");
 	const response = await fetch(JSON.parse(url.slice(setting.length)), {
 		method: "POST",
-		headers: { "content-type": "application/json" },
+		headers: {
+			"content-type": "application/json",
+			authorization: `Bearer ${process.env.PUPA_OWNER_TOOL_TOKEN}`,
+		},
 		body: JSON.stringify({
 			jsonrpc: "2.0",
 			id: 1,

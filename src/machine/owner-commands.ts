@@ -159,6 +159,23 @@ function readInput(
 	};
 }
 
+function scrubberOf({ workspace }: OwnerCommandRun) {
+	return workspaceScrubber([workspace.rootPath, ...workspace.redactRoots]);
+}
+
+async function environmentOf(
+	{ workspace: { rootPath, scratchDir } }: OwnerCommandRun,
+	directory: string,
+) {
+	const blocked = blockedLaunchRoots(rootPath, scratchDir);
+	return { env: await ownerEnvironment(rootPath, directory, blocked), blocked };
+}
+
+function problemOf({ signal }: OwnerCommandRun, error: unknown): string {
+	if (signal.aborted) return "The run ended.";
+	return error instanceof Error ? error.message : String(error);
+}
+
 function fromLoopback(host: string | undefined): boolean {
 	try {
 		return isLoopbackHostname(new URL(`http://${host}`).hostname);
@@ -258,16 +275,8 @@ export function createOwnerCommands({
 	}
 
 	async function ownersAnswer(run: OpenRun, command: OwnerCommand) {
-		const scrub = workspaceScrubber([
-			run.workspace.rootPath,
-			...run.workspace.redactRoots,
-		]);
 		const request: MachineCommandRequest = {
-			command: {
-				...command,
-				command: scrub(command.command),
-				reason: scrub(command.reason),
-			},
+			command: { ...command, reason: scrubberOf(run)(command.reason) },
 			...(run.epoch === undefined ? {} : { epoch: run.epoch }),
 		};
 		for (;;) {
@@ -281,20 +290,18 @@ export function createOwnerCommands({
 		run: OpenRun,
 		{ command: { id, command, cwd }, directory }: AskedCommand,
 	): Promise<ToolReply> {
-		const { rootPath, scratchDir, redactRoots } = run.workspace;
+		const { rootPath } = run.workspace;
 		// The agent may have put a link in its place while the owner was reading.
 		if (directoryInside(rootPath, cwd ?? ".") !== directory) {
 			throw new Error("The directory changed after the owner was asked.");
 		}
-		const blocked = blockedLaunchRoots(rootPath, scratchDir);
-		const env = await ownerEnvironment(directory, blocked);
+		const { env, blocked } = await environmentOf(run, directory);
 		run.signal.throwIfAborted();
-		const scrub = workspaceScrubber([rootPath, ...redactRoots]);
 		run.emit({
 			kind: "tool",
 			callId: id,
 			tool: ownerToolName,
-			summary: clipSummary(scrub(command)),
+			summary: clipSummary(command),
 		});
 		let ok = false;
 		try {
@@ -330,6 +337,14 @@ export function createOwnerCommands({
 
 	async function settle(run: OpenRun, asked: AskedCommand): Promise<ToolReply> {
 		try {
+			await environmentOf(run, asked.directory);
+		} catch (error) {
+			return {
+				text: `The command did not run, and the owner was not asked. ${problemOf(run, error)}`,
+				failed: true,
+			};
+		}
+		try {
 			const answer = await ownersAnswer(run, asked.command);
 			log.info("machine.owner_command_answered", {
 				runId: run.runId,
@@ -355,12 +370,10 @@ export function createOwnerCommands({
 				}
 			}
 		} catch (error) {
-			const why = run.signal.aborted
-				? "The run ended."
-				: error instanceof Error
-					? error.message
-					: String(error);
-			return { text: `The command did not finish. ${why}`, failed: true };
+			return {
+				text: `The command did not finish. ${problemOf(run, error)}`,
+				failed: true,
+			};
 		}
 	}
 
@@ -376,6 +389,15 @@ export function createOwnerCommands({
 			return;
 		}
 		const { command, reason, cwd } = read.asked.command;
+		// The room shows no absolute path of a workspace, and the owner has to read
+		// exactly what runs.
+		if (scrubberOf(run)(command) !== command) {
+			send({
+				text: `command: it names a workspace by its absolute path. Write the path relative to the directory the command runs in. ${inputHelp}`,
+				failed: true,
+			});
+			return;
+		}
 		const key = JSON.stringify([command, reason, cwd]);
 		let request = run.requests.get(key);
 		if (request === undefined) {
@@ -454,7 +476,12 @@ export function createOwnerCommands({
 			refuse(403);
 			return;
 		}
-		const run = runs.get(request.url ?? "");
+		const token = /^Bearer (.+)$/.exec(
+			request.headers.authorization ?? "",
+		)?.[1];
+		const run = runs.get(
+			token === undefined ? (request.url ?? "") : `/${token}`,
+		);
 		if (run === undefined) {
 			refuse(404);
 			return;

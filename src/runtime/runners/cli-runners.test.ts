@@ -64,6 +64,7 @@ const scripted = (
 		args: readonly string[];
 		cwd: string;
 		input: string;
+		env: NodeJS.ProcessEnv | undefined;
 	};
 } => {
 	const captured = {
@@ -71,10 +72,12 @@ const scripted = (
 		args: [] as readonly string[],
 		cwd: "",
 		input: "",
+		env: undefined as NodeJS.ProcessEnv | undefined,
 	};
 	return {
 		seen: captured,
-		run: async ({ command, args, cwd, input, onLine }) => {
+		run: async ({ command, args, cwd, input, env, onLine }) => {
+			captured.env = env;
 			captured.command = command;
 			captured.args = args;
 			captured.cwd = cwd;
@@ -187,14 +190,16 @@ test("codex gets the owner tool in every sandbox mode, and its calls are not sho
 			{
 				...request("gpt-6-luna"),
 				permissions: { runner: "codex", askForApproval: "never", sandbox },
-				ownerTool: { url: "http://127.0.0.1:4100/run/abc" },
+				ownerTool: { url: "http://127.0.0.1:4100/secret" },
 			},
 			(step) => steps.push(step),
 		);
 		const exec = codex.seen.args.indexOf("exec");
 		assert.deepEqual(codex.seen.args.slice(2, exec), [
 			"-c",
-			'mcp_servers.pupa.url="http://127.0.0.1:4100/run/abc"',
+			'mcp_servers.pupa.url="http://127.0.0.1:4100/"',
+			"-c",
+			'mcp_servers.pupa.bearer_token_env_var="PUPA_OWNER_TOOL_TOKEN"',
 			"-c",
 			"mcp_servers.pupa.tool_timeout_sec=3600",
 			"-c",
@@ -206,6 +211,8 @@ test("codex gets the owner tool in every sandbox mode, and its calls are not sho
 			"-c",
 			"features.apps=false",
 		]);
+		assert.equal(codex.seen.args.join(" ").includes("secret"), false);
+		assert.equal(codex.seen.env?.PUPA_OWNER_TOOL_TOKEN, "secret");
 		assert.equal(
 			codex.seen.args[codex.seen.args.indexOf("--sandbox") + 1],
 			sandbox,

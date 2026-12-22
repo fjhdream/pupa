@@ -199,11 +199,21 @@ export const createCodexTranscript = () => {
 	};
 };
 
+// Every program on this computer can read a command line, and whoever has the
+// token can ask in the agent's name.
+const ownerToolTokenEnv = "PUPA_OWNER_TOOL_TOKEN";
+
+function ownerToolEnv({ url }: OwnerTool): NodeJS.ProcessEnv {
+	return { [ownerToolTokenEnv]: new URL(url).pathname.slice(1) };
+}
+
 function ownerToolConfig({ url }: OwnerTool): string[] {
 	const server = `mcp_servers.${ownerToolServer}`;
 	return [
 		"-c",
-		`${server}.url=${JSON.stringify(url)}`,
+		`${server}.url=${JSON.stringify(new URL("/", url).href)}`,
+		"-c",
+		`${server}.bearer_token_env_var="${ownerToolTokenEnv}"`,
 		"-c",
 		`${server}.tool_timeout_sec=${ownerToolTimeoutMs / 1_000}`,
 		"-c",
@@ -294,7 +304,13 @@ export const createCodexRunner =
 				cwd: request.workspace.rootPath,
 				input: taskText(request),
 				signal: request.signal,
-				env: launch?.env,
+				env:
+					request.ownerTool === undefined
+						? launch?.env
+						: {
+								...(launch?.env ?? env ?? process.env),
+								...ownerToolEnv(request.ownerTool),
+							},
 				blocked: launch?.blocked,
 				childrenDir,
 				onLine: (line) => {

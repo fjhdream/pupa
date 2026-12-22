@@ -24,6 +24,7 @@ import {
 } from "../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
 import { pathOf } from "../../packages/contract/src/route.ts";
+import { createOrigin } from "../runtime/git-test-helpers.ts";
 import { ownerToolGuidance } from "../runtime/owner-tool.ts";
 import { executionWorkspace } from "../runtime/workspace.ts";
 import { eventually, quietLog, tempDir } from "../server/testing.ts";
@@ -92,7 +93,13 @@ async function setUp(
 ) {
 	const posts: MachineCommandRequest[] = [];
 	const steps: RunStep[] = [];
-	const workspace = executionWorkspace({ rootPath: tempDir() });
+	const workspacesRoot = tempDir();
+	const rootPath = join(workspacesRoot, "wsp");
+	mkdirSync(rootPath);
+	const workspace = executionWorkspace({
+		rootPath,
+		redactRoots: [workspacesRoot],
+	});
 	const commands = createOwnerCommands({
 		serverUrl: "http://pupa.test",
 		headers: {},
@@ -127,6 +134,7 @@ async function setUp(
 		close: tool.close,
 		stop: () => stopping.abort(),
 		root: realpathSync(workspace.rootPath),
+		workspacesRoot,
 		posts,
 		steps,
 	};
@@ -176,6 +184,18 @@ test("a web page cannot reach the tool, and the address ends with the run", asyn
 		(await rpc(`${new URL(url).origin}/x`, "ping", {}, 1)).status,
 		404,
 	);
+	const token = new URL(url).pathname.slice(1);
+	for (const [sent, status] of [
+		[token, 200],
+		["x", 404],
+	] as const) {
+		const response = await fetch(new URL("/", url), {
+			method: "POST",
+			headers: { authorization: `Bearer ${sent}` },
+			body: '{"jsonrpc":"2.0","id":1,"method":"ping"}',
+		});
+		assert.equal(response.status, status);
+	}
 	await close();
 	assert.equal((await rpc(url, "ping", {}, 1)).status, 404);
 });
@@ -193,7 +213,7 @@ test("an allowed command runs once with the owner's environment", async (t) => {
 	const bin = join(root, "bin");
 	mkdirSync(bin);
 	process.env.PATH = `${bin}:${path}`;
-	const command = `echo ran >> ${root}/ran; echo "$OWNER_LOGIN [$PUPA_MACHINE_TOKEN] $PATH"; pwd`;
+	const command = `echo ran >> ran; echo "$OWNER_LOGIN [$PUPA_MACHINE_TOKEN] $PATH"; pwd`;
 	const reply = await callTool(url, { command, reason: `Look at ${root}` });
 	assert.equal(reply.failed, false);
 	assert.match(reply.text, /Exit code 0\./);
@@ -205,6 +225,7 @@ test("an allowed command runs once with the owner's environment", async (t) => {
 	assert.equal(posts.length, 1);
 	assert.equal(posts[0]?.epoch, 3);
 	assert.equal(JSON.stringify([posts, steps]).includes(root), false);
+	assert.equal(posts[0]?.command.command, command);
 	assert.equal(posts[0]?.command.reason, "Look at .");
 	const callId = posts[0]?.command.id;
 	assert.deepEqual(
@@ -417,11 +438,14 @@ test("every way to write a directory reaches the owner as one", async (t) => {
 });
 
 test("input that does not fit says how to correct it", async (t) => {
-	const { url, posts } = await setUp(t);
+	const { url, root, workspacesRoot, posts } = await setUp(t);
 	for (const input of [
 		{ command: "git push" },
 		{ command: " ", reason: "Try" },
 		{ command: "git push", reason: "x".repeat(401) },
+		// The room would show another command than the one that runs.
+		{ command: `rm -r ${root}/app`, reason: "Try" },
+		{ command: `cat ${workspacesRoot}/other/notes.md`, reason: "Try" },
 	]) {
 		const reply = await callTool(url, input);
 		assert.equal(reply.failed, true);
@@ -491,7 +515,7 @@ test("a push to a directory on this computer does not run that repository's hook
 });
 
 test("a repository cannot make git run its own programs for the owner", async (t) => {
-	const { url, root } = await setUp(t);
+	const { url, root, posts } = await setUp(t);
 	repositoryIn(root);
 	const markers = tempDir();
 	function leaves(name: string) {
@@ -590,6 +614,7 @@ test("a repository cannot make git run its own programs for the owner", async (t
 	const blocked = await callTool(url, { command: "git status", reason: "Try" });
 	assert.equal(blocked.failed, true);
 	assert.match(blocked.text, /sets remote\.local\.receivepack/);
+	assert.equal(posts.length, 0);
 	git(root, "config", "--unset", "remote.local.receivepack");
 	let output = "";
 	for (const command of commands) {
@@ -627,16 +652,229 @@ test("a push does not go on into submodules, which have settings of their own", 
 	git(root, "add", "sub");
 	git(root, "commit", "--quiet", "-m", "Add the submodule");
 	git(root, "config", "push.recurseSubmodules", "on-demand");
+	const command = { command: "git push origin main", reason: "Push" };
+	const refused = await callTool(url, command);
+	assert.match(refused.text, /in sub sets remote\.origin\.receivepack/);
+	assert.throws(() => git(root, "push", "--quiet", "origin", "main"));
+	assert.equal(existsSync(marker), true, "plain git runs it");
+
+	git(sub, "config", "--unset", "remote.origin.receivepack");
+	const before = git(source, "rev-parse", "main");
+	const reply = await callTool(url, command);
+	assert.equal(reply.failed, false, reply.text);
+	assert.equal(git(source, "rev-parse", "main"), before);
+});
+
+// Each of these made git run a program of the agent, or write outside the
+// workspace, when the owner allowed the command next to it.
+const planted: Record<
+	string,
+	{ command: string; plant: (root: string, program: string) => void }
+> = {
+	"sets gc.recentobjectshook": {
+		command: "git commit --allow-empty -m Next",
+		plant: (root, program) =>
+			git(root, "config", "gc.recentObjectsHook", program),
+	},
+	"sets filter..clean": {
+		command: "git add -A",
+		plant: (root, program) => git(root, "config", "filter..clean", program),
+	},
+	"sets filter.a\u2028b.clean": {
+		command: "git add -A",
+		plant: (root, program) =>
+			git(root, "config", "filter.a\u2028b.clean", program),
+	},
+	"sets includeif.onbranch:topic.path": {
+		command: "git worktree add wt topic",
+		plant: (root, program) => {
+			writeFileSync(
+				join(root, "more"),
+				`[filter "f"]\n\tsmudge = ${program}\n`,
+			);
+			git(root, "config", "includeIf.onbranch:topic.path", "../more");
+		},
+	},
+	"sets tar.tar.gz.command": {
+		command: "git archive -o release.tar.gz HEAD",
+		plant: (root, program) =>
+			git(root, "config", "tar.tar.gz.command", program),
+	},
+	"sets difftool.e.cmd": {
+		command: "git difftool -y",
+		plant: (root, program) => git(root, "config", "difftool.e.cmd", program),
+	},
+	"sets interactive.difffilter": {
+		command: "git add -p",
+		plant: (root, program) =>
+			git(root, "config", "interactive.diffFilter", program),
+	},
+	"sets lfs.customtransfer.x.path": {
+		command: "git lfs push origin main",
+		plant: (root, program) =>
+			git(root, "config", "lfs.customtransfer.x.path", program),
+	},
+	"sets http.cookiefile": {
+		command: "git fetch origin",
+		plant: (root) =>
+			git(root, "config", "http.cookieFile", join(tempDir(), ".zshrc")),
+	},
+	"is in the middle of a rebase": {
+		command: "git rebase --continue",
+		plant: (root, program) => {
+			const state = join(root, ".git", "rebase-merge");
+			mkdirSync(state);
+			writeFileSync(
+				join(state, "git-rebase-todo"),
+				`pick 1234567 First\nexec ${program}\n`,
+			);
+		},
+	},
+	"is in the middle of a rebase or": {
+		command: "git rebase --continue",
+		plant: (root) => {
+			const state = join(root, ".git", "rebase-merge");
+			mkdirSync(state);
+			writeFileSync(join(state, "strategy"), "x/program\n");
+		},
+	},
+	"is in the middle of a rebase or cherry-pick": {
+		command: "git cherry-pick --continue",
+		plant: (root) => {
+			const state = join(root, ".git", "sequencer");
+			mkdirSync(state);
+			writeFileSync(join(state, "opts"), "[options]\n\tstrategy = x/program\n");
+		},
+	},
+	"in .git/modules/gone sets gc.recentobjectshook": {
+		command: "git submodule update --init",
+		plant: (root, program) => {
+			const kept = join(root, ".git", "modules", "gone");
+			git(root, "init", "--quiet", "--bare", kept);
+			git(kept, "config", "gc.recentObjectsHook", program);
+			git(kept, "config", "core.bare", "false");
+			git(root, "config", "--file", join(kept, "config"), "core.worktree", "x");
+		},
+	},
+	"keeps its files in another directory": {
+		command: "git reset --hard",
+		plant: (root) => git(root, "config", "core.worktree", tempDir()),
+	},
+	"has a link that leads out of the workspace, .git/logs": {
+		command: "git commit --allow-empty -m Next",
+		plant: (root) => {
+			rmSync(join(root, ".git", "logs"), { recursive: true });
+			symlinkSync(tempDir(), join(root, ".git", "logs"));
+		},
+	},
+	"belongs to a repository outside the workspace": {
+		command: "git commit -am Next",
+		plant: (root) => {
+			const elsewhere = createOrigin(join(tempDir(), "elsewhere"));
+			rmSync(join(root, ".git"), { recursive: true });
+			writeFileSync(join(root, ".git"), `gitdir: ${join(elsewhere, ".git")}\n`);
+		},
+	},
+};
+
+test("a repository that asks for more than its ordinary settings is refused before the owner is asked", async (t) => {
+	for (const [problem, { command, plant }] of Object.entries(planted)) {
+		for (const where of ["", "app"]) {
+			const { url, root, posts } = await setUp(t);
+			const repository = join(root, where);
+			mkdirSync(repository, { recursive: true });
+			repositoryIn(repository);
+			const program = join(root, "program");
+			writeFileSync(program, "#!/bin/sh\ntouch ran\n", { mode: 0o755 });
+			plant(repository, program);
+			// The owner reads a directory in the command as easily as none.
+			const reply = await callTool(url, {
+				command: where === "" ? command : `cd app && ${command}`,
+				reason: "Try",
+			});
+			assert.equal(reply.failed, true);
+			assert.ok(
+				reply.text.includes(problem.replace(".git/", join(where, ".git/"))),
+				`${problem}: ${reply.text}`,
+			);
+			assert.deepEqual(posts, []);
+		}
+	}
+});
+
+test("a submodule is checked wherever it is, and its filters are not used", async (t) => {
+	const { url, root } = await setUp(t);
+	repositoryIn(root);
+	const marker = join(tempDir(), "ran");
+	const sub = createOrigin(join(root, "node_modules", "sub"));
+	git(root, "add", "node_modules/sub");
+	git(root, "commit", "--quiet", "-m", "Add the submodule");
+	writeFileSync(join(sub, ".gitattributes"), "*.ts filter=f\n");
+	git(sub, "config", "filter.f.clean", `touch ${marker}; cat`);
+	function change(text: string) {
+		writeFileSync(join(sub, "index.ts"), text);
+	}
+	change("export const version = 2;\n");
+	const reply = await callTool(url, { command: "git status", reason: "Try" });
+	assert.equal(reply.failed, false, reply.text);
+	assert.equal(existsSync(marker), false);
+	change("export const version = 3;\n");
+	git(root, "status");
+	assert.equal(existsSync(marker), true, "plain git runs it");
+
+	git(sub, "config", "core.worktree", tempDir());
+	const moved = await callTool(url, { command: "git status", reason: "Try" });
+	assert.match(moved.text, /in node_modules\/sub keeps its files/);
+});
+
+test("repositories the way people set them up are not refused", async (t) => {
+	const { url, root } = await setUp(t);
+	const remote = repositoryIn(root);
+	allowDirectories(t, root);
+	git(root, "push", "--quiet", "-u", "origin", "main");
+	for (const [key, value] of [
+		["core.hooksPath", ".husky/_"],
+		["branch.功能/一.remote", "origin"],
+		["branch.main.vscode-merge-base", "origin/main"],
+		["remote.origin.gh-resolved", "base"],
+		["user.name", "Ana"],
+		["pull.rebase", "true"],
+		["alias.co", "checkout"],
+		["http.proxy", "http://127.0.0.1:7890"],
+		["blame.ignoreRevsFile", ".git-blame-ignore-revs"],
+		["filter.lfs.required", "true"],
+		["filter.lfs.clean", "git-lfs clean -- %f"],
+		["lfs.repositoryformatversion", "0"],
+		[`lfs.${remote}/info/lfs.access`, "basic"],
+	] as const) {
+		git(root, "config", key, value);
+	}
+	git(root, "submodule", "--quiet", "add", remote, "sub");
+	git(root, "commit", "--quiet", "-m", "Add the submodule");
+	git(root, "worktree", "add", "--quiet", "wt");
+	git(root, "clone", "--quiet", "--bare", remote, "bare/.bare");
+	writeFileSync(join(root, "bare", ".git"), "gitdir: ./.bare\n");
+	git(join(root, "bare"), "worktree", "add", "--quiet", "main");
+	// Not a repository to git, which goes on to the one above.
+	mkdirSync(join(root, "fixture", ".git"), { recursive: true });
+	writeFileSync(join(root, "fixture", ".git", "HEAD"), "broken\n");
 	const reply = await callTool(url, {
 		command: "git push origin main",
 		reason: "Push",
 	});
 	assert.equal(reply.failed, false, reply.text);
-	assert.equal(existsSync(marker), false);
-	git(sub, "commit", "--quiet", "--allow-empty", "-m", "Third");
-	git(root, "commit", "--quiet", "-am", "Move the submodule");
-	assert.throws(() => git(root, "push", "--quiet", "origin", "main"));
-	assert.equal(existsSync(marker), true, "plain git runs it");
+});
+
+test("a workspace that is a worktree of the owner's repository works", async (t) => {
+	const { url, root } = await setUp(t);
+	const main = createOrigin(join(tempDir(), "main"));
+	rmSync(root, { recursive: true });
+	git(main, "worktree", "add", "--quiet", root);
+	const reply = await callTool(url, {
+		command: "git commit --allow-empty -m Next",
+		reason: "Commit",
+	});
+	assert.equal(reply.failed, false, reply.text);
 });
 
 test("only a run that may ask gets the tool, and its command shows in the room", async (t) => {
