@@ -243,7 +243,7 @@ test("PBT: a machine's session, grace and requests change only for that machine 
 
 	await fc.assert(
 		fc.asyncProperty(
-			fc.array(step, { minLength: 1, maxLength: 20 }),
+			fc.array(step, { minLength: 1, maxLength: 20, size: "max" }),
 			async (steps) => {
 				const [ana, bo] = [await insertOwner(store), await insertOwner(store)];
 				const machines = await insertMachines([ana, ana, bo]);

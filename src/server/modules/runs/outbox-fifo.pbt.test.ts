@@ -499,7 +499,7 @@ const opCommands = fc.commands<Model, Real, false>(
 		fc.tuple(k("advanceClock"), clkArb).map(toCmd),
 		fc.constant(["expireLeases"] as Op).map(toCmd),
 	],
-	{ maxCommands: 32 },
+	{ maxCommands: 32, size: "max" },
 );
 
 test("PBT: multi-run per-agent FIFO, cancel finality, stale epoch fencing & reconnect (coordinator + store)", async (t: TestContext) => {
