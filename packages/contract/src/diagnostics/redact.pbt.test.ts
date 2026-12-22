@@ -2137,6 +2137,7 @@ test("P17: private keys go whole and the text around them stays", () => {
 				"",
 				"\nMIIEpAIBAAKCAQEA\n",
 				"\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\nMIIEpA==\n",
+				`\n${"MIIEpAIB".repeat(1200)}\n`,
 			),
 		})
 		.map(
@@ -2169,8 +2170,8 @@ test("P17: private keys go whole and the text around them stays", () => {
 	);
 	// A key that never ends takes only what looks like a key with it.
 	const log = "kept, ".repeat(2000);
-	const start = "-----BEGIN PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n";
-	const whole = `${start}-----END PRIVATE KEY-----`;
+	const start = "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n";
+	const whole = `${start}-----END RSA PRIVATE KEY-----`;
 	assert.equal(
 		scrubText(`${start}: ${log}${whole}`, {
 			identityMode: "strict",
@@ -2178,6 +2179,7 @@ test("P17: private keys go whole and the text around them stays", () => {
 		}),
 		`[REDACTED_PRIVATE_KEY]: ${log}[REDACTED_PRIVATE_KEY]`,
 	);
+	assert.deepEqual(findLeakedSecrets(start), ["pem_private_key_…"]);
 });
 
 test("P18: long text stays within its limit, keeps its start and says what it lost", () => {
@@ -2265,7 +2267,12 @@ test("text rules replace the secret and leave the words around it", () => {
 });
 
 test("findLeakedSecrets accepts every placeholder and nothing that resembles one", () => {
-	for (const placeholder of ["[REDACTED]", "[REDACTED_TOKEN]", "…"]) {
+	for (const placeholder of [
+		"[REDACTED]",
+		"[redacted]",
+		"[REDACTED_TOKEN]",
+		"…",
+	]) {
 		assert.deepEqual(findLeakedSecrets(`pupa_session=${placeholder}`), []);
 	}
 	for (const value of ["SECRET", "REDACTED", "x[REDACTED_"]) {
@@ -2273,4 +2280,391 @@ test("findLeakedSecrets accepts every placeholder and nothing that resembles one
 			"pupa_session=…",
 		]);
 	}
+	assert.deepEqual(findLeakedSecrets(`?key=a&page=2&token=b ${pupaToken}`), [
+		"pmt_…",
+		"query_secret_…",
+		"query_secret_…",
+	]);
+	for (const pair of ["ada:[REDACTED]", "[REDACTED]:SECRET"]) {
+		assert.deepEqual(findLeakedSecrets(`https://${pair}@db`), [
+			"url_credentials_…",
+		]);
+	}
+});
+
+interface CharRun {
+	readonly chars: string;
+	readonly min: number;
+	readonly max?: number;
+}
+
+interface TokenShape {
+	readonly parts: ReadonlyArray<string[] | CharRun>;
+	readonly shown: string;
+	readonly leak: string;
+}
+
+interface ScrubbedText {
+	readonly text: string;
+	readonly shown: string;
+	readonly leaks: string[];
+}
+
+function runArb(
+	chars: string,
+	min: number,
+	max = min + 24,
+): fc.Arbitrary<string> {
+	return fc.string({
+		unit: fc.constantFrom(...chars),
+		minLength: min,
+		maxLength: max,
+	});
+}
+
+function assertScrubbed({ text, shown, leaks }: ScrubbedText): void {
+	assert.equal(scrubText(text), shown);
+	assert.equal(scrubText(shown), shown);
+	assert.deepEqual(findLeakedSecrets(text), leaks);
+	assert.deepEqual(findLeakedSecrets(shown), []);
+}
+
+const wordChars = "aZ09-_";
+const tokenShapes: readonly TokenShape[] = [
+	...["pss", "pek", "pmt", "inv"].map((kind) => ({
+		parts: [[kind], ["_", "%5F", "%5f"], { chars: wordChars, min: 8 }],
+		shown: "[REDACTED_TOKEN]",
+		leak: `${kind}_…`,
+	})),
+	{
+		parts: [
+			["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"],
+			{ chars: wordChars, min: 10 },
+		],
+		shown: "[REDACTED_GH_TOKEN]",
+		leak: "gh_token_…",
+	},
+	// 16 characters after "sk-", and the longer prefixes count toward them.
+	...[
+		{ starts: ["sk-"], min: 16 },
+		{ starts: ["sk-ant-"], min: 12 },
+		{ starts: ["sk-proj-", "sk-live-", "sk-test-"], min: 11 },
+	].map(({ starts, min }) => ({
+		parts: [starts, { chars: wordChars, min }],
+		shown: "[REDACTED_API_KEY]",
+		leak: "api_key_…",
+	})),
+	{
+		parts: [["AKIA", "ASIA"], { chars: "AZ09", min: 16, max: 16 }],
+		shown: "[REDACTED_AWS_KEY]",
+		leak: "aws_key_…",
+	},
+	{
+		parts: [
+			["eyJ"],
+			{ chars: wordChars, min: 6 },
+			[".eyJ"],
+			{ chars: wordChars, min: 6 },
+			["."],
+			{ chars: wordChars, min: 6 },
+		],
+		shown: "[REDACTED_JWT]",
+		leak: "jwt_…",
+	},
+	{
+		parts: [
+			["tskey-"],
+			{ chars: "azAZ", min: 1, max: 24 },
+			["-"],
+			{ chars: wordChars, min: 8 },
+		],
+		shown: "[REDACTED_TS_KEY]",
+		leak: "ts_key_…",
+	},
+	{
+		parts: [
+			["nodekey:", "discokey:", "mkey:"],
+			{ chars: "09afAF", min: 64, max: 64 },
+		],
+		shown: "[REDACTED_TS_KEY]",
+		leak: "ts_key_…",
+	},
+];
+
+// A token of the shape, or one that misses it by the length of one run or by a
+// letter glued to its front.
+function tokenArb({
+	parts,
+	shown,
+	leak,
+}: TokenShape): fc.Arbitrary<ScrubbedText> {
+	function spell(misfit: number): fc.Arbitrary<string> {
+		const spelled = parts.map((part, index) => {
+			if (Array.isArray(part)) return fc.constantFrom(...part);
+			const { chars, min, max } = part;
+			const wrong = [runArb(chars, 0, min - 1)];
+			if (max !== undefined) wrong.push(runArb(chars, max + 1, max + 4));
+			return (
+				index === misfit ? fc.oneof(...wrong) : runArb(chars, min, max)
+			).map((text) => text.replace(/[-_]$/, "a"));
+		});
+		return fc.tuple(...spelled).map((texts) => texts.join(""));
+	}
+	const misfits = parts.flatMap((part, index) =>
+		Array.isArray(part) ? [] : [spell(index)],
+	);
+	return fc.oneof(
+		{
+			weight: 2,
+			arbitrary: spell(-1).map((text) => ({ text, shown, leaks: [leak] })),
+		},
+		fc
+			.oneof(
+				...misfits,
+				spell(-1).map((text) => `x${text}`),
+			)
+			.map((text) => ({ text, shown: text, leaks: [] })),
+	);
+}
+
+test("P19: a token of a known shape goes whole, and what misses the shape stays", () => {
+	fc.assert(
+		fc.property(
+			fc.oneof(...tokenShapes.map(tokenArb)),
+			fc.constantFrom("", "at ", "(", "id="),
+			fc.constantFrom("", " done", ")", ", next", "."),
+			({ text, shown, leaks }, before, after) => {
+				assertScrubbed({
+					text: before + text + after,
+					shown: before + shown + after,
+					leaks,
+				});
+			},
+		),
+		pbtOptions("diagnostics/redact/p19-token-shapes", { runs: 3000 }),
+	);
+});
+
+const equalsArb = fc.constantFrom("=", "%3D", "%3d");
+const gapsArb = fc.constantFrom("", " ", "\t", "  ");
+const wideGapArb = fc.constantFrom(" ", "\t", "  ");
+
+function textUpTo(ends: string): fc.Arbitrary<string> {
+	return fc.constantFrom("", ...[...ends].map((end) => `${end}kept`));
+}
+
+function namedSecretArb(
+	before: fc.Arbitrary<string>,
+	secret: fc.Arbitrary<string>,
+	after: fc.Arbitrary<string>,
+	leak: string,
+): fc.Arbitrary<ScrubbedText> {
+	return fc.tuple(before, secret, after).map(([start, value, end]) => ({
+		text: start + value + end,
+		shown: `${start}[REDACTED]${end}`,
+		leaks: [leak],
+	}));
+}
+
+function joined(...parts: Array<fc.Arbitrary<string>>): fc.Arbitrary<string> {
+	return fc.tuple(...parts).map((texts) => texts.join(""));
+}
+
+const queryNames =
+	"key api_key apikey token access_token accesstoken refresh_token id_token auth_token authToken secret client_secret password passwd pwd sig signature X-Amz-Signature x-amz-credential x-amz-security-token";
+const headerLineNames =
+	"Authorization proxy-authorization Cookie Set-Cookie x-api-key X-Pupa-Ctl-Token x-amz-security-token x-amz-signature x-amz-credential";
+
+const namedSecretsArb = fc.oneof(
+	namedSecretArb(
+		joined(
+			fc.constantFrom("", "at ", "a=1; "),
+			fc.constantFrom("pupa_session", "PUPA_SESSION"),
+			equalsArb,
+		),
+		runArb("aZ09-_.~+/=:", 1),
+		textUpTo(`;& "'\\<>`),
+		"pupa_session=…",
+	),
+	namedSecretArb(
+		joined(
+			fc.constantFrom("?", "/api?page=2&"),
+			fc.constantFrom(...queryNames.split(" ")),
+			equalsArb,
+		),
+		runArb("aZ09-_.~+/=:;", 1),
+		textUpTo(`&# "'\\<>`),
+		"query_secret_…",
+	),
+	namedSecretArb(
+		fc.constantFrom("/entry/", "https://pupa.example/ENTRY%2F", "/entry%2f"),
+		runArb(wordChars, 8),
+		textUpTo("/?#. "),
+		"/entry/…",
+	),
+	fc
+		.record({
+			before: fc.constantFrom("", "at ", "("),
+			scheme: fc.constantFrom("https", "postgres", "socks5h", "git+ssh", "S3"),
+			user: runArb("aZ09-_.+", 0),
+			password: runArb("aZ09:;,!=", 1),
+		})
+		.map(({ before, scheme, user, password }) => ({
+			text: `${before}${scheme}://${user}:${password}@db:1/kept`,
+			shown: `${before}${scheme}://[REDACTED]:[REDACTED]@db:1/kept`,
+			leaks: ["url_credentials_…"],
+		})),
+	fc
+		.record({
+			start: fc.constantFrom("", "kept\n", "kept: 1\r\n", "\n \t"),
+			name: fc.constantFrom(...headerLineNames.split(" ")),
+			colon: joined(gapsArb, fc.constant(":"), gapsArb),
+			value: fc.constantFrom("", "SECRET", 'a="b"; c, d: e'),
+			after: fc.constantFrom("", "\nkept", "\r\nkept: 1"),
+		})
+		.map(({ start, name, colon, value, after }) => ({
+			text: start + name + colon + value + after,
+			shown: `${start}${name}: [REDACTED]${after}`,
+			leaks: [],
+		})),
+	fc
+		.record({
+			parts: joined(
+				fc.constant("AWS4-HMAC-SHA256"),
+				wideGapArb,
+				fc.constant("Credential=ada/20261211/s3,"),
+				gapsArb,
+				fc.constant("SignedHeaders=host;x-amz-date,"),
+				gapsArb,
+				fc.constant("Signature="),
+			),
+			signature: runArb("09afAF", 16),
+			isWhole: fc.boolean(),
+		})
+		.map(({ parts, signature, isWhole }) => {
+			const text = parts + (isWhole ? signature : signature.slice(0, 15));
+			return {
+				text: `${text} kept`,
+				shown: `${isWhole ? "AWS4-HMAC-SHA256 [REDACTED]" : text} kept`,
+				leaks: isWhole ? ["aws4_auth_…"] : [],
+			};
+		}),
+);
+
+test("P20: a secret goes as far as its value reaches, whatever spells its name", () => {
+	fc.assert(
+		fc.property(namedSecretsArb, assertScrubbed),
+		pbtOptions("diagnostics/redact/p20-named-secrets", { runs: 3000 }),
+	);
+});
+
+test("P21: credentials after an auth scheme go, and ordinary words after it stay", () => {
+	const lower = "abcdefghijklmnopqrstuvwxyz";
+	const wordArb = fc.oneof(
+		runArb(lower, 6, 15),
+		runArb(lower.toUpperCase(), 6, 15),
+		runArb(lower + lower.toUpperCase(), 6, 7),
+	);
+	const credentialArb = fc.oneof(
+		runArb(lower, 16),
+		joined(runArb(lower, 5), fc.constantFrom(..."0189+/=_-")),
+		joined(fc.constant("aZ"), runArb(lower, 6)),
+	);
+	fc.assert(
+		fc.property(
+			fc.constantFrom("", "at ", "("),
+			fc.constantFrom("Bearer", "BEARER", "Basic", "digest", "Token"),
+			fc.constantFrom(" ", "\t", "  ", "%20"),
+			fc.record({
+				credential: credentialArb,
+				word: wordArb,
+				short: runArb(lower, 0, 5),
+				kind: fc.constantFrom("credential", "word", "short"),
+			}),
+			fc.constantFrom("", " kept", ", kept", ")"),
+			(before, scheme, gap, { kind, ...tokens }, after) => {
+				const text = before + scheme + gap + tokens[kind] + after;
+				// Only a credential follows "Bearer".
+				const isSecret =
+					kind === "credential" || (kind === "word" && /bearer/i.test(scheme));
+				assertScrubbed({
+					text,
+					shown: isSecret ? `${before}${scheme} [REDACTED]${after}` : text,
+					leaks: isSecret ? ["auth_scheme_…"] : [],
+				});
+			},
+		),
+		pbtOptions("diagnostics/redact/p21-auth-schemes", { runs: 1500 }),
+	);
+});
+
+test("text that only resembles a secret stays as it was", () => {
+	const texts = [
+		"sk-ant-************abcd and sk-****************abcd",
+		"pmx_abcdefgh12 gha_abcdefgh1234 AKIB0123456789ABCDEF",
+		"eyJabcdef.eyJabcdef and tskey--abcdefgh1234",
+		"/entry/abcdefg /entries/abcdefgh /entry-abcdefgh",
+		"key=kept ?monkey=kept&page=2 ?keys=kept ?token=",
+		"pupa_session: kept pupa_session=; pupa_sessions=kept",
+		"https://db:5432/a@b https://ada@db https://ada:@db",
+		"cookies: kept\nx-request-id: kept\ncontent-type: kept",
+		String.raw`{"c\\u006fokie":"kept"}`,
+	];
+	for (const text of texts) {
+		assertScrubbed({ text, shown: text, leaks: [] });
+	}
+});
+
+function percentEncode(text: string): string {
+	return Array.from(utf8Encoder.encode(text), (byte) => {
+		return `%${byte.toString(16).padStart(2, "0")}`;
+	}).join("");
+}
+
+// Three of either character put a "+" or a "/" into the base64 text.
+const fillerArb = fc.constantFrom("", "é ", "~~~", "???");
+const percentMark = "[REDACTED_URL_ENCODED_SECRET]";
+const base64Mark = "[REDACTED_BASE64_SECRET]";
+const encodings: ReadonlyArray<readonly [string, (text: string) => string]> = [
+	[percentMark, percentEncode],
+	[percentMark, (text) => percentEncode(percentEncode(text))],
+	[percentMark, (text) => `%zz,${percentEncode(text)}`],
+	[percentMark, (text) => `%5z,${percentEncode(text)}`],
+	[base64Mark, toBase64],
+	[base64Mark, toBase64Url],
+	[base64Mark, (text) => toBase64(text).replace(/=$/, "")],
+	[base64Mark, (text) => btoa(`\xff\xfe ${percentEncode(text)}`)],
+	[base64Mark, (text) => toBase64(percentEncode(text))],
+	[base64Mark, (text) => toBase64(percentEncode(percentEncode(text)))],
+];
+
+test("P22: an encoded secret goes whole, and encoded harmless text stays", () => {
+	const harmlessArb = fc
+		.constantFrom(
+			"100% done, see /docs?page=2",
+			"Basic research into tokens",
+			'{"id":"kept"}',
+		)
+		.map((raw) => ({ raw, isSecret: false }));
+	fc.assert(
+		fc.property(
+			fc.oneof(
+				{
+					weight: 3,
+					arbitrary: secretArb.map(({ raw }) => ({ raw, isSecret: true })),
+				},
+				harmlessArb,
+			),
+			fillerArb,
+			fc.constantFrom(...encodings),
+			({ raw, isSecret }, filler, [mark, encode]) => {
+				const encoded = encode(filler + raw);
+				assert.equal(
+					scrubText(`at ${encoded} , done`),
+					`at ${isSecret ? mark : encoded} , done`,
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p22-encoded-secrets", { runs: 1000 }),
+	);
 });
