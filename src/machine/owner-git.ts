@@ -54,6 +54,8 @@ const namedSettings: readonly NamedGitPair[] = [
 // Every other setting has to be one of these, or the command does not run. They
 // start no program, read no file into a commit, and write nothing outside the
 // repository. The address of a remote is the repository's own choice.
+// Not `url.<base>.insteadOf`, which sends a push to another address than the
+// one in the command.
 const ordinarySettings: readonly RegExp[] = [
 	/^core\.(abbrev|autocrlf|bare|checkstat|commentchar|compression|eol|excludesfile|attributesfile|filemode|fscache|ignorecase|logallrefupdates|longpaths|precomposeunicode|protecthfs|protectntfs|quotepath|repositoryformatversion|safecrlf|sharedrepository|sparsecheckout|sparsecheckoutcone|splitindex|symlinks|trustctime|untrackedcache|whitespace)$/,
 	// Checked on its own: it has to be the directory the repository is in.
@@ -65,13 +67,14 @@ const ordinarySettings: readonly RegExp[] = [
 	// What such a file sets is listed like the rest.
 	/^include\.path$/,
 	/^(user|author|committer)\.(name|email|signingkey|useconfigonly)$/,
-	/^(commit|tag)\.(cleanup|gpgsign|sort|status|verbose)$/,
+	// Not commit.template, which can name any file of the owner.
+	/^(commit|tag)\.(cleanup|forcesignannotated|gpgsign|sort|status|verbose)$/,
 	/^gpg\.(format|mintrustlevel|ssh\.allowedsignersfile)$/,
 	/^remote\.(pushdefault|.+\.(url|pushurl|fetch|push|mirror|prune|prunetags|tagopt|skipdefaultupdate|skipfetchall|proxy|promisor|partialclonefilter|gh-resolved))$/,
 	/^branch\..+$/,
-	/^(checkout|fetch|init|pull|push|rebase|rerere)\.(autosetupremote|autosquash|autostash|autoupdate|default|defaultbranch|defaultremote|enabled|ff|followtags|parallel|prune|prunetags|rebase|recursesubmodules|updaterefs|useforceifincludes)$/,
+	/^(checkout|fetch|init|pull|push|rebase|rerere)\.(autosetupremote|autosquash|autostash|autoupdate|default|defaultbranch|defaultremote|enabled|ff|followtags|gpgsign|missingcommitscheck|parallel|prune|prunetags|rebase|recursesubmodules|updaterefs|useforceifincludes|writecommitgraph)$/,
 	/^(advice|blame|color|column|gui|index|log|receive|status)\.[a-z.]+$/,
-	/^(feature\.(experimental|manyfiles)|format\.pretty|gc\.auto|maintenance\.(auto|strategy)|protocol\.version)$/,
+	/^(feature\.(experimental|manyfiles)|format\.pretty|gc\.auto|maintenance\.(auto|strategy)|mergetool\.(keepbackup|prompt)|protocol\.version)$/,
 	/^http\.(.+\.)?(postbuffer|proxy|version)$/,
 	/^submodule\.(active|fetchjobs|.+\.(active|branch|ignore|shallow|url))$/,
 	/^lfs\.(.+\.)?(access|batch|concurrenttransfers|fetchexclude|fetchinclude|locksverify|pushurl|repositoryformatversion|url)$/,

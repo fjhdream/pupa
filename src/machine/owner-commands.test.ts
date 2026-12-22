@@ -839,6 +839,7 @@ test("repositories the way people set them up are not refused", async (t) => {
 		["remote.origin.gh-resolved", "base"],
 		["user.name", "Ana"],
 		["pull.rebase", "true"],
+		["mergetool.keepBackup", "false"],
 		["alias.co", "checkout"],
 		["http.proxy", "http://127.0.0.1:7890"],
 		["blame.ignoreRevsFile", ".git-blame-ignore-revs"],
