@@ -667,6 +667,78 @@ test("claude maps tool progress and the reply from the CLI on PATH", async () =>
 	}
 });
 
+test("claude reaches the owner tool through a private file and leaves its steps to the machine program", async () => {
+	const root = workspace();
+	const url = "http://127.0.0.1:4871/mcp/secret-token";
+	function use(id: string, name: string, input: unknown) {
+		return JSON.stringify({
+			type: "assistant",
+			message: { content: [{ type: "tool_use", id, name, input }] },
+		});
+	}
+	function used(id: string) {
+		return JSON.stringify({
+			type: "user",
+			message: { content: [{ type: "tool_result", tool_use_id: id }] },
+		});
+	}
+	const claude = scripted([
+		use("toolu_01", "Bash", { command: "git push" }),
+		used("toolu_01"),
+		use("toolu_02", "mcp__pupa__run_as_owner", { command: "git push" }),
+		used("toolu_02"),
+		finished,
+	]);
+	const plain = scripted([finished]);
+	const steps: unknown[] = [];
+	let config: unknown;
+	let configFile = "";
+	const run: CommandRun = async (options) => {
+		configFile = options.args[options.args.indexOf("--mcp-config") + 1] ?? "";
+		config = JSON.parse(readFileSync(configFile, "utf8"));
+		const settings = JSON.parse(
+			readFileSync(
+				options.args[options.args.indexOf("--settings") + 1] ?? "",
+				"utf8",
+			),
+		);
+		assert.ok(
+			settings.sandbox.filesystem.denyRead.includes(dirname(configFile)),
+		);
+		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+		return claude.run(options);
+	};
+	const task = { ...request("claude-haiku-5-5"), workspace: ws(root) };
+	try {
+		await createClaudeCodeRunner(isolation, { run: plain.run })(task, () => {});
+		await createClaudeCodeRunner(isolation, { run })(
+			{ ...task, ownerTool: { url } },
+			(step) => steps.push(step),
+		);
+		assert.deepEqual(config, {
+			mcpServers: { pupa: { type: "http", url, timeout: 3_600_000 } },
+		});
+		assert.equal(existsSync(configFile), false);
+		assert.equal(
+			claude.seen.args.some((arg) => arg.includes("secret-token")),
+			false,
+		);
+		assert.deepEqual(withoutFiles(claude.seen.args), [
+			...withoutFiles(plain.seen.args),
+			"--mcp-config",
+			configFile,
+			"--allowedTools",
+			"mcp__pupa__run_as_owner",
+		]);
+		assert.deepEqual(steps, [
+			{ kind: "tool", callId: "toolu_01", tool: "Bash", summary: "git push" },
+			{ kind: "tool-result", callId: "toolu_01", ok: true },
+		]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("a large claude settings list stays in a file and off the command line", async () => {
 	const root = workspace();
 	const allowRead = Array.from(
