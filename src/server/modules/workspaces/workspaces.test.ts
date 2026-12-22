@@ -656,7 +656,13 @@ test("a repository in a server workspace neither syncs nor changes when the work
 
 	git(root, "init", "--quiet");
 	assert.deepEqual(await runAndList(4), ["work/notes.md"]);
-	assert.equal(readFileSync(join(root, "work", "notes.md"), "utf8"), "notes");
+	const notes = join(root, "work", "notes.md");
+	assert.equal(readFileSync(notes, "utf8"), "notes");
+
+	writeFileSync(notes, "edited while it was a repository");
+	rmSync(join(root, ".git"), { recursive: true });
+	assert.deepEqual(await runAndList(5), ["work/notes.md"]);
+	assert.equal(readFileSync(notes, "utf8"), "edited while it was a repository");
 });
 
 test("split control/worker deployment dispatches server workspace syncs to the worker instead of wiping remote desk from control node", async (t) => {

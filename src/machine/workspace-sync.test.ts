@@ -274,7 +274,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		executionWs: ws,
 		fetch: mockFetch,
 	});
-	assert.deepEqual(first, { revision: 1, downloaded: 2 });
+	assert.deepEqual(first, { revision: 1, downloaded: 2, unsent: false });
 	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v1");
 	assert.equal(
 		readFileSync(join(ws.rootPath, "nested/b.txt"), "utf8"),
@@ -289,7 +289,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		executionWs: ws,
 		fetch: mockFetch,
 	});
-	assert.deepEqual(second, { revision: 1, downloaded: 0 });
+	assert.deepEqual(second, { revision: 1, downloaded: 0, unsent: false });
 	assert.equal(downloadedBlobs.length, 2);
 
 	// Revision 2 updates a.txt and deletes nested/b.txt.
@@ -313,7 +313,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		executionWs: ws,
 		fetch: mockFetch,
 	});
-	assert.deepEqual(third, { revision: 2, downloaded: 1 });
+	assert.deepEqual(third, { revision: 2, downloaded: 1, unsent: false });
 	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v2");
 	assert.equal(existsSync(join(ws.rootPath, "nested/b.txt")), false);
 	assert.equal(existsSync(join(ws.rootPath, "nested")), false);
@@ -2842,6 +2842,7 @@ function sharedDesk() {
 			outboxPath: executionWs.outboxPath,
 			scratchDir: executionWs.scratchDir,
 			pull: () => pullRemoteDesk(input),
+			pullBeforeRun: () => pullRemoteDesk({ ...input, keepUnsent: true }),
 			push: () => pushRemoteDesk(input),
 		};
 	}
@@ -2977,8 +2978,24 @@ test("a workspace that is itself a repository keeps its files, and neither side 
 
 	assert.deepEqual(await here.push(), { revision: 1, uploaded: 0 });
 	assert.deepEqual(desk.paths(), ["notes.md"]);
+
+	// A plain directory again, with nothing new on the server.
+	await here.pullBeforeRun();
+	rmSync(join(here.rootPath, ".git"), { recursive: true });
+	await here.pullBeforeRun();
+	assert.equal(
+		readFileSync(join(here.rootPath, "notes.md"), "utf8"),
+		"edited here",
+	);
+	assert.deepEqual(await here.push(), { revision: 2, uploaded: 1 });
+
+	git(here.rootPath, "init", "--quiet");
 	desk.commit({ "plan.md": "plan" });
-	assert.deepEqual(await here.pull(), { revision: 2, downloaded: 0 });
+	assert.deepEqual(await here.pull(), {
+		revision: 3,
+		downloaded: 0,
+		unsent: true,
+	});
 	assert.equal(
 		readFileSync(join(here.rootPath, "notes.md"), "utf8"),
 		"edited here",

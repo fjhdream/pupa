@@ -232,6 +232,8 @@ const protectedDeskTopLevel = new Set([
 const SyncedManifestState = z.object({
 	revision: z.number().int().nonnegative(),
 	paths: z.array(ArtifactName),
+	// The files here may be newer than that revision.
+	unsent: z.boolean().optional(),
 });
 
 const compareStrings = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -534,12 +536,16 @@ const readSyncedManifest = (
 
 const writeSyncedManifest = (
 	executionWs: ExecutionWorkspace,
-	state: { revision: number; paths: readonly ArtifactName[] },
+	state: {
+		revision: number;
+		paths: readonly ArtifactName[];
+		unsent?: boolean;
+	},
 ) => {
 	assertSafeDirectory(executionWs.rootPath);
 	assertSafeDirectory(executionWs.scratchDir);
 	const sorted = [...new Set(state.paths)].sort(compareStrings);
-	const payload = `${JSON.stringify({ revision: state.revision, paths: sorted })}\n`;
+	const payload = `${JSON.stringify({ ...state, paths: sorted })}\n`;
 	materializeWorkspaceFile({
 		boundaryRoot: executionWs.rootPath,
 		targetRoot: executionWs.scratchDir,
@@ -548,6 +554,14 @@ const writeSyncedManifest = (
 		modePolicy: "user",
 	});
 };
+
+// Goes on the disk before the push starts, so it holds when the push fails or
+// the program ends halfway. A finished push or pull takes it off again.
+export function markDeskUnsent(executionWs: ExecutionWorkspace): void {
+	const synced = readSyncedManifest(executionWs);
+	if (synced === undefined) return;
+	writeSyncedManifest(executionWs, { ...synced, unsent: true });
+}
 
 const toManifestEntries = (
 	files: readonly LocalWorkspaceFile[],
@@ -633,6 +647,7 @@ export const pullRemoteDesk = async ({
 	token,
 	workspaceId,
 	executionWs,
+	keepUnsent = false,
 	traceId,
 	signal,
 	transport,
@@ -642,11 +657,14 @@ export const pullRemoteDesk = async ({
 	token: MachineToken;
 	workspaceId: WorkspaceId;
 	executionWs: ExecutionWorkspace;
+	// Leaves files alone that a push still has to bring to the server. Without
+	// it, the server's files replace them.
+	keepUnsent?: boolean;
 	traceId?: TraceId;
 	signal?: AbortSignal;
 	transport?: MachineTransport;
 	fetch?: typeof fetch;
-}): Promise<{ revision: number; downloaded: number }> => {
+}): Promise<{ revision: number; downloaded: number; unsent: boolean }> => {
 	const activeTraceId = traceId ?? newId.trace();
 	const resolvedTransport = resolveSyncTransport(transport, fetchImpl);
 	ensureExecutionWorkspace(executionWs);
@@ -659,10 +677,19 @@ export const pullRemoteDesk = async ({
 		signal,
 		transport: resolvedTransport,
 	});
-	// The synced state stays as it is, so the files sync again from there once
-	// this directory is no longer a repository.
+	// Nothing in a repository syncs. What changes here meanwhile still has to
+	// reach the server once this directory is no longer one.
 	if (isGitRepository(executionWs.rootPath)) {
-		return { revision: manifest.revision, downloaded: 0 };
+		markDeskUnsent(executionWs);
+		return { revision: manifest.revision, downloaded: 0, unsent: true };
+	}
+	const previous = readSyncedManifest(executionWs);
+	if (
+		keepUnsent &&
+		previous?.unsent === true &&
+		previous.revision === manifest.revision
+	) {
+		return { revision: manifest.revision, downloaded: 0, unsent: true };
 	}
 	const remoteEntries = outsideGitRepositories(
 		executionWs.rootPath,
@@ -675,7 +702,6 @@ export const pullRemoteDesk = async ({
 	// Remove obsolete tracked files and prune their empty parent directories
 	// before materializing replacements so file<->directory transitions
 	// (e.g. "foo" -> "foo/bar" and "foo/bar" -> "foo") succeed cleanly.
-	const previous = readSyncedManifest(executionWs);
 	if (previous !== undefined) {
 		for (const stalePath of previous.paths) {
 			if (
@@ -765,7 +791,7 @@ export const pullRemoteDesk = async ({
 		paths: [...remotePaths],
 	});
 
-	return { revision: manifest.revision, downloaded };
+	return { revision: manifest.revision, downloaded, unsent: false };
 };
 
 export class WorkspaceDeskNotInitializedError extends Error {
@@ -1571,6 +1597,7 @@ export const executeSyncTask = async ({
 						token,
 						workspaceId: task.workspaceId,
 						executionWs,
+						keepUnsent: task.direction === "both",
 						traceId: activeTraceId,
 						signal,
 						transport: resolvedTransport,

@@ -530,6 +530,7 @@ export const workspaceRoutes = (
 										objectStore,
 										workspace: current,
 										executionWs,
+										keepUnsent: body.direction === "both",
 										signal: syncController.signal,
 										assertActive: assertSyncClaimActive,
 									});

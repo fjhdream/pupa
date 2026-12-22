@@ -334,6 +334,8 @@ const safePathWithin = (
 const SyncedManifestState = z.object({
 	revision: z.number().int().nonnegative(),
 	paths: z.array(ArtifactName),
+	// The files here may be newer than that revision.
+	unsent: z.boolean().optional(),
 });
 
 const readSyncedManifest = (
@@ -357,7 +359,11 @@ const readSyncedManifest = (
 
 const writeSyncedManifest = (
 	executionWs: ExecutionWorkspace,
-	state: { revision: number; paths: readonly ArtifactName[] },
+	state: {
+		revision: number;
+		paths: readonly ArtifactName[];
+		unsent?: boolean;
+	},
 ) => {
 	const scratchRoot = resolve(executionWs.scratchDir);
 	try {
@@ -373,7 +379,7 @@ const writeSyncedManifest = (
 			targetRoot: scratchRoot,
 			relPath: "synced-manifest.json",
 			bytes: new TextEncoder().encode(
-				`${JSON.stringify({ revision: state.revision, paths: uniquePaths })}\n`,
+				`${JSON.stringify({ ...state, paths: uniquePaths })}\n`,
 			),
 			modePolicy: "private",
 		});
@@ -636,6 +642,7 @@ export const pullServerWorkspace = async ({
 	workspace,
 	executionWs,
 	pullDesk = true,
+	keepUnsent = false,
 	pullArtifacts = "latest",
 	signal,
 	assertActive,
@@ -645,6 +652,9 @@ export const pullServerWorkspace = async ({
 	workspace: WorkspaceRecord;
 	executionWs: ExecutionWorkspace;
 	pullDesk?: boolean;
+	// Leaves files alone that a push still has to bring to the room. Without it,
+	// the room's files replace them.
+	keepUnsent?: boolean;
 	pullArtifacts?: "latest" | readonly ArtifactId[] | false;
 	signal?: AbortSignal;
 	assertActive?: () => Promise<void>;
@@ -654,7 +664,18 @@ export const pullServerWorkspace = async ({
 		await assertActive?.();
 		ensureExecutionWorkspace(executionWs);
 
-		if (pullDesk && !isGitRepository(executionWs.rootPath)) {
+		const previous = readSyncedManifest(executionWs);
+		const keepsDesk =
+			keepUnsent &&
+			previous?.unsent === true &&
+			previous.revision === workspace.remoteRevision;
+		// Nothing in a repository syncs. What changes here meanwhile still has to
+		// reach the room once this directory is no longer one.
+		const isRepository = isGitRepository(executionWs.rootPath);
+		if (isRepository && previous !== undefined) {
+			writeSyncedManifest(executionWs, { ...previous, unsent: true });
+		}
+		if (pullDesk && !keepsDesk && !isRepository) {
 			const remoteEntries = outsideGitRepositories(
 				executionWs.rootPath,
 				workspace.manifest,
@@ -664,7 +685,6 @@ export const pullServerWorkspace = async ({
 			// Remove only obsolete previously synced paths (preserving untracked
 			// local drafts from pushDesk: false, cancelled, or failed runs) before
 			// materializing replacements.
-			const previous = readSyncedManifest(executionWs);
 			if (previous !== undefined) {
 				for (const stalePath of previous.paths) {
 					assertSyncNotAborted(signal);
@@ -894,6 +914,9 @@ export const publishOutboxAndPushServerWorkspace = async ({
 			return { published: [], workspace };
 		}
 		ensureExecutionWorkspace(executionWs);
+		if (pushRequested && previousSynced !== undefined) {
+			writeSyncedManifest(executionWs, { ...previousSynced, unsent: true });
+		}
 
 		const published: RoomArtifact[] = [];
 		if (publishOutbox) {

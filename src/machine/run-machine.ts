@@ -86,6 +86,7 @@ import {
 	type DeclaredMount,
 	executeSyncTask,
 	fetchLatestArtifacts,
+	markDeskUnsent,
 	publishOutboxArtifacts,
 	pullRemoteDesk,
 	pushRemoteDesk,
@@ -816,24 +817,26 @@ export const runMachine = async ({
 				async (): Promise<MachineResultRequest | undefined> => {
 					if (jobSignal.aborted) return undefined;
 					let beforeDesk: ReturnType<typeof scanWorkspaceFiles> | undefined;
+					let deskUnsent = false;
 					const preSyncTraceId = newId.trace();
 					try {
 						ensureExecutionWorkspace(executionWs);
 						if (job.workspace.pullBeforeRun) {
 							if (job.workspace.backing.kind === "remote-desk") {
-								await withSyncRetry(
+								({ unsent: deskUnsent } = await withSyncRetry(
 									() =>
 										pullRemoteDesk({
 											serverUrl,
 											token,
 											workspaceId: job.workspace.id,
 											executionWs,
+											keepUnsent: job.workspace.pushAfterRun,
 											traceId: preSyncTraceId,
 											signal: jobSignal,
 											transport: activeTransport,
 										}),
 									jobSignal,
-								);
+								));
 								beforeDesk = scanWorkspaceFiles(executionWs.rootPath);
 							}
 							const artifactsToStage =
@@ -1008,6 +1011,19 @@ export const runMachine = async ({
 						const postSyncTraceId = newId.trace();
 						let ranPostSync = false;
 						try {
+							let deskChanged = false;
+							if (doPushDesk) {
+								const afterScan = scanWorkspaceFilesChecked(
+									executionWs.rootPath,
+								);
+								deskChanged =
+									directive?.pushDesk === true ||
+									deskUnsent ||
+									beforeDesk === undefined ||
+									afterScan.truncated !== null ||
+									!sameLocalFiles(beforeDesk, afterScan.files);
+								if (deskChanged) markDeskUnsent(executionWs);
+							}
 							if (doPublishOutbox) {
 								ranPostSync = true;
 								const publishKeys = new Map<string, string>();
@@ -1028,37 +1044,27 @@ export const runMachine = async ({
 									jobSignal,
 								);
 							}
-							if (doPushDesk) {
-								const afterScan = scanWorkspaceFilesChecked(
-									executionWs.rootPath,
+							if (deskChanged) {
+								ranPostSync = true;
+								const storedShas = new Set<Sha256>();
+								await withSyncRetry(
+									() =>
+										pushRemoteDesk({
+											serverUrl,
+											token,
+											workspaceId: job.workspace.id,
+											executionWs,
+											runId: job.runId,
+											runEpoch: job.epoch,
+											expectedRevision: job.workspace.remoteRevision,
+											storedShas,
+											traceId: postSyncTraceId,
+											signal: jobSignal,
+											transport: activeTransport,
+										}),
+									jobSignal,
+									() => storedShas.size,
 								);
-								const deskChanged =
-									directive?.pushDesk === true ||
-									beforeDesk === undefined ||
-									afterScan.truncated !== null ||
-									!sameLocalFiles(beforeDesk, afterScan.files);
-								if (deskChanged) {
-									ranPostSync = true;
-									const storedShas = new Set<Sha256>();
-									await withSyncRetry(
-										() =>
-											pushRemoteDesk({
-												serverUrl,
-												token,
-												workspaceId: job.workspace.id,
-												executionWs,
-												runId: job.runId,
-												runEpoch: job.epoch,
-												expectedRevision: job.workspace.remoteRevision,
-												storedShas,
-												traceId: postSyncTraceId,
-												signal: jobSignal,
-												transport: activeTransport,
-											}),
-										jobSignal,
-										() => storedShas.size,
-									);
-								}
 							}
 							if (
 								directive?.pullDesk === true &&
