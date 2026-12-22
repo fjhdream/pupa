@@ -20,6 +20,7 @@ import {
 	WorkspaceSyncId,
 } from "./ids.ts";
 import { imageLimits, MessageImage } from "./images.ts";
+import { OwnerCommand } from "./owner-commands.ts";
 import {
 	AntigravityPermissions,
 	antigravityPermissionsDefault,
@@ -46,6 +47,7 @@ import {
 	Sha256,
 	SyncDirection,
 	SyncMode,
+	UnpushedWork,
 	WorkspaceBacking,
 	WorkspaceFileEntry,
 	WorkspaceManifest,
@@ -151,6 +153,9 @@ export const MachineJob = z.object({
 	images: z.array(MessageImage).max(imageLimits.maxCount).optional(),
 	historyImages: z.array(MessageImage).max(100).optional(),
 	epoch: z.int().positive().optional(),
+	// Since machine contract 2.6.0. This run may ask the computer's owner to
+	// run commands. Absent on servers that cannot take the request.
+	ownerCommands: z.boolean().optional(),
 	imageUrls: z.record(ImageId, z.string().min(1)).optional(),
 	imageHashes: z.record(ImageId, Sha256).optional(),
 });
@@ -197,6 +202,8 @@ export const MachineResultRequest = z.discriminatedUnion("kind", [
 		reply: z.string(),
 		// Why the workspace did not sync after this reply. The reply stands.
 		syncError: z.string().max(400).optional(),
+		// Since machine contract 2.6.0.
+		unpushed: UnpushedWork.optional(),
 		epoch: z.int().positive().optional(),
 	}),
 	z.object({
@@ -206,6 +213,19 @@ export const MachineResultRequest = z.discriminatedUnion("kind", [
 	}),
 ]);
 export type MachineResultRequest = z.infer<typeof MachineResultRequest>;
+
+// Since machine contract 2.6.0. The machine sends the same request, with the
+// same id, until the answer is no longer "waiting".
+export const MachineCommandRequest = z.object({
+	command: OwnerCommand,
+	epoch: z.int().positive().optional(),
+});
+export type MachineCommandRequest = z.infer<typeof MachineCommandRequest>;
+
+export const MachineCommandAnswer = z.object({
+	answer: z.enum(["waiting", "allowed", "refused", "parked"]),
+});
+export type MachineCommandAnswer = z.infer<typeof MachineCommandAnswer>;
 
 export const MachineRunReport = z.object({
 	runId: RunId,
@@ -413,6 +433,14 @@ export const machineApi = {
 		access: "machine",
 		params: z.object({ runId: RunId }),
 		body: MachineResultRequest,
+	}),
+	command: route({
+		method: "POST",
+		pattern: "/api/machine/jobs/:runId/commands",
+		access: "machine",
+		params: z.object({ runId: RunId }),
+		body: MachineCommandRequest,
+		reply: MachineCommandAnswer,
 	}),
 	jobImage: route({
 		method: "GET",

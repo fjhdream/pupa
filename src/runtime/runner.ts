@@ -11,6 +11,7 @@ import type {
 import type { AttachmentMediaType } from "../../packages/contract/src/images.ts";
 import type { RunPermissions } from "../../packages/contract/src/permissions.ts";
 import type { Thinking } from "../../packages/contract/src/thinking.ts";
+import type { OwnerTool } from "./owner-tool.ts";
 import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
 import { workspaceScrubber } from "./runners/scrub.ts";
 import type { ExecutionWorkspace } from "./workspace.ts";
@@ -69,6 +70,9 @@ export type RunRequest = {
 	permissions?: RunPermissions;
 	thinking?: Thinking;
 	images?: readonly RunImage[];
+	// Where the tool that asks this computer's owner to run a command listens.
+	// Absent when nobody can be asked.
+	ownerTool?: OwnerTool;
 };
 export type AgentRunner = (
 	request: RunRequest,

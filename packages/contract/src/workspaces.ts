@@ -14,6 +14,21 @@ export const artifactWorkspaceHeader = "x-pupa-workspace-id";
 export const artifactSummaryHeader = "x-pupa-artifact-summary";
 export const workspaceSyncFailurePrefix = "工作区同步失败：";
 
+// Git repositories stay on the computer and never sync, so commits nobody
+// pushed are work the room cannot see. `path` is relative to the agent's
+// working directory, "." for that directory itself.
+export const UnpushedWork = z
+	.array(
+		z.object({
+			path: z.string().min(1).max(400),
+			branch: z.string().min(1).max(200),
+			commits: z.number().int().positive(),
+		}),
+	)
+	.min(1)
+	.max(10);
+export type UnpushedWork = z.infer<typeof UnpushedWork>;
+
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 export type Sha256 = z.infer<typeof Sha256>;
 

@@ -478,6 +478,23 @@ export const spawnAcpProcess: AcpSpawn = ({
 	};
 };
 
+export interface AcpMcpServer {
+	readonly type: "http";
+	readonly name: string;
+	readonly url: string;
+	readonly headers: readonly [];
+}
+
+function allowPermissionOutcome(params: unknown) {
+	const parsed = PermissionParams.safeParse(params);
+	const once = parsed.success
+		? parsed.data.options?.find((option) => option.kind === "allow_once")
+		: undefined;
+	return once === undefined
+		? undefined
+		: { outcome: "selected", optionId: once.optionId };
+}
+
 export type AcpSessionOptions = {
 	program: string;
 	command: string;
@@ -489,6 +506,10 @@ export type AcpSessionOptions = {
 	childrenDir?: string;
 	sessionMeta?: Record<string, unknown>;
 	prompt: readonly AcpContentBlock[];
+	mcpServers?: readonly AcpMcpServer[];
+	// Whether this request is for a tool that is safe to call unasked. Every
+	// other request is still rejected.
+	allowsPermission?: (params: unknown) => boolean;
 	emit: (step: RunStep) => void;
 	configureSession?: (session: {
 		sessionId: string;
@@ -512,6 +533,8 @@ export const runAcpSession = async ({
 	childrenDir,
 	sessionMeta,
 	prompt,
+	mcpServers = [],
+	allowsPermission,
 	emit,
 	configureSession,
 	spawn: spawnTransport = spawnAcpProcess,
@@ -569,6 +592,18 @@ export const runAcpSession = async ({
 		const message = parsed.data;
 		if (message.method !== undefined && message.id !== undefined) {
 			if (message.method === "session/request_permission") {
+				const allowed =
+					allowsPermission?.(message.params) === true
+						? allowPermissionOutcome(message.params)
+						: undefined;
+				if (allowed !== undefined) {
+					transport.send({
+						jsonrpc: "2.0",
+						id: message.id,
+						result: { outcome: allowed },
+					});
+					return;
+				}
 				transport.send({
 					jsonrpc: "2.0",
 					id: message.id,
@@ -628,7 +663,7 @@ export const runAcpSession = async ({
 		});
 		const created = await requestRpc("session/new", {
 			cwd,
-			mcpServers: [],
+			mcpServers,
 			...(sessionMeta === undefined ? {} : { _meta: sessionMeta }),
 		});
 		const sessionId =

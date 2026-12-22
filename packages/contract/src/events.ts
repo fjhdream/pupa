@@ -9,11 +9,13 @@ import {
 	MachineId,
 	MemberId,
 	MessageId,
+	OwnerCommandId,
 	RunId,
 	UserId,
 	WorkspaceId,
 } from "./ids.ts";
 import { imageLimits, MessageImage } from "./images.ts";
+import { OwnerCommand } from "./owner-commands.ts";
 import {
 	AntigravityPermissions,
 	antigravityPermissionsDefault,
@@ -38,6 +40,7 @@ import {
 	MessageSyncOverride,
 	RoomArtifact,
 	SyncMode,
+	UnpushedWork,
 	WorkspaceBacking,
 } from "./workspaces.ts";
 
@@ -418,6 +421,9 @@ export const EventBody = z.discriminatedUnion("kind", [
 			// failing agreed check. One per failure, and a repair run never
 			// asks for another, so a red check costs at most one extra run.
 			repair: z.boolean().optional(),
+			// Since contract 5.2.0. The owner said yes after the asking run was
+			// gone. This run may claim that one command, once.
+			continues: OwnerCommandId.optional(),
 		}),
 	}),
 	z.object({ kind: z.literal("run.started"), runId: RunId }),
@@ -446,6 +452,39 @@ export const EventBody = z.discriminatedUnion("kind", [
 		kind: z.literal("run.finished"),
 		runId: RunId,
 		outcome: RunOutcome,
+		// Since contract 5.2.0. Commits the run left on the computer.
+		unpushed: UnpushedWork.optional(),
+	}),
+	z.object({
+		// Since contract 5.2.0. An agent asking the owner of its computer to
+		// run one command it may not run itself.
+		kind: z.literal("command.requested"),
+		runId: RunId,
+		// The member who owns the computer, the only one who may answer.
+		ownerId: MemberId,
+		command: OwnerCommand,
+	}),
+	z.object({
+		// Since contract 5.2.0. Nobody answered while the run stood still, so
+		// the run goes on. The request stays open.
+		kind: z.literal("command.parked"),
+		commandId: OwnerCommandId,
+	}),
+	z.object({
+		// Since contract 5.2.0. Only the owner of the computer decides.
+		kind: z.literal("command.decided"),
+		commandId: OwnerCommandId,
+		by: MemberId,
+		allowed: z.boolean(),
+	}),
+	z.object({
+		// Since contract 5.2.0. The run that continues after a late yes used
+		// that yes. `claimId` is the request it made, so a retry of the same
+		// request still reads as allowed and a second request does not.
+		kind: z.literal("command.claimed"),
+		commandId: OwnerCommandId,
+		runId: RunId,
+		claimId: OwnerCommandId,
 	}),
 	z.object({
 		kind: z.literal("context.patched"),

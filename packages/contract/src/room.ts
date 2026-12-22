@@ -16,10 +16,16 @@ import type {
 	MachineId,
 	MemberId,
 	MessageId,
+	OwnerCommandId,
 	RunId,
 	UserId,
 	WorkspaceId,
 } from "./ids.ts";
+import {
+	awaitsOwner,
+	type OwnerCommandStatus,
+	type RoomCommand,
+} from "./owner-commands.ts";
 import type { Thinking } from "./thinking.ts";
 import {
 	type AcceptanceStrategy,
@@ -27,6 +33,7 @@ import {
 	type ArtifactName,
 	type MessageSyncOverride,
 	type RoomArtifact,
+	type UnpushedWork,
 	workspaceSyncFailurePrefix,
 } from "./workspaces.ts";
 
@@ -70,6 +77,9 @@ export type Run = {
 	// an agent handed over.
 	hop?: number;
 	repair?: boolean;
+	// The late yes this run was started for.
+	continues?: OwnerCommandId;
+	unpushed?: UnpushedWork;
 };
 
 export type RoomArtifactRecord = RoomArtifact & {
@@ -180,6 +190,7 @@ export type RoomState = {
 	artifacts: ReadonlyMap<ArtifactId, RoomArtifactRecord>;
 	acceptedArtifacts: ReadonlyMap<ArtifactName, AcceptedArtifact>;
 	checks: ReadonlyMap<CheckId, RoomCheck>;
+	commands: ReadonlyMap<OwnerCommandId, RoomCommand>;
 	workspaces: ReadonlyMap<WorkspaceId, RoomWorkspaceState>;
 	editions: ReadonlyMap<EditionId, DeliveryEditionRecord>;
 	deliveryReview: DeliveryReviewState;
@@ -195,6 +206,7 @@ export const emptyRoom: RoomState = {
 	artifacts: new Map(),
 	acceptedArtifacts: new Map(),
 	checks: new Map(),
+	commands: new Map(),
 	workspaces: new Map(),
 	editions: new Map(),
 	deliveryReview: { kind: "working" },
@@ -210,6 +222,36 @@ const withRun = (
 	if (run === undefined) return runs;
 	return new Map(runs).set(runId, change(run));
 };
+
+function withCommand(
+	commands: ReadonlyMap<OwnerCommandId, RoomCommand>,
+	commandId: OwnerCommandId,
+	change: (command: RoomCommand) => RoomCommand,
+): ReadonlyMap<OwnerCommandId, RoomCommand> {
+	const command = commands.get(commandId);
+	if (command === undefined) return commands;
+	return new Map(commands).set(commandId, change(command));
+}
+
+// A run that ends can no longer wait. Its open requests stay answerable,
+// except when a person stopped the run.
+function commandsAfterRun(
+	commands: ReadonlyMap<OwnerCommandId, RoomCommand>,
+	runId: RunId,
+	outcome: RunOutcome,
+): ReadonlyMap<OwnerCommandId, RoomCommand> {
+	const status: OwnerCommandStatus =
+		outcome.kind === "cancelled" ? { kind: "withdrawn" } : { kind: "parked" };
+	return new Map(
+		[...commands].map(([id, command]) =>
+			command.runId === runId &&
+			(command.status.kind === "waiting" ||
+				(command.status.kind === "parked" && status.kind === "withdrawn"))
+				? [id, { ...command, status }]
+				: [id, command],
+		),
+	);
+}
 
 const startedAtOf = (status: RunStatus): string | null => {
 	switch (status.kind) {
@@ -373,6 +415,7 @@ export const reduceRoom = (
 			}
 			const runs = new Map(state.runs).set(event.runId, {
 				...run,
+				...(event.unpushed === undefined ? {} : { unpushed: event.unpushed }),
 				status: {
 					kind: "finished",
 					startedAt: startedAtOf(run.status),
@@ -397,8 +440,65 @@ export const reduceRoom = (
 				...next,
 				runs,
 				workspaces,
+				commands: commandsAfterRun(state.commands, event.runId, event.outcome),
 			};
 		}
+		case "command.requested": {
+			const run = state.runs.get(event.runId);
+			if (run === undefined || state.commands.has(event.command.id)) {
+				return next;
+			}
+			return {
+				...next,
+				commands: new Map(state.commands).set(event.command.id, {
+					...event.command,
+					runId: run.id,
+					agentId: run.agentId,
+					ownerId: event.ownerId,
+					requestedAt: at,
+					status: { kind: "waiting" },
+				}),
+			};
+		}
+		case "command.parked":
+			return {
+				...next,
+				commands: withCommand(state.commands, event.commandId, (command) =>
+					command.status.kind === "waiting"
+						? { ...command, status: { kind: "parked" } }
+						: command,
+				),
+			};
+		case "command.decided":
+			return {
+				...next,
+				commands: withCommand(state.commands, event.commandId, (command) =>
+					awaitsOwner(command)
+						? {
+								...command,
+								status: {
+									kind: "decided",
+									allowed: event.allowed,
+									by: event.by,
+									at,
+									late: command.status.kind === "parked",
+								},
+							}
+						: command,
+				),
+			};
+		case "command.claimed":
+			return {
+				...next,
+				commands: withCommand(state.commands, event.commandId, (command) =>
+					command.claim === undefined
+						? {
+								...command,
+								claim: { runId: event.runId, claimId: event.claimId },
+							}
+						: command,
+				),
+			};
 		case "recovery.failed":
 			return {
 				...next,
