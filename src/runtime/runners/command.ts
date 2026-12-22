@@ -143,7 +143,7 @@ export const isMissingCommand = (error: unknown) => {
 	);
 };
 
-const within = (root: string, path: string) => {
+export const within = (root: string, path: string) => {
 	const from = relative(root, path);
 	return (
 		from === "" ||
@@ -685,7 +685,7 @@ const quoteCmd = (value: string) =>
 
 const quoteSh = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
-const commandProcessor = (
+export const commandProcessor = (
 	cwd: string,
 	env: NodeJS.ProcessEnv,
 	blocked: readonly string[],

@@ -46,6 +46,7 @@ import type {
 import { stageChatAssets } from "../runtime/chat-assets.ts";
 import type { Logger } from "../runtime/log.ts";
 import { isLoopbackHostname } from "../runtime/loopback.ts";
+import { ownerToolGuidance, ownerToolWaitMs } from "../runtime/owner-tool.ts";
 import {
 	hidingWorkspace,
 	type RunImage,
@@ -70,6 +71,7 @@ import {
 	type MachineFenceKind,
 	responseCorrelation,
 } from "./diagnostics.ts";
+import { createOwnerCommands } from "./owner-commands.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 import {
 	createPooledMachineTransport,
@@ -363,6 +365,13 @@ export const runMachine = async ({
 	stopRememberedChildren(childrenDir);
 	const authorization = `Bearer ${token}`;
 	const versioned = { [contractHeader]: String(contractVersion.machine) };
+	const ownerCommands = createOwnerCommands({
+		serverUrl,
+		headers: { ...versioned, authorization },
+		transport: activeTransport,
+		log,
+		childrenDir,
+	});
 	const jobs = new Map<RunId, TrackedJob>();
 	const workspaceLocks = new Map<string, Promise<void>>();
 	const activeSyncs = new Set<WorkspaceSyncId>();
@@ -945,10 +954,30 @@ export const runMachine = async ({
 							delivery: "native-link" as const,
 						})),
 					];
+					function emit(step: RunStep) {
+						if (!jobSignal.aborted) steps.push(step);
+					}
+					const ownerTool =
+						job.ownerCommands === true
+							? await ownerCommands.open({
+									runId: job.runId,
+									epoch: job.epoch,
+									workspace: executionWs,
+									waitMs: ownerToolWaitMs[job.agent.runner],
+									signal: jobSignal,
+									emit,
+								})
+							: undefined;
 					let runResult: MachineResultRequest = await hidingWorkspace(runner)(
 						{
 							prompt: job.prompt,
-							systemPrompt: job.systemPrompt,
+							systemPrompt:
+								ownerTool === undefined
+									? job.systemPrompt
+									: `${job.systemPrompt}\n\n${ownerToolGuidance}`,
+							...(ownerTool === undefined
+								? {}
+								: { ownerTool: { url: ownerTool.url } }),
 							workspace: executionWs,
 							model: job.agent.model,
 							permissions: runPermissions(job.agent),
@@ -959,16 +988,16 @@ export const runMachine = async ({
 							signal: jobSignal,
 							...(runnerImages.length > 0 ? { images: runnerImages } : {}),
 						},
-						(step) => {
-							if (!jobSignal.aborted) steps.push(step);
-						},
-					).then(
-						({ reply }): MachineResultRequest => ({ kind: "replied", reply }),
-						(error: unknown): MachineResultRequest => ({
-							kind: "failed",
-							failure: runnerFailureOf(error),
-						}),
-					);
+						emit,
+					)
+						.then(
+							({ reply }): MachineResultRequest => ({ kind: "replied", reply }),
+							(error: unknown): MachineResultRequest => ({
+								kind: "failed",
+								failure: runnerFailureOf(error),
+							}),
+						)
+						.finally(() => ownerTool?.close());
 					if (runResult.kind === "replied" && !jobSignal.aborted) {
 						const { directive } = parseSyncDirective(runResult.reply);
 						const doPublishOutbox =
@@ -1873,6 +1902,7 @@ export const runMachine = async ({
 			}
 		}
 		await Promise.allSettled(settling);
+		ownerCommands.close();
 		if (ownsTransport) {
 			await activeTransport.close().catch(() => {});
 		}
