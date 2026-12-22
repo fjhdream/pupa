@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import pg from "pg";
-import { newId } from "../../../../packages/contract/src/ids.ts";
-import { defaultOrgId } from "../../store.ts";
+import {
+	type DeliveryId,
+	type MachineId,
+	newId,
+	type WorkspaceId,
+} from "../../../../packages/contract/src/ids.ts";
+import { contractVersion } from "../../../../packages/contract/src/version.ts";
+import { Email } from "../../../../packages/contract/src/web-api.ts";
+import { defaultOrgId, type OutboxInsert } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
 import { eventually } from "../../testing.ts";
+import type { DurableRunInsert } from "./rows.ts";
 
 const at = (second: number) =>
 	new Date(Date.UTC(2026, 10, 28, 9, 0, second)).toISOString();
@@ -71,5 +79,288 @@ test("steps from a lease that another gateway reclaims between the read and the 
 	assert.deepEqual(
 		{ epoch: run?.leaseEpoch, steps: run?.stepCount },
 		{ epoch: 2, steps: 0 },
+	);
+});
+
+async function openRoom(t: TestContext, options = "") {
+	const url = `${await createTestDatabase()}${options}`;
+	const store = await openPostgresStore(url);
+	t.after(() => store.close());
+	const room = delivery("runs", at(1));
+	await store.insertDelivery(room);
+	function run(fields: Partial<DurableRunInsert> = {}): DurableRunInsert {
+		return {
+			id: newId.run(),
+			deliveryId: room.id,
+			agentId: newId.member(),
+			triggerMessageId: newId.message(),
+			hostKind: "server",
+			machineId: null,
+			machineName: null,
+			runner: "claude-code",
+			createdAt: at(1),
+			...fields,
+		};
+	}
+	return { url, store, room, run };
+}
+
+test("a run inserted or cancelled without its queue position takes it from its own outbox entry", async (t) => {
+	const { store, room, run } = await openRoom(t);
+	const lease = await store.acquireRoomLease(room.id, "room", at(1), at(60));
+	assert.ok(lease);
+	async function announce(entry: Partial<OutboxInsert>) {
+		await store.appendRoomEvents({
+			deliveryId: room.id,
+			holderId: "room",
+			epoch: lease?.epoch ?? 0,
+			events: [],
+			outboxItems: [
+				{
+					topic: "run.queued",
+					deliveryId: room.id,
+					payload: {},
+					createdAt: at(1),
+					...entry,
+				},
+			],
+		});
+	}
+
+	async function insert(entry: DurableRunInsert) {
+		await store.insertDurableRun(entry);
+	}
+	async function cancel(entry: DurableRunInsert) {
+		await store.tombstoneDurableRunCancel(entry, at(2));
+	}
+	for (const write of [insert, cancel]) {
+		const [announced, unplaced, unannounced] = [run(), run(), run()];
+		await announce({ runId: unplaced.id });
+		await announce({ runId: announced.id });
+		await announce({ runId: announced.id, eventSeq: 7 });
+		await announce({ runId: newId.run(), eventSeq: 9 });
+		const placed = run({ queuedSeq: 3 });
+		await announce({ runId: placed.id, eventSeq: 5 });
+		const positions = [];
+		for (const entry of [announced, unplaced, unannounced, placed]) {
+			await write(entry);
+			positions.push((await store.durableRun(entry.id))?.queuedSeq);
+		}
+		assert.deepEqual(positions, [7, 0, 0, 3], write.name);
+	}
+});
+
+test("a cancel that arrives after a run ended leaves the run as it ended", async (t) => {
+	const { store, run } = await openRoom(t);
+	const ended = run();
+	await store.insertDurableRun(ended);
+	const settled = await store.settleDurableRun({
+		runId: ended.id,
+		updatedAt: at(2),
+	});
+	await store.tombstoneDurableRunCancel(ended, at(3));
+	assert.deepEqual(await store.durableRun(ended.id), settled);
+});
+
+test("a server claim waits only for the workspace its run uses", async (t) => {
+	// The claim under test never waits for a lock, so this limit only ends one
+	// that does.
+	const { url, store, room, run } = await openRoom(
+		t,
+		"?options=-c%20lock_timeout%3D2000",
+	);
+	const other = await openPostgresStore(url);
+	t.after(() => other.close());
+	const otherRoom = delivery("another room", at(1));
+	await store.insertDelivery(otherRoom);
+	const queued = run();
+	await store.insertDurableRun(queued);
+	const workspaces: Array<{
+		workspaceId: WorkspaceId;
+		deliveryId: DeliveryId;
+	}> = [];
+	for (const [deliveryId, memberId] of [
+		[room.id, queued.agentId],
+		[room.id, newId.member()],
+		[otherRoom.id, queued.agentId],
+	] as const) {
+		const id = newId.workspace();
+		await store.insertWorkspace({
+			id,
+			deliveryId,
+			memberId,
+			hostKind: "server",
+			machineId: null,
+			backing: { kind: "remote-desk" },
+			syncMode: "manual",
+			createdAt: at(1),
+			updatedAt: at(1),
+		});
+		workspaces.push({ workspaceId: id, deliveryId });
+	}
+
+	const claimed = await other.transaction("runs", async () => {
+		for (const workspace of workspaces.slice(1)) {
+			await other.enqueueOrClaimServerWorkspaceSync({
+				...workspace,
+				id: newId.workspaceSync(),
+				direction: "pull",
+				requestedBy: null,
+				claimOwner: "sync-worker",
+				createdAt: at(2),
+				claimImmediately: true,
+			});
+		}
+		return store.claimServerRun("worker-1", at(3), at(30));
+	});
+	assert.equal(claimed?.id, queued.id);
+});
+
+async function openMachine(t: TestContext) {
+	const opened = await openRoom(t);
+	const { store, run } = opened;
+	const ownerId = newId.user();
+	await store.insertUser(
+		{
+			user: {
+				id: ownerId,
+				email: Email.parse("grace@example.com"),
+				displayName: "Grace",
+			},
+			passwordHash: "unused",
+		},
+		at(1),
+	);
+	async function addMachine() {
+		const id = newId.machine();
+		await store.insertMachine(
+			{ id, ownerId, name: "Box", createdAt: at(1) },
+			`hash_${id}`,
+		);
+		return id;
+	}
+	async function connect(id: MachineId) {
+		const connectionId = newId.machineConnection();
+		await store.connectMachineSession({
+			id,
+			connectionId,
+			contractVersion: String(contractVersion.machine),
+			at: at(2),
+		});
+		return connectionId;
+	}
+	// A machine that dropped keeps its grace when it connects again.
+	async function reconnectedMachine() {
+		const id = await addMachine();
+		const dropped = await connect(id);
+		await store.disconnectMachineSession({
+			id,
+			connectionId: dropped,
+			at: at(2),
+			graceMs: 48_000,
+		});
+		const connectionId = await connect(id);
+		assert.equal(await graceOf(id), at(50));
+		return { id, dropped, connectionId };
+	}
+	async function graceOf(id: MachineId) {
+		return (await store.machineState(id))?.graceUntil;
+	}
+	function runOn(machineId: MachineId) {
+		return run({ hostKind: "machine", machineId });
+	}
+	return { ...opened, addMachine, connect, reconnectedMachine, graceOf, runOn };
+}
+
+test("sending a job ends its machine's grace unless another run there still waits out the drop", async (t) => {
+	const { store, reconnectedMachine, graceOf, runOn } = await openMachine(t);
+	const bystander = await reconnectedMachine();
+	const away = runOn(bystander.id);
+	await store.insertDurableRun(away);
+	await store.renewDurableRunLease({
+		runId: away.id,
+		epoch: 0,
+		status: "waiting",
+		leaseExpiresAt: null,
+		updatedAt: at(3),
+	});
+
+	for (const [status, graceAfter] of [
+		["queued", null],
+		["leased", null],
+		["waiting", at(50)],
+		["settling", at(50)],
+	] as const) {
+		const { id: machineId, connectionId } = await reconnectedMachine();
+		const other = runOn(machineId);
+		await store.insertDurableRun(other);
+		await store.renewDurableRunLease({
+			runId: other.id,
+			epoch: 0,
+			status,
+			leaseExpiresAt: null,
+			updatedAt: at(3),
+		});
+		const job = runOn(machineId);
+		await store.insertDurableRun(job);
+		const [lease] = await store.claimMachineRuns({
+			machineId,
+			connectionId,
+			readyRunners: ["claude-code"],
+			limit: 1,
+			onlyRunId: job.id,
+			nowIso: at(4),
+			leaseExpiresAtIso: at(30),
+		});
+		assert.equal(await graceOf(machineId), at(50));
+		const sent = await store.markMachineRunsDispatched({
+			runs: [{ runId: job.id, epoch: lease?.leaseEpoch ?? 0 }],
+			connectionId,
+			dispatchedAt: at(5),
+			leaseExpiresAt: at(30),
+		});
+		assert.deepEqual([...sent], [job.id]);
+		assert.equal(await graceOf(machineId), graceAfter, status);
+	}
+	assert.equal(await graceOf(bystander.id), at(50));
+});
+
+test("a machine gets a grace only while it is away, and only one that has not passed", async (t) => {
+	const { store, addMachine, connect, graceOf } = await openMachine(t);
+	const [away, other, connected] = [
+		await addMachine(),
+		await addMachine(),
+		await addMachine(),
+	];
+	await connect(connected);
+
+	await store.noteMachineGrace(away, at(10), at(10));
+	await store.noteMachineGrace(away, at(10), at(11));
+	assert.equal(await graceOf(away), null);
+	await store.noteMachineGrace(away, at(10), at(9));
+	await store.noteMachineGrace(connected, at(10), at(9));
+	assert.deepEqual(
+		[await graceOf(away), await graceOf(other), await graceOf(connected)],
+		[at(10), null, null],
+	);
+});
+
+test("only the current session of a machine can end its grace, and ends no other machine's", async (t) => {
+	const { store, reconnectedMachine, graceOf } = await openMachine(t);
+	const machine = await reconnectedMachine();
+	const other = await reconnectedMachine();
+	await store.clearMachineGrace(machine.id, machine.dropped);
+	assert.equal(await graceOf(machine.id), at(50));
+	await store.clearMachineGrace(machine.id, machine.connectionId);
+	assert.deepEqual(
+		[await graceOf(machine.id), await graceOf(other.id)],
+		[null, at(50)],
+	);
+
+	const third = await reconnectedMachine();
+	await store.clearMachineGrace(third.id);
+	assert.deepEqual(
+		[await graceOf(third.id), await graceOf(other.id)],
+		[null, at(50)],
 	);
 });
