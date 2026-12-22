@@ -272,7 +272,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		executionWs: ws,
 		fetch: mockFetch,
 	});
-	assert.deepEqual(first, { revision: 1, downloaded: 2 });
+	assert.deepEqual(first, { revision: 1, downloaded: 2, unsent: false });
 	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v1");
 	assert.equal(
 		readFileSync(join(ws.rootPath, "nested/b.txt"), "utf8"),
@@ -287,7 +287,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		executionWs: ws,
 		fetch: mockFetch,
 	});
-	assert.deepEqual(second, { revision: 1, downloaded: 0 });
+	assert.deepEqual(second, { revision: 1, downloaded: 0, unsent: false });
 	assert.equal(downloadedBlobs.length, 2);
 
 	// Revision 2 updates a.txt and deletes nested/b.txt.
@@ -311,7 +311,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		executionWs: ws,
 		fetch: mockFetch,
 	});
-	assert.deepEqual(third, { revision: 2, downloaded: 1 });
+	assert.deepEqual(third, { revision: 2, downloaded: 1, unsent: false });
 	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v2");
 	assert.equal(existsSync(join(ws.rootPath, "nested/b.txt")), false);
 	assert.equal(existsSync(join(ws.rootPath, "nested")), false);

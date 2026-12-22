@@ -243,7 +243,7 @@
 		"src/machine/main.ts": 5,
 		"src/machine/probe.test.ts": 7,
 		"src/machine/probe.ts": 19,
-		"src/machine/run-machine.ts": 37,
+		"src/machine/run-machine.ts": 36,
 		"src/machine/transport.test.ts": 12,
 		"src/machine/transport.ts": 37,
 		"src/machine/workspace-sync.test.ts": 4,

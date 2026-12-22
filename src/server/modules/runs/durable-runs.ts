@@ -98,7 +98,6 @@ import type { Rooms } from "../rooms/index.ts";
 import { agreedChecks, finishRun, type RunEnd } from "../rooms/index.ts";
 import {
 	classifyWorkspaceSyncError,
-	clearWorkspaceSyncErrorOnRunSuccess,
 	didMachineRunSyncWorkspace,
 	ensureWorkspaceRecord,
 	formatSyncError,
@@ -107,6 +106,7 @@ import {
 	resolveJobArtifactsWithUrls,
 	serverWorkspaceRoot,
 	WorkspaceSyncAbortedError,
+	withRunSyncOutcome,
 	withServerWorkspaceLock,
 	workspaceUpdatedEvent,
 } from "../workspaces/index.ts";
@@ -481,17 +481,14 @@ export const createDurableRunCoordinator = ({
 						end,
 						settled.seenContext,
 					);
-					const synced =
-						end.kind === "replied" &&
-						(options?.clearWorkspaceSyncError === true ||
+					if (end.kind !== "replied") return events;
+					return withRunSyncOutcome(state, settled.agentId, events, {
+						syncError: end.syncError,
+						synced:
+							options?.clearWorkspaceSyncError === true ||
 							(settled.hostKind === "machine" &&
-								didMachineRunSyncWorkspace(settled.job, end.reply)));
-					return clearWorkspaceSyncErrorOnRunSuccess(
-						state,
-						settled.agentId,
-						events,
-						synced,
-					);
+								didMachineRunSyncWorkspace(settled.job, end.reply)),
+					});
 				});
 				return settled;
 			}),
@@ -935,6 +932,7 @@ export const createDurableRunCoordinator = ({
 								objectStore,
 								workspace,
 								executionWs,
+								keepUnsent: pushAfterRun,
 								signal: controller.signal,
 								assertActive: assertRunActive,
 							});
@@ -1087,6 +1085,7 @@ export const createDurableRunCoordinator = ({
 				};
 
 				let serverWorkspaceSynced = false;
+				let replied: Extract<RunEnd, { kind: "replied" }> | undefined;
 				const invokePromise = (async (): Promise<RunEnd> => {
 					try {
 						if (workspacePrepError !== undefined) throw workspacePrepError;
@@ -1119,6 +1118,7 @@ export const createDurableRunCoordinator = ({
 									objectStore,
 									workspace,
 									executionWs,
+									keepUnsent: pushAfterRun,
 									signal: controller.signal,
 								});
 								didPrePull = true;
@@ -1182,6 +1182,11 @@ export const createDurableRunCoordinator = ({
 							allowEnv: allowedEnvOf(runPermissions(agent.agent)),
 							signal: controller.signal,
 						});
+						replied = {
+							kind: "replied",
+							reply,
+							...(ranChecks.length === 0 ? {} : { checks: ranChecks }),
+						};
 						const { directive } = parseSyncDirective(reply);
 						const doPublish = directive?.publishOutbox ?? pushAfterRun;
 						const doPush = directive?.pushDesk ?? pushAfterRun;
@@ -1233,17 +1238,16 @@ export const createDurableRunCoordinator = ({
 							});
 						}
 						serverWorkspaceSynced = didPrePull && doPublish && doPush;
-						return {
-							kind: "replied",
-							reply,
-							...(ranChecks.length === 0 ? {} : { checks: ranChecks }),
-						};
+						return replied;
 					} catch (error) {
 						if (
 							error instanceof WorkspaceSyncAbortedError ||
 							controller.signal.aborted
 						) {
 							return { kind: "aborted" };
+						}
+						if (replied !== undefined) {
+							return { ...replied, syncError: formatSyncError(error) };
 						}
 						const classifiedSync = classifyWorkspaceSyncError(error);
 						if (classifiedSync !== undefined && !classifiedSync.superseded) {
@@ -1418,6 +1422,7 @@ export const createDurableRunCoordinator = ({
 							objectStore,
 							workspace: current,
 							executionWs,
+							keepUnsent: sync.direction === "both",
 							signal: syncController.signal,
 							assertActive: assertSyncClaimActive,
 						});
@@ -3595,7 +3600,7 @@ export const createDurableRunCoordinator = ({
 			}
 			const end: RunEnd =
 				body.kind === "replied"
-					? { kind: "replied", reply: body.reply }
+					? { kind: "replied", reply: body.reply, syncError: body.syncError }
 					: { kind: "failed", failure: body.failure };
 			const finishOptions = {
 				requireUncancelled: true,
@@ -3626,29 +3631,13 @@ export const createDurableRunCoordinator = ({
 			await store.clearMachineGrace(machineId);
 			const runs = await store.durableRunsOfMachine(machineId);
 			for (const run of runs) {
-				const settled = await settleRunOutcome(
-					run,
-					{
-						kind: "failed",
-						failure: {
-							reason: "machine-revoked",
-							machineName: run.machineName ?? "这台机器",
-						},
+				await settleFailureOrAbort(run, {
+					kind: "failed",
+					failure: {
+						reason: "machine-revoked",
+						machineName: run.machineName ?? "这台机器",
 					},
-					undefined,
-					undefined,
-					{ requireUncancelled: true },
-				);
-				if (!settled) {
-					const latest = await store.durableRun(run.id);
-					if (
-						latest !== undefined &&
-						latest.status !== "finished" &&
-						latest.cancelRequested
-					) {
-						await settleRunOutcome(latest, { kind: "aborted" });
-					}
-				}
+				});
 			}
 			await eventStream.publishControl({
 				kind: "machine.revoked",

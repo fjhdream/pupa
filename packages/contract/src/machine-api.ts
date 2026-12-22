@@ -195,6 +195,8 @@ export const MachineResultRequest = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("replied"),
 		reply: z.string(),
+		// Why the workspace did not sync after this reply. The reply stands.
+		syncError: z.string().max(400).optional(),
 		epoch: z.int().positive().optional(),
 	}),
 	z.object({
@@ -302,6 +304,8 @@ export type CreateWorkspaceBlobUploadRequest = z.infer<
 
 export const CreatedWorkspaceBlobUpload = z.object({
 	upload: MachineDirectUploadTarget.nullable(),
+	// The workspace already holds these bytes, so the upload can be skipped.
+	stored: z.boolean().optional(),
 });
 export type CreatedWorkspaceBlobUpload = z.infer<
 	typeof CreatedWorkspaceBlobUpload

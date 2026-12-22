@@ -39,7 +39,10 @@ import {
 	fenceReasonHeader,
 	traceIdHeader,
 } from "../../packages/contract/src/version.ts";
-import type { MachineMount } from "../../packages/contract/src/workspaces.ts";
+import type {
+	MachineMount,
+	Sha256,
+} from "../../packages/contract/src/workspaces.ts";
 import { stageChatAssets } from "../runtime/chat-assets.ts";
 import type { Logger } from "../runtime/log.ts";
 import { isLoopbackHostname } from "../runtime/loopback.ts";
@@ -80,13 +83,14 @@ import {
 	type DeclaredMount,
 	executeSyncTask,
 	fetchLatestArtifacts,
+	markDeskUnsent,
 	publishOutboxArtifacts,
 	pullRemoteDesk,
 	pushRemoteDesk,
 	resolveExecutionWorkspace,
+	retrySync,
 	sameLocalFiles,
 	stageRoomArtifacts,
-	WorkspaceSyncHttpError,
 	workspaceLockKey,
 } from "./workspace-sync.ts";
 
@@ -251,7 +255,7 @@ const fit = (
 ): MachineResultRequest => {
 	switch (result.kind) {
 		case "replied":
-			return withEpoch({ kind: "replied", reply: fitted(result.reply) }, epoch);
+			return withEpoch({ ...result, reply: fitted(result.reply) }, epoch);
 		case "failed":
 			return withEpoch(
 				{
@@ -659,31 +663,11 @@ export const runMachine = async ({
 		}
 	};
 
-	const isRetryableSyncError = (error: unknown): boolean => {
-		if (error instanceof WorkspaceSyncHttpError) return error.retryable;
-		return isRetryableTransportError(error);
-	};
-
-	const withSyncRetry = async <T>(
+	const withSyncRetry = <T>(
 		work: () => Promise<T>,
 		stop: AbortSignal,
-	): Promise<T> => {
-		for (const delayMs of [...retryDelaysMs, undefined]) {
-			try {
-				return await work();
-			} catch (error) {
-				if (
-					stop.aborted ||
-					delayMs === undefined ||
-					!isRetryableSyncError(error)
-				) {
-					throw error;
-				}
-				await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
-			}
-		}
-		throw new Error("Workspace sync retry exhausted.");
-	};
+		progress?: () => number,
+	) => retrySync(work, { delaysMs: retryDelaysMs, signal: stop, progress });
 
 	const runJob = async (
 		job: MachineJob,
@@ -823,24 +807,26 @@ export const runMachine = async ({
 				async (): Promise<MachineResultRequest | undefined> => {
 					if (jobSignal.aborted) return undefined;
 					let beforeDesk: ReturnType<typeof scanWorkspaceFiles> | undefined;
+					let deskUnsent = false;
 					const preSyncTraceId = newId.trace();
 					try {
 						ensureExecutionWorkspace(executionWs);
 						if (job.workspace.pullBeforeRun) {
 							if (job.workspace.backing.kind === "remote-desk") {
-								await withSyncRetry(
+								({ unsent: deskUnsent } = await withSyncRetry(
 									() =>
 										pullRemoteDesk({
 											serverUrl,
 											token,
 											workspaceId: job.workspace.id,
 											executionWs,
+											keepUnsent: job.workspace.pushAfterRun,
 											traceId: preSyncTraceId,
 											signal: jobSignal,
 											transport: activeTransport,
 										}),
 									jobSignal,
-								);
+								));
 								beforeDesk = scanWorkspaceFiles(executionWs.rootPath);
 							}
 							const artifactsToStage =
@@ -996,6 +982,19 @@ export const runMachine = async ({
 						const postSyncTraceId = newId.trace();
 						let ranPostSync = false;
 						try {
+							let deskChanged = false;
+							if (doPushDesk) {
+								const afterScan = scanWorkspaceFilesChecked(
+									executionWs.rootPath,
+								);
+								deskChanged =
+									directive?.pushDesk === true ||
+									deskUnsent ||
+									beforeDesk === undefined ||
+									afterScan.truncated !== null ||
+									!sameLocalFiles(beforeDesk, afterScan.files);
+								if (deskChanged) markDeskUnsent(executionWs);
+							}
 							if (doPublishOutbox) {
 								ranPostSync = true;
 								const publishKeys = new Map<string, string>();
@@ -1016,34 +1015,27 @@ export const runMachine = async ({
 									jobSignal,
 								);
 							}
-							if (doPushDesk) {
-								const afterScan = scanWorkspaceFilesChecked(
-									executionWs.rootPath,
+							if (deskChanged) {
+								ranPostSync = true;
+								const storedShas = new Set<Sha256>();
+								await withSyncRetry(
+									() =>
+										pushRemoteDesk({
+											serverUrl,
+											token,
+											workspaceId: job.workspace.id,
+											executionWs,
+											runId: job.runId,
+											runEpoch: job.epoch,
+											expectedRevision: job.workspace.remoteRevision,
+											storedShas,
+											traceId: postSyncTraceId,
+											signal: jobSignal,
+											transport: activeTransport,
+										}),
+									jobSignal,
+									() => storedShas.size,
 								);
-								const deskChanged =
-									directive?.pushDesk === true ||
-									beforeDesk === undefined ||
-									afterScan.truncated !== null ||
-									!sameLocalFiles(beforeDesk, afterScan.files);
-								if (deskChanged) {
-									ranPostSync = true;
-									await withSyncRetry(
-										() =>
-											pushRemoteDesk({
-												serverUrl,
-												token,
-												workspaceId: job.workspace.id,
-												executionWs,
-												runId: job.runId,
-												runEpoch: job.epoch,
-												expectedRevision: job.workspace.remoteRevision,
-												traceId: postSyncTraceId,
-												signal: jobSignal,
-												transport: activeTransport,
-											}),
-										jobSignal,
-									);
-								}
 							}
 							if (
 								directive?.pullDesk === true &&
@@ -1133,7 +1125,7 @@ export const runMachine = async ({
 										: { status: classified.httpStatus }),
 									error: detail,
 								});
-								runResult = failure(`工作区同步失败：${detail}`, job.epoch);
+								runResult = { ...runResult, syncError: detail.slice(0, 400) };
 							}
 						}
 					}
@@ -1216,6 +1208,7 @@ export const runMachine = async ({
 					mounts,
 					traceId: syncTraceId,
 					diagnostics: diag,
+					retryDelaysMs,
 					signal: fatalStop.signal,
 					transport: activeTransport,
 				});

@@ -642,6 +642,8 @@ export type RunEnd =
 			// What the agreed checks did when the room ran them against this
 			// reply. Absent when the room ran none, as on a member's machine.
 			checks?: readonly CheckRunOutcome[];
+			// Why the workspace did not sync after this reply.
+			syncError?: string | undefined;
 	  }
 	| { kind: "failed"; failure: RunFailure }
 	| { kind: "aborted" };

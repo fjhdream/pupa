@@ -19,6 +19,7 @@ import {
 	resolve,
 	sep,
 } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { isChatAssetInboxPath } from "../../packages/contract/src/delivery-plan.ts";
 import {
@@ -82,6 +83,7 @@ import { type MachineDiagnostics, responseTraceId } from "./diagnostics.ts";
 import {
 	createFetchMachineTransport,
 	createPooledMachineTransport,
+	isRetryableTransportError,
 	type MachineTransport,
 	MachineTransportTimeoutError,
 } from "./transport.ts";
@@ -175,6 +177,44 @@ export const classifyMachineSyncError = (
 	return { errorCode: "sync_failed" };
 };
 
+// Runs work again after a lost connection. The delays bound how often it may
+// fail in a row without progress, not how often it may fail in all: a long
+// transfer over a poor connection gets a fresh set each time progress grows.
+export async function retrySync<T>(
+	work: () => Promise<T>,
+	{
+		delaysMs,
+		signal,
+		progress = () => 0,
+	}: {
+		delaysMs: readonly number[];
+		signal?: AbortSignal;
+		progress?: () => number;
+	},
+): Promise<T> {
+	let attempt = 0;
+	let reached = progress();
+	for (;;) {
+		try {
+			return await work();
+		} catch (error) {
+			const now = progress();
+			if (now > reached) {
+				reached = now;
+				attempt = 0;
+			}
+			const delayMs = delaysMs[attempt];
+			const retryable =
+				error instanceof WorkspaceSyncHttpError
+					? error.retryable
+					: isRetryableTransportError(error);
+			if (signal?.aborted || delayMs === undefined || !retryable) throw error;
+			attempt += 1;
+			await sleep(delayMs, undefined, { signal }).catch(() => {});
+		}
+	}
+}
+
 const maxDeclaredMounts = 32;
 const protectedDeskTopLevel = new Set([
 	".git",
@@ -187,6 +227,8 @@ const protectedDeskTopLevel = new Set([
 const SyncedManifestState = z.object({
 	revision: z.number().int().nonnegative(),
 	paths: z.array(ArtifactName),
+	// The files here may be newer than that revision.
+	unsent: z.boolean().optional(),
 });
 
 const compareStrings = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -489,12 +531,16 @@ const readSyncedManifest = (
 
 const writeSyncedManifest = (
 	executionWs: ExecutionWorkspace,
-	state: { revision: number; paths: readonly ArtifactName[] },
+	state: {
+		revision: number;
+		paths: readonly ArtifactName[];
+		unsent?: boolean;
+	},
 ) => {
 	assertSafeDirectory(executionWs.rootPath);
 	assertSafeDirectory(executionWs.scratchDir);
 	const sorted = [...new Set(state.paths)].sort(compareStrings);
-	const payload = `${JSON.stringify({ revision: state.revision, paths: sorted })}\n`;
+	const payload = `${JSON.stringify({ ...state, paths: sorted })}\n`;
 	materializeWorkspaceFile({
 		boundaryRoot: executionWs.rootPath,
 		targetRoot: executionWs.scratchDir,
@@ -503,6 +549,14 @@ const writeSyncedManifest = (
 		modePolicy: "user",
 	});
 };
+
+// Goes on the disk before the push starts, so it holds when the push fails or
+// the program ends halfway. A finished push or pull takes it off again.
+export function markDeskUnsent(executionWs: ExecutionWorkspace): void {
+	const synced = readSyncedManifest(executionWs);
+	if (synced === undefined) return;
+	writeSyncedManifest(executionWs, { ...synced, unsent: true });
+}
 
 const toManifestEntries = (
 	files: readonly LocalWorkspaceFile[],
@@ -588,6 +642,7 @@ export const pullRemoteDesk = async ({
 	token,
 	workspaceId,
 	executionWs,
+	keepUnsent = false,
 	traceId,
 	signal,
 	transport,
@@ -597,11 +652,14 @@ export const pullRemoteDesk = async ({
 	token: MachineToken;
 	workspaceId: WorkspaceId;
 	executionWs: ExecutionWorkspace;
+	// Leaves files alone that a push still has to bring to the server. Without
+	// it, the server's files replace them.
+	keepUnsent?: boolean;
 	traceId?: TraceId;
 	signal?: AbortSignal;
 	transport?: MachineTransport;
 	fetch?: typeof fetch;
-}): Promise<{ revision: number; downloaded: number }> => {
+}): Promise<{ revision: number; downloaded: number; unsent: boolean }> => {
 	const activeTraceId = traceId ?? newId.trace();
 	const resolvedTransport = resolveSyncTransport(transport, fetchImpl);
 	ensureExecutionWorkspace(executionWs);
@@ -614,6 +672,14 @@ export const pullRemoteDesk = async ({
 		signal,
 		transport: resolvedTransport,
 	});
+	const previous = readSyncedManifest(executionWs);
+	if (
+		keepUnsent &&
+		previous?.unsent === true &&
+		previous.revision === manifest.revision
+	) {
+		return { revision: manifest.revision, downloaded: 0, unsent: true };
+	}
 	const remoteEntries = manifest.files.filter((entry) =>
 		isSafeDeskPath(entry.path),
 	);
@@ -624,7 +690,6 @@ export const pullRemoteDesk = async ({
 	// Remove obsolete tracked files and prune their empty parent directories
 	// before materializing replacements so file<->directory transitions
 	// (e.g. "foo" -> "foo/bar" and "foo/bar" -> "foo") succeed cleanly.
-	const previous = readSyncedManifest(executionWs);
 	if (previous !== undefined) {
 		for (const stalePath of previous.paths) {
 			if (remotePaths.has(stalePath) || !isSafeDeskPath(stalePath)) continue;
@@ -708,7 +773,7 @@ export const pullRemoteDesk = async ({
 		paths: [...remotePaths],
 	});
 
-	return { revision: manifest.revision, downloaded };
+	return { revision: manifest.revision, downloaded, unsent: false };
 };
 
 export class WorkspaceDeskNotInitializedError extends Error {
@@ -747,6 +812,7 @@ export const pushRemoteDesk = async ({
 	runId,
 	runEpoch,
 	expectedRevision: _expectedRevision,
+	storedShas = new Set(),
 	scanOptions,
 	traceId,
 	signal,
@@ -760,6 +826,9 @@ export const pushRemoteDesk = async ({
 	runId?: RunId;
 	runEpoch?: number;
 	expectedRevision?: number;
+	// Blobs the server is known to hold. The push adds to it as it goes, so a
+	// caller that retries with the same set resumes where the last one stopped.
+	storedShas?: Set<Sha256>;
 	scanOptions?: WorkspaceScanOptions;
 	traceId?: TraceId;
 	signal?: AbortSignal;
@@ -854,11 +923,11 @@ export const pushRemoteDesk = async ({
 		return { revision: remote.revision, uploaded: 0 };
 	}
 
-	const knownShas = new Set<string>(remote.files.map((file) => file.sha256));
+	const remoteShas = new Set(remote.files.map((file) => file.sha256));
 	let uploaded = 0;
 
 	for (const file of localFiles) {
-		if (knownShas.has(file.sha256)) continue;
+		if (remoteShas.has(file.sha256) || storedShas.has(file.sha256)) continue;
 		const snapshot = readWorkspaceFileSnapshot({
 			boundaryRoot: executionWs.rootPath,
 			targetRoot: executionWs.rootPath,
@@ -895,6 +964,10 @@ export const pushRemoteDesk = async ({
 				await initBlobRes.json().catch(() => undefined),
 			);
 			const created = parsed.success ? parsed.data : undefined;
+			if (created?.stored === true) {
+				storedShas.add(file.sha256);
+				continue;
+			}
 			if (created !== undefined && created.upload !== null) {
 				const putTarget = new URL(created.upload.url, serverUrl);
 				const putRes = await resolvedTransport.fetch(putTarget, {
@@ -978,7 +1051,7 @@ export const pushRemoteDesk = async ({
 			}
 			await response.body?.cancel();
 		}
-		knownShas.add(file.sha256);
+		storedShas.add(file.sha256);
 		uploaded += 1;
 	}
 
@@ -1448,6 +1521,7 @@ export const executeSyncTask = async ({
 	mounts,
 	traceId,
 	diagnostics,
+	retryDelaysMs = [],
 	signal,
 	transport,
 	fetch: fetchImpl = fetch,
@@ -1459,6 +1533,7 @@ export const executeSyncTask = async ({
 	mounts: readonly DeclaredMount[];
 	traceId?: TraceId;
 	diagnostics?: MachineDiagnostics;
+	retryDelaysMs?: readonly number[];
 	signal?: AbortSignal;
 	transport?: MachineTransport;
 	fetch?: typeof fetch;
@@ -1467,6 +1542,9 @@ export const executeSyncTask = async ({
 > => {
 	const activeTraceId = traceId ?? newId.trace();
 	const resolvedTransport = resolveSyncTransport(transport, fetchImpl);
+	function retried<T>(work: () => Promise<T>, progress?: () => number) {
+		return retrySync(work, { delaysMs: retryDelaysMs, signal, progress });
+	}
 	try {
 		const resolved = resolveExecutionWorkspace({
 			workspaceId: task.workspaceId,
@@ -1490,62 +1568,77 @@ export const executeSyncTask = async ({
 
 		if (task.direction === "pull" || task.direction === "both") {
 			if (task.backing.kind === "remote-desk") {
-				const pulled = await pullRemoteDesk({
-					serverUrl,
-					token,
-					workspaceId: task.workspaceId,
-					executionWs,
-					traceId: activeTraceId,
-					signal,
-					transport: resolvedTransport,
-				});
+				const pulled = await retried(() =>
+					pullRemoteDesk({
+						serverUrl,
+						token,
+						workspaceId: task.workspaceId,
+						executionWs,
+						keepUnsent: task.direction === "both",
+						traceId: activeTraceId,
+						signal,
+						transport: resolvedTransport,
+					}),
+				);
 				remoteRevision = pulled.revision;
 			}
 			const artifactsToStage =
 				task.artifacts.length >= inlineJobArtifactsLimit
-					? await fetchLatestArtifacts({
-							serverUrl,
-							token,
-							workspaceId: task.workspaceId,
-							traceId: activeTraceId,
-							signal,
-							transport: resolvedTransport,
-						})
+					? await retried(() =>
+							fetchLatestArtifacts({
+								serverUrl,
+								token,
+								workspaceId: task.workspaceId,
+								traceId: activeTraceId,
+								signal,
+								transport: resolvedTransport,
+							}),
+						)
 					: task.artifacts;
-			await stageRoomArtifacts({
-				serverUrl,
-				token,
-				workspaceId: task.workspaceId,
-				artifacts: artifactsToStage,
-				executionWs,
-				traceId: activeTraceId,
-				signal,
-				transport: resolvedTransport,
-			});
-		}
-
-		if (task.direction === "push" || task.direction === "both") {
-			await publishOutboxArtifacts({
-				serverUrl,
-				token,
-				workspaceId: task.workspaceId,
-				syncId: task.syncId,
-				executionWs,
-				traceId: activeTraceId,
-				signal,
-				transport: resolvedTransport,
-			});
-			if (task.backing.kind === "remote-desk") {
-				const pushed = await pushRemoteDesk({
+			await retried(() =>
+				stageRoomArtifacts({
 					serverUrl,
 					token,
 					workspaceId: task.workspaceId,
+					artifacts: artifactsToStage,
 					executionWs,
-					expectedRevision: remoteRevision ?? task.remoteRevision,
 					traceId: activeTraceId,
 					signal,
 					transport: resolvedTransport,
-				});
+				}),
+			);
+		}
+
+		if (task.direction === "push" || task.direction === "both") {
+			await retried(() =>
+				publishOutboxArtifacts({
+					serverUrl,
+					token,
+					workspaceId: task.workspaceId,
+					syncId: task.syncId,
+					executionWs,
+					traceId: activeTraceId,
+					signal,
+					transport: resolvedTransport,
+				}),
+			);
+			if (task.backing.kind === "remote-desk") {
+				const storedShas = new Set<Sha256>();
+				const pushed = await retried(
+					() =>
+						pushRemoteDesk({
+							serverUrl,
+							token,
+							workspaceId: task.workspaceId,
+							executionWs,
+							expectedRevision: remoteRevision ?? task.remoteRevision,
+							storedShas,
+							traceId: activeTraceId,
+							signal,
+							transport: resolvedTransport,
+						}),
+					() => storedShas.size,
+				);
 				remoteRevision = pushed.revision;
 			}
 		}

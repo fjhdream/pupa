@@ -809,6 +809,12 @@ try {
 					epoch: 1,
 				},
 				{
+					kind: "replied",
+					reply: "写好了，文件在工作区里。",
+					syncError: "socket hang up",
+					epoch: 1,
+				},
+				{
 					kind: "failed",
 					failure: { reason: "agent", detail: "claude exited with code 1" },
 					epoch: 1,
