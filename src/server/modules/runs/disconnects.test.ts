@@ -133,7 +133,7 @@ test("a session that drops leaves its runs waiting for the machine", async (t) =
 		});
 	});
 
-	await t.test("one of its two pulls is hung up", async () => {
+	await t.test("its last open pull is hung up", async () => {
 		const staged = await gateway.stage(running);
 		const clients = [new AbortController(), new AbortController()];
 		const pulls = clients.map(({ signal }) =>
@@ -142,6 +142,14 @@ test("a session that drops leaves its runs waiting for the machine", async (t) =
 		await Promise.all(pulls.map(({ waits }) => waits));
 		clients[0]?.abort();
 		await pulls[0]?.answer;
+		const third = new AbortController();
+		await interrupted(
+			"touchMachine",
+			async () => third.abort(),
+			() =>
+				gateway.startPull(staged.machineId, staged.sessions.first, third.signal)
+					.answer,
+		);
 		assert.equal(await whereabouts(gateway, staged.machineId), "connected");
 		assert.deepEqual(await staged.changes(), { run: {}, story: [] });
 		clients[1]?.abort();

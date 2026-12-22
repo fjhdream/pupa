@@ -468,6 +468,15 @@ async function checkForgotten(
 			run: { ...finished, cancelRequested: true },
 			story: ["cancelled"],
 		};
+		// An old machine gets a new grace instead.
+		const tooLate: Row[] = isStream
+			? []
+			: [
+					[
+						{ ...stillLeased, seen: -10 },
+						{ ...stopped, run: { ...stopped.run, leaseExpiresAt: null } },
+					],
+				];
 		await checkRows(gateway, unsent, [[{}, stopped]], (staged) =>
 			interrupted(
 				"renewDurableRunLease",
@@ -483,6 +492,7 @@ async function checkForgotten(
 				[{ ...neverStarted, grace: 0 }, stopped],
 				[{ status: "settling", grace: 0 }, stopped],
 				[{ dispatched: true }, stopped],
+				...tooLate,
 			],
 			(staged) =>
 				interrupted(
@@ -694,6 +704,27 @@ test("an old machine claims the runs it still has on its new stream", async (t) 
 			],
 			claims("exited"),
 		);
+	});
+
+	await t.test("the session ends before its claim starts", async () => {
+		for (const [, happens] of takeovers) {
+			await checkRows(
+				gateway,
+				streaming,
+				[[{}, { answer: undefined }]],
+				(staged) =>
+					interrupted(
+						"heartbeatMachine",
+						() => happens(gateway, staged),
+						() =>
+							gateway.coordinator.claimLegacyHeld(
+								staged.machineId,
+								staged.sessions.second,
+								[],
+							),
+					),
+			);
+		}
 	});
 
 	await t.test("something else happens first", async () => {

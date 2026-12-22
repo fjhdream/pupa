@@ -8,11 +8,13 @@ import {
 	createLegacyStreamSpy,
 	flushAsync,
 	type Gateway,
+	gateScope,
 	machineName,
 	type Outcome,
 	openGateway,
 	running,
 	type Scene,
+	type Staged,
 	streamContract,
 } from "../../gateway-testing.ts";
 import { at } from "../../run-queue-testing.ts";
@@ -130,6 +132,88 @@ test("an agent on the server works until it is done or stopped, however long it 
 		"run.started",
 		"cancelled",
 	]);
+});
+
+test("a run that just ended is not said to wait or to go on", async (t) => {
+	const gateway = await openGateway(t);
+	const { coordinator, deliveryId } = gateway;
+	const waiting: Partial<Scene> = { status: "waiting", lease: null, grace: 5 };
+	const old: Partial<Scene> = { contract: streamContract };
+	const queued: Partial<Scene> = {
+		epoch: 0,
+		status: "queued",
+		lease: null,
+		started: false,
+		dispatched: false,
+	};
+	function finishes({ machineId, runId }: Staged) {
+		return coordinator.finishMachineRun(machineId, runId, {
+			kind: "replied",
+			reply: "Done.",
+			epoch: 1,
+		});
+	}
+	function stops({ runId }: Staged) {
+		return coordinator.cancelRun(deliveryId, runId);
+	}
+	function sweeps() {
+		return coordinator.reconcileOnce();
+	}
+	async function hangsUp({ machineId, sessions }: Staged) {
+		const client = new AbortController();
+		const pull = gateway.startPull(machineId, sessions.first, client.signal);
+		await pull.waits;
+		client.abort();
+		await pull.answer;
+	}
+	async function closes({ machineId, sessions }: Staged) {
+		const close = await coordinator.connectLegacyStream(
+			machineId,
+			machineName,
+			sessions.first,
+			createLegacyStreamSpy().connection,
+			version(streamContract),
+		);
+		await close();
+	}
+	function returns({ machineId, sessions, runId }: Staged) {
+		return coordinator.heartbeatMachine(machineId, {
+			connectionId: sessions.first,
+			runs: [{ runId, epoch: 1, phase: "alive" }],
+		});
+	}
+	function claims({ machineId, sessions, runId }: Staged) {
+		return coordinator.claimLegacyHeld(machineId, sessions.first, [
+			{ runId, phase: "alive" },
+		]);
+	}
+
+	type Call = (staged: Staged) => Promise<unknown>;
+	const races: Array<[Partial<Scene>, Call, Call, string]> = [
+		[{}, hangsUp, finishes, "succeeded"],
+		[old, closes, finishes, "succeeded"],
+		[{ lease: 0, seen: -1 }, sweeps, finishes, "succeeded"],
+		[{ ...queued, connected: "none", seen: -1 }, sweeps, stops, "cancelled"],
+		[waiting, returns, finishes, "succeeded"],
+		[{ ...old, ...waiting }, claims, finishes, "succeeded"],
+	];
+	for (const [scene, call, ends, story] of races) {
+		const staged = await gateway.stage({ ...running, ...scene });
+		let hasEnded = false;
+		await gateScope.run(
+			{
+				afterStore: {
+					renewDurableRunLease: async () => {
+						if (hasEnded) return;
+						hasEnded = true;
+						await ends(staged);
+					},
+				},
+			},
+			() => call(staged),
+		);
+		assert.deepEqual((await staged.changes()).story, [story], call.name);
+	}
 });
 
 async function ending({ store, storyOf }: Gateway, runId: RunId) {
