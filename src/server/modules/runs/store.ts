@@ -32,6 +32,8 @@ export type RunsStore = WorkspacesStore &
 		| "disconnectMachineSession"
 		| "durableRun"
 		| "durableRunsOfMachine"
+		| "owedCommandRuns"
+		| "settleOwedCommandRun"
 		| "expiredLeasedRuns"
 		| "expiredWaitingRuns"
 		| "heartbeatMachine"

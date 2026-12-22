@@ -13,7 +13,9 @@ import {
 import type { ClientMessageId } from "../../../../packages/contract/src/ids.ts";
 import {
 	DeliveryId,
+	MachineId,
 	MemberId,
+	OwnerCommandId,
 	RunId,
 	UserId,
 } from "../../../../packages/contract/src/ids.ts";
@@ -37,6 +39,30 @@ export type RoomLease = {
 	epoch: number;
 	expiresAt: string;
 };
+
+// A late yes that still owes its run, because its computer was away.
+export interface OwedCommandRun {
+	commandId: OwnerCommandId;
+	deliveryId: DeliveryId;
+	machineId: MachineId;
+	createdAt: string;
+}
+
+export const OwedCommandRunRow = z
+	.object({
+		command_id: OwnerCommandId,
+		delivery_id: DeliveryId,
+		machine_id: MachineId,
+		created_at: z.string(),
+	})
+	.transform(
+		(row): OwedCommandRun => ({
+			commandId: row.command_id,
+			deliveryId: row.delivery_id,
+			machineId: row.machine_id,
+			createdAt: row.created_at,
+		}),
+	);
 
 export const newOutboxId = () => `obx_${randomBytes(12).toString("hex")}`;
 

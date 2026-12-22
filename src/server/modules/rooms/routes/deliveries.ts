@@ -86,6 +86,7 @@ import {
 	bindMessageAssets,
 	resolveRequestedAssets,
 } from "../message-assets.ts";
+import { isRetried, unusedYes } from "../owner-commands.ts";
 import type { Room } from "../room.ts";
 import type { CreatedDelivery, Rooms } from "../rooms.ts";
 import type { RoomsStore } from "../store.ts";
@@ -1052,15 +1053,8 @@ export const deliveryRoutes = (
 				return fail(c, 409, "program_not_ready", admission.hint);
 			}
 			const written = await room.append((state) => {
-				const live = [...state.runs.values()].some(
-					(other) =>
-						other.id !== run.id &&
-						other.agentId === run.agentId &&
-						other.triggerMessageId === run.triggerMessageId &&
-						(other.status.kind !== "finished" ||
-							other.status.outcome.kind === "succeeded"),
-				);
-				if (live) return [];
+				if (isRetried(state, run)) return [];
+				const yes = unusedYes(state, run);
 				return [
 					{
 						kind: "run.queued" as const,
@@ -1073,6 +1067,7 @@ export const deliveryRoutes = (
 								? {}
 								: { thinking: run.thinking }),
 							...(run.sync === undefined ? {} : { sync: run.sync }),
+							...(yes === undefined ? {} : { continues: yes.id }),
 						},
 					},
 				];
