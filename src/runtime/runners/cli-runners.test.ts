@@ -200,6 +200,8 @@ test("codex gets the owner tool in every sandbox mode, and its calls are not sho
 			'mcp_servers.pupa.default_tools_approval_mode="approve"',
 			"-c",
 			'approval_policy="never"',
+			"-c",
+			"features.apps=false",
 		]);
 		assert.equal(
 			codex.seen.args[codex.seen.args.indexOf("--sandbox") + 1],

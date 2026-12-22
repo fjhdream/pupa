@@ -212,6 +212,10 @@ function ownerToolConfig({ url }: OwnerTool): string[] {
 		// the agent to ask for approvals that exec always rejects.
 		"-c",
 		'approval_policy="never"',
+		// The owner's ChatGPT connectors, GitHub among them, load even without the
+		// user config. The agent would try those instead of asking the owner.
+		"-c",
+		"features.apps=false",
 	];
 }
 
