@@ -28,6 +28,7 @@ import {
 	Spinner,
 	UploadIcon,
 } from "../../icons.tsx";
+import { memberDisplayName } from "../../labels.ts";
 import { Time } from "../../Time.tsx";
 import { proofFormat } from "./artifact-proof.ts";
 import {
@@ -35,7 +36,6 @@ import {
 	artifactSecondaryExcerpt,
 	deliverableKindLabel,
 	externalUrlOf,
-	memberDisplayName,
 } from "./deliverables.ts";
 import { RegisterDeliverableDialog } from "./RegisterDeliverableDialog.tsx";
 

@@ -28,6 +28,7 @@ import {
 	failureSentence,
 	hostLabel,
 	inSandbox,
+	memberDisplayName,
 	modelLabel,
 	retryWarning,
 	runsWhere,
@@ -513,9 +514,7 @@ export const Timeline = ({
 				if (!artifact) return null;
 				const previous =
 					entry.previousId && state.artifacts.get(entry.previousId);
-				const who =
-					memberById.get(entry.acceptedBy)?.displayName ??
-					t("未知成员", "Unknown member");
+				const who = memberDisplayName(memberById, entry.acceptedBy);
 				return (
 					<p className="join">
 						<span>
@@ -578,9 +577,7 @@ export const Timeline = ({
 				if (edition === undefined) {
 					return null;
 				}
-				const who =
-					memberById.get(edition.finalizedBy)?.displayName ??
-					t("未知成员", "Unknown member");
+				const who = memberDisplayName(memberById, edition.finalizedBy);
 				const selected = selectedEditionId === edition.id;
 				return (
 					<div
@@ -618,9 +615,7 @@ export const Timeline = ({
 			}
 			case "reopened": {
 				const fromEdition = state.editions.get(entry.fromEditionId);
-				const who =
-					memberById.get(entry.reopenedBy)?.displayName ??
-					t("未知成员", "Unknown member");
+				const who = memberDisplayName(memberById, entry.reopenedBy);
 				return (
 					<p className="join">
 						<span>
@@ -650,20 +645,13 @@ export const Timeline = ({
 			<div className="sr-only" aria-live="polite" aria-relevant="additions">
 				{[...state.commands.values()].filter(awaitsOwner).map((command) => {
 					const agent = memberById.get(command.agentId)?.displayName ?? "Agent";
-					const owner =
-						memberById.get(command.ownerId)?.displayName ??
-						t("未知成员", "Unknown member");
+					const owner = memberDisplayName(memberById, command.ownerId);
 					return (
 						<p key={command.id}>
-							{command.ownerId === selfId
-								? t(
-										`${agent} 请你批准一条命令`,
-										`${agent} needs your approval for a command`,
-									)
-								: t(
-										`${agent} 请 ${owner} 批准一条命令`,
-										`${agent} needs approval from ${owner} for a command`,
-									)}
+							{t(
+								`${agent} 请 ${owner} 批准一条命令`,
+								`${agent} needs approval from ${owner} for a command`,
+							)}
 						</p>
 					);
 				})}

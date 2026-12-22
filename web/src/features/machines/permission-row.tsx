@@ -13,15 +13,12 @@ export type Choices<Value extends string> = ReadonlyArray<{
 export function Tag({ label, tone }: { label?: string; tone: Tone }) {
 	return (
 		<span className={`perm-tag perm-tag-${tone}`}>
-			{label ??
-				(tone === "danger"
-					? t("高风险", "High risk")
-					: t("暂不可用", "Unavailable"))}
+			{label ?? t("高风险", "High risk")}
 		</span>
 	);
 }
 
-export function RowValue({ tone, text }: { tone?: Tone; text: string }) {
+export function RowValue({ tone, text }: { tone?: "danger"; text: string }) {
 	return (
 		<span className="perm-row-value">
 			{tone && <Tag tone={tone} />}

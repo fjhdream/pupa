@@ -27,6 +27,7 @@ import {
 	failureSentence,
 	hostLabel,
 	inSandbox,
+	memberDisplayName,
 	retryWarning,
 } from "../../labels.ts";
 import { pollWhileVisible } from "../../visibility.ts";
@@ -379,8 +380,7 @@ function AnsweredLine({
 	ask: AnsweredAsk;
 	memberById: ReadonlyMap<MemberId, Member>;
 }) {
-	const who =
-		memberById.get(ask.by)?.displayName ?? t("未知成员", "Unknown member");
+	const who = memberDisplayName(memberById, ask.by);
 	return (
 		<li>
 			<bdi>{who}</bdi>{" "}
@@ -748,10 +748,7 @@ export const RunGroup = memo(
 											command={command}
 											run={row.run}
 											agentName={agentName(row)}
-											ownerName={
-												memberById.get(command.ownerId)?.displayName ??
-												t("未知成员", "Unknown member")
-											}
+											ownerName={memberDisplayName(memberById, command.ownerId)}
 											mine={command.ownerId === selfId}
 											computer={computerOf(row)}
 										/>

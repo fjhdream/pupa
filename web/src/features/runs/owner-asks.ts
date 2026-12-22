@@ -37,40 +37,33 @@ export function asksByRun(
 	isOffline: (agentId: MemberId) => boolean,
 ): ReadonlyMap<RunId, RunAsks> {
 	const asks = new Map<RunId, RunAsks>();
-	if (commands.size === 0) return asks;
 	const continued = new Set([...runs.values()].map((run) => run.continues));
 	for (const command of commands.values()) {
-		const { status } = command;
-		if (status.kind === "withdrawn") continue;
-		const before = asks.get(command.runId) ?? noAsks;
+		const { id, runId, status } = command;
+		const { holding, open, answered, owed } = asks.get(runId) ?? noAsks;
 		if (awaitsOwner(command)) {
-			asks.set(command.runId, {
-				...before,
-				holding: before.holding || status.kind === "waiting",
-				open: [...before.open, command],
+			asks.set(runId, {
+				holding: holding || status.kind === "waiting",
+				open: [...open, command],
+				answered,
+				owed,
 			});
-			continue;
+		} else if (status.kind === "decided") {
+			const { by, allowed, late } = status;
+			const waits =
+				allowed &&
+				late &&
+				command.claim === undefined &&
+				!continued.has(id) &&
+				isOffline(command.agentId);
+			const shown = visibleCommand(command.command);
+			asks.set(runId, {
+				holding,
+				open,
+				answered: [...answered, { id, by, allowed, command: shown }],
+				owed: waits ? [...owed, id] : owed,
+			});
 		}
-		if (status.kind !== "decided") continue;
-		const owed =
-			status.allowed &&
-			status.late &&
-			command.claim === undefined &&
-			!continued.has(command.id) &&
-			isOffline(command.agentId);
-		asks.set(command.runId, {
-			...before,
-			answered: [
-				...before.answered,
-				{
-					id: command.id,
-					by: status.by,
-					allowed: status.allowed,
-					command: visibleCommand(command.command),
-				},
-			],
-			owed: owed ? [...before.owed, command.id] : before.owed,
-		});
 	}
 	return asks;
 }

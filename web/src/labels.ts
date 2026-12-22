@@ -2,15 +2,24 @@ import type {
 	AgentHost,
 	AgentModel,
 	BlockedState,
+	Member,
 	ProbeProblem,
 	RunFailure,
 	RunnerKind,
 } from "@pupa/contract/events.ts";
+import type { MemberId } from "@pupa/contract/ids.ts";
 import type { OrgRole } from "@pupa/contract/orgs.ts";
 import type { Resting } from "@pupa/contract/programs.ts";
 import type { ProgramStatus } from "@pupa/contract/web-api.ts";
 import type { WorkspaceBacking } from "@pupa/contract/workspaces.ts";
 import { locale, t } from "./i18n.ts";
+
+export function memberDisplayName(
+	memberById: ReadonlyMap<MemberId, Member>,
+	id: MemberId,
+): string {
+	return memberById.get(id)?.displayName ?? t("未知成员", "Unknown member");
+}
 
 const modelLabels: Partial<Record<AgentModel, string>> = {
 	get opus() {
