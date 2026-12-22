@@ -23,6 +23,12 @@ import {
 	claudePermissionsOf,
 } from "../../../packages/contract/src/permissions.ts";
 import {
+	type OwnerTool,
+	ownerToolName,
+	ownerToolServer,
+	ownerToolTimeoutMs,
+} from "../owner-tool.ts";
+import {
 	type AgentRunner,
 	assertRunnerAttachments,
 	type RunImage,
@@ -212,6 +218,34 @@ export const mapSdkMessage = (message: unknown): SdkEvent => {
 	}
 };
 
+// How Claude Code names the tool in its messages and permission rules.
+const ownerToolId = `mcp__${ownerToolServer}__${ownerToolName}`;
+
+// The per-server `timeout` overrides MCP_TOOL_TIMEOUT and also lifts the limit
+// of five minutes without a word from the server, which that variable does not.
+function ownerToolConfig({ url }: OwnerTool) {
+	return {
+		mcpServers: {
+			[ownerToolServer]: { type: "http", url, timeout: ownerToolTimeoutMs },
+		},
+	};
+}
+
+// The machine program reports this tool's steps itself.
+function withoutOwnerToolSteps(
+	emit: (step: RunStep) => void,
+): (step: RunStep) => void {
+	const calls = new Set<string>();
+	return (step) => {
+		if (step.kind === "tool" && step.tool === ownerToolId) {
+			calls.add(step.callId);
+			return;
+		}
+		if (step.kind === "tool-result" && calls.has(step.callId)) return;
+		emit(step);
+	};
+}
+
 type ClaudeRunnerOptions = CliRunnerOptions & {
 	env?: NodeJS.ProcessEnv;
 };
@@ -352,6 +386,7 @@ const claudeArgs = (
 	permissions: ClaudePermissions,
 	withImages: boolean,
 	effort: string | undefined,
+	mcpConfigFile: string | undefined,
 ): string[] => [
 	"--print",
 	"--output-format",
@@ -380,6 +415,9 @@ const claudeArgs = (
 	...(appendFile === undefined
 		? []
 		: ["--append-system-prompt-file", appendFile]),
+	...(mcpConfigFile === undefined
+		? []
+		: ["--mcp-config", mcpConfigFile, "--allowedTools", ownerToolId]),
 ];
 
 const resolveWorkspaceScratch = (
@@ -487,6 +525,17 @@ const prepareLaunch = (
 			),
 			{ mode: 0o600 },
 		);
+		let mcpConfigFile: string | undefined;
+		if (request.ownerTool !== undefined) {
+			// A command line is readable by every program on the computer, and the
+			// address carries a token.
+			mcpConfigFile = join(privateDir, "mcp.json");
+			writeFileSync(
+				mcpConfigFile,
+				JSON.stringify(ownerToolConfig(request.ownerTool)),
+				{ mode: 0o600 },
+			);
+		}
 		const images = request.images ?? [];
 		return {
 			args: claudeArgs(
@@ -496,6 +545,7 @@ const prepareLaunch = (
 				permissions,
 				images.length > 0,
 				thinking?.effort ?? undefined,
+				mcpConfigFile,
 			),
 			cwd: workspace,
 			scratchDir,
@@ -700,6 +750,7 @@ export const createClaudeCodeRunner =
 			pathBase,
 			childrenDir,
 		});
+		const emitStep = withoutOwnerToolSteps(emit);
 		try {
 			let reply: string | undefined;
 			for (;;) {
@@ -718,7 +769,7 @@ export const createClaudeCodeRunner =
 				}
 				const event = mapSdkMessage(next.value);
 				if (event.kind === "reply") reply = event.text;
-				else for (const step of event.steps) emit(step);
+				else for (const step of event.steps) emitStep(step);
 			}
 		} catch (error) {
 			if (isMissingCommand(error)) {
