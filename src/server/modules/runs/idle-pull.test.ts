@@ -18,6 +18,15 @@ import { contractVersion } from "../../../../packages/contract/src/version.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { createLogger } from "../../../runtime/log.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
+import {
+	announce,
+	at,
+	emptyWorld,
+	type Host,
+	insertRun,
+	insertWorkspace,
+	openWorld,
+} from "../../run-queue-testing.ts";
 import { defaultOrgId, type Store } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
@@ -307,4 +316,120 @@ test("the idle check refuses another connection, a pending or stale sync, an ope
 
 	await m.store.revokeMachine(m.machineId, m.user.id, m.iso());
 	assert.equal(await checkIdle(m), false);
+});
+
+test("the idle check minds open entries, and only this machine's open runs and syncs", async (t) => {
+	const world = await openWorld(t);
+	const { store, mine, theirs, connection, room } = world;
+	await store.recordMachinePrograms({
+		id: mine,
+		connectionId: connection,
+		programs: readyReport(),
+		at: at(-60),
+	});
+
+	async function addEntry() {
+		await announce(
+			store,
+			world,
+			newId.member(),
+			[{ seq: 1, topic: "run.queued", handled: false, names: "no run" }],
+			newId.run(),
+		);
+	}
+	async function claimEntryUntil(until: string) {
+		const claimed = await store.claimOutbox("gateway", at(-30), until, 1);
+		assert.equal(claimed.length, 1);
+	}
+	async function addRun(host: Host) {
+		const id = newId.run();
+		await insertRun(store, world, {
+			id,
+			agentId: newId.member(),
+			seq: 1,
+			host,
+			runner: "claude-code",
+			status: "queued",
+			cancelled: false,
+			dispatched: false,
+			rerun: false,
+			started: false,
+			grace: null,
+			lease: null,
+		});
+		return id;
+	}
+	async function addSync(machineId: MachineId) {
+		const { id } = await store.enqueueWorkspaceSync({
+			id: newId.workspaceSync(),
+			workspaceId: await insertWorkspace(world, room, newId.member()),
+			deliveryId: room,
+			machineId,
+			direction: "pull",
+			requestedBy: null,
+			createdAt: at(-50),
+		});
+		return id;
+	}
+
+	const cases: Array<[string, boolean, () => Promise<unknown>]> = [
+		["nothing", true, async () => undefined],
+		["an entry nobody took", false, addEntry],
+		[
+			"an entry a gateway is handling",
+			true,
+			async () => {
+				await addEntry();
+				await claimEntryUntil(at(1));
+			},
+		],
+		[
+			"an entry whose gateway ran out of time",
+			false,
+			async () => {
+				await addEntry();
+				await claimEntryUntil(at(0));
+			},
+		],
+		["a run here", false, () => addRun("mine")],
+		["a run on another machine", true, () => addRun("theirs")],
+		["a run on the server", true, () => addRun("server, was mine")],
+		[
+			"a finished run here",
+			true,
+			async () => {
+				const runId = await addRun("mine");
+				await store.settleDurableRun({ runId, updatedAt: at(-40) });
+			},
+		],
+		["a sync here", false, () => addSync(mine)],
+		["a sync on another machine", true, () => addSync(theirs)],
+		[
+			"a sync that ended here long ago",
+			true,
+			async () => {
+				await store.completeWorkspaceSync({
+					syncId: await addSync(mine),
+					machineId: mine,
+					ok: true,
+					updatedAt: at(-45),
+				});
+			},
+		],
+	];
+	const idle: Record<string, boolean> = {};
+	for (const [what, , add] of cases) {
+		await emptyWorld(world);
+		await add();
+		idle[what] = await store.touchIdleMachine({
+			id: mine,
+			connectionId: connection,
+			at: at(0),
+			staleSyncBefore: at(-30),
+		});
+	}
+	assert.deepEqual(
+		idle,
+		Object.fromEntries(cases.map(([what, expected]) => [what, expected])),
+	);
 });

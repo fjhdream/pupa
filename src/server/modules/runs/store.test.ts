@@ -9,6 +9,12 @@ import {
 } from "../../../../packages/contract/src/ids.ts";
 import { contractVersion } from "../../../../packages/contract/src/version.ts";
 import { Email } from "../../../../packages/contract/src/web-api.ts";
+import {
+	connectMachine,
+	openWorld,
+	type World,
+	waitsForLock,
+} from "../../run-queue-testing.ts";
 import { defaultOrgId, type OutboxInsert } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
@@ -274,6 +280,7 @@ async function openMachine(t: TestContext) {
 
 test("sending a job ends its machine's grace unless another run there still waits out the drop", async (t) => {
 	const { store, reconnectedMachine, graceOf, runOn } = await openMachine(t);
+	const unrelated = await reconnectedMachine();
 	const bystander = await reconnectedMachine();
 	const away = runOn(bystander.id);
 	await store.insertDurableRun(away);
@@ -323,6 +330,7 @@ test("sending a job ends its machine's grace unless another run there still wait
 		assert.equal(await graceOf(machineId), graceAfter, status);
 	}
 	assert.equal(await graceOf(bystander.id), at(50));
+	assert.equal(await graceOf(unrelated.id), at(50));
 });
 
 test("a machine gets a grace only while it is away, and only one that has not passed", async (t) => {
@@ -363,4 +371,53 @@ test("only the current session of a machine can end its grace, and ends no other
 		[await graceOf(third.id), await graceOf(other.id)],
 		[null, at(50)],
 	);
+});
+
+// Another gateway connects a new session to the machine, and commits only once
+// the call waits for that machine.
+async function duringTakeover<T>(
+	t: TestContext,
+	call: (world: World) => Promise<T>,
+) {
+	const world = await openWorld(t);
+	const gateway = await openPostgresStore(world.url);
+	t.after(() => gateway.close());
+	const newcomer = newId.machineConnection();
+	const { waiting } = await gateway.transaction("machines", async () => {
+		await connectMachine(gateway, world.mine, newcomer);
+		const waiting = call(world);
+		await eventually(
+			() => waitsForLock(world),
+			"the call waits for the machine",
+		);
+		return { waiting };
+	});
+	const answer = await waiting;
+	const machine = await world.store.machineState(world.mine);
+	return { answer, newcomer, connected: machine?.connectionId };
+}
+
+test("a session that leaves while another takes over does not end the new one", async (t) => {
+	const { answer, newcomer, connected } = await duringTakeover(
+		t,
+		({ store, mine, connection }) =>
+			store.disconnectMachineSession({
+				id: mine,
+				connectionId: connection,
+				at: at(3),
+				graceMs: 10_000,
+			}),
+	);
+	assert.equal(answer, undefined);
+	assert.equal(connected, newcomer);
+});
+
+test("of two sessions that connect at once, the later one replaces the earlier", async (t) => {
+	const last = newId.machineConnection();
+	const { answer, newcomer, connected } = await duringTakeover(
+		t,
+		({ store, mine }) => connectMachine(store, mine, last),
+	);
+	assert.deepEqual(answer, { previousConnectionId: newcomer });
+	assert.equal(connected, last);
 });
