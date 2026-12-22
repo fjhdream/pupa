@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import type { HttpBindings } from "@hono/node-server";
@@ -196,6 +196,47 @@ test("a run keeps its reply when its files cannot be pushed, and a later push se
 	assert.equal((await room()).workspace.lastSyncError, null);
 	assert.equal(link.sent.length, fileCount);
 	assert.equal(new Set(link.sent).size, fileCount);
+});
+
+test("the next run keeps the files a push left behind and brings them to the server", async (t) => {
+	const seen: string[] = [];
+	const drafts = ["first", "second", undefined];
+	const { client, deliveryId, link, room } = await connectMachine(
+		t,
+		async ({ workspace }) => {
+			const notes = join(workspace.rootPath, "notes.md");
+			const draft = drafts.shift();
+			if (draft === undefined) {
+				seen.push(readFileSync(notes, "utf8"));
+			} else {
+				writeFileSync(notes, draft);
+			}
+			return { reply: "Done." };
+		},
+	);
+	async function afterRun(count: number) {
+		await say(client, deliveryId, "@worker go on");
+		await eventually(async () => {
+			const runs = [...(await room()).state.runs.values()];
+			return (
+				runs.length === count &&
+				runs.every(({ status }) => status.kind === "finished")
+			);
+		}, `run ${count} finishes`);
+		return (await room()).workspace;
+	}
+
+	assert.equal((await afterRun(1)).remoteRevision, 1);
+	link.cuts = () => true;
+	const cut = await afterRun(2);
+	assert.equal(cut.remoteRevision, 1);
+	assert.notEqual(cut.lastSyncError, null);
+
+	link.cuts = () => false;
+	const caughtUp = await afterRun(3);
+	assert.deepEqual(seen, ["second"]);
+	assert.equal(caughtUp.remoteRevision, 2);
+	assert.equal(caughtUp.lastSyncError, null);
 });
 
 test("a server agent's run keeps its reply when its files cannot be pushed", async (t) => {
