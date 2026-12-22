@@ -114,9 +114,20 @@ export function OwnerAsk({
 							onToggle={() => setDetailsOpen(!detailsOpen)}
 						/>
 					</p>
-					<code id={`${id}-command`} className="ask-command">
-						{visibleCommand(command.command)}
-					</code>
+					<div id={`${id}-command`}>
+						<code className="ask-command">
+							{visibleCommand(command.command)}
+						</code>
+						{command.cwd !== undefined && (
+							<p className="ask-where">
+								{t("在", "Runs in the")}{" "}
+								<code className="ask-folder">
+									{visibleCommand(command.cwd)}
+								</code>{" "}
+								{t("目录运行", "folder")}
+							</p>
+						)}
+					</div>
 				</div>
 				{mine ? (
 					<div className="ask-actions">
@@ -167,16 +178,6 @@ export function OwnerAsk({
 										"It can use the files and logins on the owner’s computer, this one time.",
 									)}
 						</dd>
-						{command.cwd !== undefined && (
-							<>
-								<dt>{t("目录", "Folder")}</dt>
-								<dd>
-									<code className="run-code">
-										{visibleCommand(command.cwd)}
-									</code>
-								</dd>
-							</>
-						)}
 						{computer !== undefined && (
 							<>
 								<dt>{t("电脑", "Computer")}</dt>

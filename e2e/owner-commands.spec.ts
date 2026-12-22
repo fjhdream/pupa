@@ -87,6 +87,13 @@ test("an agent asks the owner of its computer to push, and only that owner can a
 	// A yes in time runs the command, and the same run goes on.
 	await send(page, `@ana-codex ${e2e.ownerPushTrigger} topic-yes`);
 	await expect(ask(page)).toContainText("git push -u origin topic-yes");
+	// The same command does something else in another folder.
+	await expect(ask(page)).toContainText("在 work/site 目录运行");
+	await expect(
+		ask(page).getByRole("button", { name: "允许" }),
+	).toHaveAccessibleDescription(
+		"git push -u origin topic-yes 在 work/site 目录运行",
+	);
 	await expect(ask(page)).not.toContainText(e2e.ownerPushReason);
 	await expect(ask(ben.page)).toContainText("等 Ana Lima 批准");
 	await expect(ask(ben.page).getByRole("button", { name: "允许" })).toHaveCount(
@@ -115,7 +122,6 @@ test("an agent asks the owner of its computer to push, and only that owner can a
 	await send(page, `@ana-codex ${e2e.ownerPushTrigger} topic-no`);
 	await ask(page).getByRole("button", { name: "详情" }).click();
 	await expect(ask(page)).toContainText(e2e.ownerPushReason);
-	await expect(ask(page)).toContainText("work/site");
 	await expect(ask(page)).toContainText(computer);
 	await shot(page, "owner-commands-01-details");
 	await ask(page).getByRole("button", { name: "拒绝" }).click();

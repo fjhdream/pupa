@@ -4980,6 +4980,17 @@ fieldset.field > legend {
 	white-space: pre-wrap;
 }
 
+.ask-where {
+	margin: 4px 0 0;
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
+.ask-folder {
+	color: var(--text);
+	font-family: var(--font-mono);
+}
+
 .ask-toggle {
 	display: inline-flex;
 	align-items: center;
