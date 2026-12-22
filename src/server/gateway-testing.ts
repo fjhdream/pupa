@@ -23,11 +23,11 @@ import { readyReport } from "../../packages/contract/src/programs.ts";
 import { contractVersion } from "../../packages/contract/src/version.ts";
 import { Email } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
+import type { AgentRunner } from "../runtime/runner.ts";
 import { createLocalEventStream } from "./event-stream.ts";
 import { createDirectoryObjectStore } from "./modules/images/index.ts";
 import { openRooms, type Rooms } from "./modules/rooms/index.ts";
 import {
-	type CoordinatorRole,
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
 } from "./modules/runs/index.ts";
@@ -135,14 +135,17 @@ export interface LegacyStreamSpy {
 	connection: Parameters<DurableRunCoordinator["connectLegacyStream"]>[3];
 	events: MachineEvent[];
 	nextJob: Promise<MachineJob>;
+	ends: Array<"closed" | "aborted">;
 }
 
 export function createLegacyStreamSpy(): LegacyStreamSpy {
 	const events: MachineEvent[] = [];
+	const ends: LegacyStreamSpy["ends"] = [];
 	const jobDeferred = Promise.withResolvers<MachineJob>();
 	let gotJob = false;
 	return {
 		events,
+		ends,
 		nextJob: jobDeferred.promise,
 		connection: {
 			send: (event) => {
@@ -152,8 +155,12 @@ export function createLegacyStreamSpy(): LegacyStreamSpy {
 					jobDeferred.resolve(event.job);
 				}
 			},
-			close: () => {},
-			abort: () => {},
+			close: () => {
+				ends.push("closed");
+			},
+			abort: () => {
+				ends.push("aborted");
+			},
 		},
 	};
 }
@@ -216,11 +223,12 @@ export interface Gateway {
 	ownerId: UserId;
 	deliveryId: DeliveryId;
 	stage(scene: Scene): Promise<Staged>;
-	// Queues a run of a new agent the way a mention does.
+	// Queues a run of a new agent the way a mention does. Without delivery only
+	// the room knows of it so far.
 	queueRun(
 		host: Scene["host"],
 		machineId: MachineId,
-		options?: { hasTrigger: boolean },
+		options?: { hasTrigger?: boolean; isDelivered?: boolean },
 	): Promise<RunId>;
 	// What the room says about the run, after its first `since` events.
 	storyOf(runId: RunId, since?: number): Promise<string[]>;
@@ -230,6 +238,7 @@ export interface Gateway {
 		machineId: MachineId,
 		connectionId: MachineConnectionId,
 		signal: AbortSignal,
+		freeSlots?: number,
 	): {
 		waits: Promise<void>;
 		answer: ReturnType<DurableRunCoordinator["pullMachineJobs"]>;
@@ -255,10 +264,17 @@ function secondsFromNow(iso: string) {
 	return (Date.parse(iso) - Date.parse(at(0))) / 1000;
 }
 
+// Runs agents of its own only when it has a runner for them.
 export async function openGateway(
 	t: TestContext,
-	role: CoordinatorRole = "control",
+	serverRunner?: AgentRunner,
 ): Promise<Gateway> {
+	// A promise that never settles would let the process end with code 0, and
+	// the test would be gone without a word.
+	const overdue = setTimeout(() => {
+		throw new Error("The test waits for something that does not come.");
+	}, 30_000);
+	t.after(() => clearTimeout(overdue));
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const dir = mkdtempSync(join(tmpdir(), "pupa-gateway-"));
 	const log = createLogger(() => {});
@@ -297,10 +313,10 @@ export async function openGateway(
 		rooms: wrapRooms(rooms),
 		eventStream,
 		objectStore,
-		runners: { "claude-code": async () => ({ reply: "Done on the server." }) },
+		runners: { "claude-code": serverRunner ?? (async () => ({ reply: "" })) },
 		log,
 		dataDir: dir,
-		role,
+		role: serverRunner === undefined ? "control" : "all",
 		graceMs,
 		now,
 	});
@@ -335,7 +351,7 @@ export async function openGateway(
 	async function queueRun(
 		host: Scene["host"],
 		machineId: MachineId,
-		{ hasTrigger }: { hasTrigger: boolean } = { hasTrigger: true },
+		{ hasTrigger = true, isDelivered = true } = {},
 	) {
 		const [agentId, runId] = [newId.member(), newId.run()];
 		const triggerMessageId = newId.message();
@@ -373,7 +389,7 @@ export async function openGateway(
 				{ kind: "run.queued", run: { id: runId, agentId, triggerMessageId } },
 			]);
 		});
-		await coordinator.drainOutboxOnce();
+		if (isDelivered) await coordinator.drainOutboxOnce();
 		return runId;
 	}
 
@@ -523,13 +539,14 @@ export async function openGateway(
 		machineId: MachineId,
 		connectionId: MachineConnectionId,
 		signal: AbortSignal,
+		freeSlots = 0,
 	) {
 		const waits = Promise.withResolvers<void>();
 		listening.set(signal, waits.resolve);
 		const answer = coordinator.pullMachineJobs(
 			machineId,
 			machineName,
-			{ connectionId, freeSlots: 0, waitMs: 30_000 },
+			{ connectionId, freeSlots, waitMs: 60_000 },
 			{ signal },
 		);
 		return { waits: waits.promise, answer };
