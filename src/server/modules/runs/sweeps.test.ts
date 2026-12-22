@@ -149,6 +149,15 @@ const graces: Row[] = [
 
 const queue: Row[] = [
 	[queued, { answer: "connected" }],
+	// It dropped, and nobody has noticed yet.
+	[
+		{ ...queued, seen: -5 },
+		{
+			answer: "connected",
+			run: { status: "waiting", graceSince: 0, graceDeadline: 5 },
+			story: ["waits from 0 to 5"],
+		},
+	],
 	[
 		{ ...queued, cancelled: true },
 		{ answer: "connected", run: finished, ...cancelled },
@@ -239,26 +248,35 @@ test("a sweep loses to a stop or a machine that comes first", async (t) => {
 		});
 	}
 	const back = { leaseHolder: "second", leaseExpiresAt: 4.5 };
-	const [parked, ended, given] = [
-		await gateway.stage(overdue),
-		await gateway.stage({ ...overdue, seen: -10 }),
-		await gateway.stage({ ...overdue, ...waiting, grace: 0 }),
-	];
-	await store.renewDurableRunLease({
-		runId: ended.runId,
-		epoch: 1,
-		leaseExpiresAt: at(5),
-		updatedAt: at(0),
-	});
+	const parked = await gateway.stage(overdue);
 	await interrupted(
 		"renewDurableRunLease",
 		() => returns(parked),
 		() => coordinator.reconcileOnce(),
 	);
 	assert.deepEqual(await parked.changes(), { run: back, story: [] });
-	assert.deepEqual((await given.changes()).story, lost.story);
 
-	for (const scene of [{ seen: -10 }, { ...waiting, grace: 0 }]) {
+	const busy = await gateway.stage(overdue);
+	await interrupted(
+		"renewDurableRunLease",
+		() =>
+			coordinator.recordMachineSteps(busy.machineId, busy.runId, {
+				batch: 0,
+				steps: [{ kind: "note", text: "Reading" }],
+				epoch: 1,
+			}),
+		() => coordinator.reconcileOnce(),
+	);
+	assert.deepEqual(await busy.changes(), {
+		run: { stepCount: 1, nextBatch: 1, leaseExpiresAt: 4.5 },
+		story: ["step: note"],
+	});
+
+	for (const scene of [
+		{ seen: -10 },
+		{ ...waiting, grace: 0 },
+		{ ...settling, grace: 0 },
+	]) {
 		const staged = await gateway.stage({ ...overdue, ...scene });
 		await interrupted(
 			"in the room",
@@ -277,6 +295,7 @@ test("a mention of a machine agent queues, waits or fails by where the machine i
 	const idle: Scene = { ...running, status: "finished" };
 	const rows: Row[] = [
 		[{}, { answer: "queued" }],
+		[{ seen: -5 }, { answer: "waiting, waits from 0 to 5" }],
 		[{ ...away, seen: -1 }, { answer: "waiting, waits from 0 to 9" }],
 		[
 			{ ...away, seen: -10, machineGrace: 5 },
