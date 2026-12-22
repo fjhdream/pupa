@@ -29,6 +29,7 @@ import {
 	MemberId,
 	MessageId,
 	OrgId,
+	OwnerCommandId,
 	RunId,
 	UserId,
 	WorkspaceId,
@@ -526,6 +527,10 @@ export const DecideCheckRequest = z.object({
 });
 export type DecideCheckRequest = z.infer<typeof DecideCheckRequest>;
 
+// The owner of the computer answering one request. Since web 5.2.0.
+export const DecideCommandRequest = z.object({ allowed: z.boolean() });
+export type DecideCommandRequest = z.infer<typeof DecideCommandRequest>;
+
 export const CreateInviteRequest = z.object({ email: Email });
 export type CreateInviteRequest = z.infer<typeof CreateInviteRequest>;
 
@@ -902,6 +907,13 @@ export const webApi = {
 		params: z.object({ id: DeliveryId, checkId: CheckId }),
 		body: DecideCheckRequest,
 	}),
+	decideCommand: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/commands/:commandId",
+		access: "session",
+		params: z.object({ id: DeliveryId, commandId: OwnerCommandId }),
+		body: DecideCommandRequest,
+	}),
 	createInvite: route({
 		method: "POST",
 		pattern: "/api/deliveries/:id/invites",
@@ -1087,6 +1099,8 @@ export const paths = {
 	context: (id: DeliveryId) => pathOf(webApi.patchContext, { id }),
 	decideCheck: (id: DeliveryId, checkId: CheckId) =>
 		pathOf(webApi.decideCheck, { id, checkId }),
+	decideCommand: (id: DeliveryId, commandId: OwnerCommandId) =>
+		pathOf(webApi.decideCommand, { id, commandId }),
 	invites: (id: DeliveryId) => pathOf(webApi.createInvite, { id }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		pathOf(webApi.cancelRun, { id, runId }),

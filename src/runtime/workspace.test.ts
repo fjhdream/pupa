@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { newId, WorkspaceId } from "../../packages/contract/src/ids.ts";
+import { createOrigin, git } from "./git-test-helpers.ts";
 import { hidingWorkspace, type RunRequest } from "./runner.ts";
 import { RunnerFailedError } from "./runner-failure.ts";
 import {
@@ -396,7 +397,7 @@ test("scanWorkspaceFiles scans regular files deterministically, skips ignored di
 	mkdirSync(join(ws.rootPath, "node_modules", "pkg"), { recursive: true });
 	mkdirSync(join(ws.rootPath, "src", "sub"), { recursive: true });
 
-	writeFileSync(join(ws.rootPath, ".git", "HEAD"), "ref");
+	writeFileSync(join(ws.rootPath, ".git", "index.lock"), "left behind");
 	writeFileSync(join(ws.rootPath, "node_modules", "pkg", "index.js"), "x");
 	writeFileSync(join(ws.rootPath, ".pupa-scratch", "gitconfig"), "git");
 	writeFileSync(join(ws.rootPath, "inbox", "in.txt"), "in");
@@ -452,6 +453,43 @@ test("scanWorkspaceFiles scans regular files deterministically, skips ignored di
 		["b.md"],
 	);
 	assert.deepEqual(scanWorkspaceFiles(join(base, "missing")), []);
+});
+
+test("the scans leave out every repository and worktree with all its files, and keep the files next to them", () => {
+	const base = tempDir();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ rootPath: join(base, "work") }),
+	);
+	const clone = join(ws.rootPath, "code", "deep", "app");
+	mkdirSync(join(ws.rootPath, "code", "deep"), { recursive: true });
+	git(base, "clone", "--quiet", createOrigin(join(base, "origin")), clone);
+	git(clone, "worktree", "add", "--quiet", join(ws.rootPath, "code", "tree"));
+	git(ws.rootPath, "init", "--quiet", "no-commit-yet");
+	writeFileSync(join(ws.rootPath, "no-commit-yet", "draft.ts"), "draft");
+	symlinkSync(clone, join(ws.rootPath, "linked"));
+	// What a sandbox leaves behind, or a broken clone.
+	mkdirSync(join(ws.rootPath, "empty-dir", ".git", "info"), {
+		recursive: true,
+	});
+	writeFileSync(join(ws.rootPath, "empty-dir", ".git", "info", "x"), "x");
+	writeFileSync(join(ws.rootPath, "empty-dir", "kept.md"), "kept");
+	writeFileSync(join(ws.rootPath, ".git"), "");
+	writeFileSync(join(ws.rootPath, "code", "notes.md"), "notes");
+
+	assert.deepEqual(
+		scanWorkspaceFilesChecked(ws.rootPath).files.map((file) => file.path),
+		["code/notes.md", "empty-dir/kept.md"],
+	);
+
+	git(base, "clone", "--quiet", clone, join(ws.outboxPath, "app"));
+	writeFileSync(join(ws.outboxPath, "report.md"), "report");
+	rmSync(join(ws.rootPath, ".git"));
+	git(ws.rootPath, "init", "--quiet");
+	assert.deepEqual(scanWorkspaceFiles(ws.rootPath), []);
+	assert.deepEqual(
+		scanOutboxFiles(ws.outboxPath).map((file) => file.path),
+		["report.md"],
+	);
 });
 
 test("scanOutboxFiles scans nested outbox files relative to outboxPath and skips symlinks and .DS_Store", () => {

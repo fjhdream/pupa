@@ -24,6 +24,7 @@ import {
 	LeaseRow,
 	newOutboxId,
 	OutboxRunMetadata,
+	OwedCommandRunRow,
 	RoomMemberRow,
 	SnapshotRow,
 } from "./rows.ts";
@@ -51,6 +52,7 @@ export type RoomsStore = Pick<
 	| "invite"
 	| "inviterOf"
 	| "messageByClientId"
+	| "oweCommandRun"
 	| "parkRoomLease"
 	| "pendingOutboxRunIds"
 	| "releaseRoomLease"
@@ -133,6 +135,9 @@ export const roomsStoreOver = (
 	| "inviterOf"
 	| "acceptInvite"
 	| "closeInvitesNotAllowedBy"
+	| "oweCommandRun"
+	| "owedCommandRuns"
+	| "settleOwedCommandRun"
 > => {
 	const deliveryListColumns = `${deliveryColumns}, d.review_status, d.latest_edition_number`;
 	const messageHolding = ({
@@ -672,6 +677,30 @@ export const roomsStoreOver = (
 				  AND NOT (${["FALSE", ...keeps].join(" OR ")})`,
 				params,
 			);
+		},
+		oweCommandRun: async ({ commandId, deliveryId, machineId, createdAt }) => {
+			await query(
+				`INSERT INTO owed_command_runs (command_id, delivery_id, machine_id, created_at)
+				VALUES ($1, $2, $3, $4)
+				ON CONFLICT (command_id) DO NOTHING`,
+				[commandId, deliveryId, machineId, createdAt],
+			);
+		},
+		owedCommandRuns: (machineId) =>
+			many(
+				`SELECT o.command_id, o.delivery_id, o.machine_id, o.created_at
+				FROM owed_command_runs o
+				JOIN machines m ON m.id = o.machine_id
+				WHERE m.revoked_at IS NULL AND m.connection_id IS NOT NULL
+				  AND ($1::text IS NULL OR o.machine_id = $1)
+				ORDER BY o.created_at, o.command_id`,
+				[machineId ?? null],
+				(row) => OwedCommandRunRow.parse(row),
+			),
+		settleOwedCommandRun: async (commandId) => {
+			await query("DELETE FROM owed_command_runs WHERE command_id = $1", [
+				commandId,
+			]);
 		},
 	};
 };

@@ -7,6 +7,8 @@ import {
 	RunId,
 } from "../../../../../packages/contract/src/ids.ts";
 import {
+	type MachineCommandAnswer,
+	MachineCommandRequest,
 	MachineHeartbeatRequest,
 	type MachineHeldClaim,
 	MachineHeldReport,
@@ -348,6 +350,25 @@ export const machineRoutes = (
 			))
 				? c.body(null, 204)
 				: fenced(c, 404, "result_fenced");
+		}),
+	);
+
+	mount(
+		app,
+		machineApi.command,
+		authenticated(async (c, machine) => {
+			const runId = RunId.safeParse(c.req.param("runId"));
+			if (!runId.success) return notFound(c);
+			const body = await parseBody(c, MachineCommandRequest);
+			if (!body.ok) return body.response;
+			const answer = await coordinator.askOwner(
+				machine,
+				runId.data,
+				body.value,
+			);
+			return answer === undefined
+				? fenced(c, 404, "command_fenced")
+				: c.json({ answer } satisfies MachineCommandAnswer);
 		}),
 	);
 

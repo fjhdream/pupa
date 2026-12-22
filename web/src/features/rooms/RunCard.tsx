@@ -6,7 +6,7 @@ import type {
 	MemberId,
 	RunId,
 } from "@pupa/contract/ids.ts";
-import type { Run } from "@pupa/contract/room.ts";
+import { followUpRun, type Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
 import { agentHostOf } from "../../agent-hosts.ts";
 import { api, type ClientError, errorText } from "../../api.ts";
@@ -23,15 +23,20 @@ import {
 	Spinner,
 	StopIcon,
 } from "../../icons.tsx";
-import { failureSentence, inSandbox, retryWarning } from "../../labels.ts";
-import { pollWhileVisible } from "../../visibility.ts";
-import { MessageBody } from "./MessageBody.tsx";
-import { MessageRow } from "./MessageRow.tsx";
-import { useStepPage } from "./message-pages.ts";
 import {
+	failureSentence,
+	hostLabel,
+	inSandbox,
+	memberDisplayName,
+	retryWarning,
+} from "../../labels.ts";
+import { pollWhileVisible } from "../../visibility.ts";
+import {
+	type AnsweredAsk,
 	conclusionPlacement,
+	elapsedMs,
 	failedStepCount,
-	followUpRun,
+	failedToolCount,
 	type GroupedRun,
 	groupAppearance,
 	groupExpanded,
@@ -41,23 +46,22 @@ import {
 	headline,
 	latestStepCount,
 	moreStepsLabel,
+	noAsks,
+	pairSteps,
+	type RunAsks,
 	type RunConclusion,
 	type RunState,
 	runConclusion,
 	runState,
 	stepCount,
 	stepsToShow,
-	stopLabel,
+	unpushedLabel,
 	type WatchLine,
 	watchCopy,
-} from "./run-group.ts";
-import {
-	elapsedMs,
-	failedToolCount,
-	pairSteps,
-	type StepView,
-	type ToolState,
-} from "./run-view.ts";
+} from "../runs/index.ts";
+import { MessageRow } from "./MessageRow.tsx";
+import { OwnerAsk } from "./OwnerAsk.tsx";
+import { StepList, StopButton } from "./RunParts.tsx";
 
 const useNow = (ticking: boolean) => {
 	const [now, setNow] = useState(() => Date.now());
@@ -66,110 +70,6 @@ const useNow = (ticking: boolean) => {
 		return pollWhileVisible(() => setNow(Date.now()), 1000);
 	}, [ticking]);
 	return now;
-};
-
-const toolStateLabel = {
-	get running() {
-		return t("进行中", "In progress");
-	},
-	get succeeded() {
-		return t("成功", "Succeeded");
-	},
-	get failed() {
-		return t("失败", "Failed");
-	},
-	get interrupted() {
-		return t("未完成", "Incomplete");
-	},
-} satisfies Record<ToolState, string>;
-
-const ToolStateIcon = ({ state }: { state: ToolState }) => {
-	switch (state) {
-		case "running":
-			return <DotIcon />;
-		case "succeeded":
-			return <CheckIcon />;
-		case "failed":
-			return <CrossIcon />;
-		case "interrupted":
-			return <span className="step-dot" aria-hidden="true" />;
-		default: {
-			const _exhaustive: never = state;
-			return _exhaustive;
-		}
-	}
-};
-
-const Step = ({ step }: { step: StepView }) => {
-	switch (step.kind) {
-		case "note":
-			return (
-				<li className="step" data-kind="note">
-					<MessageBody body={step.text} mentioned={[]} typed={false} />
-				</li>
-			);
-		case "tool":
-			return (
-				<li className="step" data-kind="tool" data-state={step.state}>
-					<span className="step-icon" title={toolStateLabel[step.state]}>
-						<ToolStateIcon state={step.state} />
-						{step.state !== "running" && (
-							<span className="sr-only">{toolStateLabel[step.state]}</span>
-						)}
-					</span>
-					<span className="step-tool">{step.tool}</span>
-					{step.state === "running" && (
-						<span className="step-progress">{toolStateLabel[step.state]}</span>
-					)}
-					<span className="step-summary" title={step.summary}>
-						{step.summary}
-					</span>
-				</li>
-			);
-		default: {
-			const _exhaustive: never = step;
-			return _exhaustive;
-		}
-	}
-};
-
-const PagedStep = ({
-	run,
-	step,
-	seq,
-}: {
-	run: Run;
-	step: StepView;
-	seq: number;
-}) => {
-	const { value, retry } = useStepPage(seq);
-	if (value === undefined)
-		return (
-			<li className="step">
-				<span role="status">{t("正在加载步骤…", "Loading steps…")}</span>
-			</li>
-		);
-	if (value?.runId === run.id) {
-		const loaded = value.step;
-		if (step.kind === "note" && loaded.kind === "note")
-			return <Step step={{ ...step, text: loaded.text }} />;
-		const source = run.steps[step.key];
-		if (
-			step.kind === "tool" &&
-			source?.kind === "tool" &&
-			loaded.kind === "tool" &&
-			source.callId === loaded.callId &&
-			step.tool === loaded.tool
-		)
-			return <Step step={{ ...step, summary: loaded.summary }} />;
-	}
-	return (
-		<li className="step">
-			<button type="button" className="link-button" onClick={retry}>
-				{t("步骤加载失败，重试", "Retry loading steps")}
-			</button>
-		</li>
-	);
 };
 
 const StatusIcon = ({
@@ -439,48 +339,6 @@ const RecoveryActions = ({
 	);
 };
 
-const StopButton = ({
-	deliveryId,
-	run,
-}: {
-	deliveryId: DeliveryId;
-	run: Run;
-}) => {
-	const [stopping, setStopping] = useState(false);
-	const [error, setError] = useState<ClientError | null>(null);
-	const stop = async () => {
-		setStopping(true);
-		setError(null);
-		const result = await api.cancelRun(deliveryId, run.id);
-		if (!result.ok) {
-			setStopping(false);
-			setError(result.error);
-		}
-	};
-	return (
-		<>
-			{error !== null && (
-				<span className="run-stop-error" role="alert">
-					{errorText(error)}
-					<CopyDiagnosticsAction
-						clientError={error}
-						causal={{ deliveryId, runId: run.id }}
-					/>
-				</span>
-			)}
-			<button
-				type="button"
-				className="button button-small"
-				disabled={stopping}
-				onClick={stop}
-			>
-				<StopIcon />
-				{stopLabel(stopping)}
-			</button>
-		</>
-	);
-};
-
 const WatchRow = ({ line }: { line: WatchLine }) => {
 	const copy = watchCopy(line);
 	const detailId = useId();
@@ -514,6 +372,23 @@ const WatchRow = ({ line }: { line: WatchLine }) => {
 	);
 };
 
+function AnsweredLine({
+	ask,
+	memberById,
+}: {
+	ask: AnsweredAsk;
+	memberById: ReadonlyMap<MemberId, Member>;
+}) {
+	const who = memberDisplayName(memberById, ask.by);
+	return (
+		<li>
+			<bdi>{who}</bdi>{" "}
+			{ask.allowed ? t("允许了", "allowed") : t("拒绝了", "refused")}{" "}
+			<code className="run-code">{ask.command}</code>
+		</li>
+	);
+}
+
 const RunRow = memo(
 	({
 		deliveryId,
@@ -521,6 +396,7 @@ const RunRow = memo(
 		agentName,
 		memberById,
 		watches,
+		answered,
 		nestOutcome,
 		owns,
 		blockedHint,
@@ -531,6 +407,7 @@ const RunRow = memo(
 		agentName: string;
 		memberById: ReadonlyMap<MemberId, Member>;
 		watches: readonly WatchLine[];
+		answered: readonly AnsweredAsk[];
 		nestOutcome: boolean;
 		owns: boolean;
 		blockedHint: string | null;
@@ -552,12 +429,14 @@ const RunRow = memo(
 			startedAt === null ? null : duration(elapsedMs(run, now)),
 		].filter((part) => part !== null);
 		const failed = failedToolCount(steps);
-		const warning = over && failed > 0 ? failedStepCount(failed) : null;
+		const unpushed = unpushedLabel(run.unpushed);
+		const warnings = [
+			over && failed > 0 ? failedStepCount(failed) : null,
+			unpushed,
+		].filter((part) => part !== null);
 		const host = agentHostOf(memberById, run.agentId);
 		const said = headline(state, host);
-		const summary = [`${agentName} ${said}`, ...meta, warning]
-			.filter((part) => part !== null)
-			.join(" · ");
+		const summary = [`${agentName} ${said}`, ...meta, ...warnings].join(" · ");
 		const title = (
 			<>
 				<span className="run-icon">
@@ -571,12 +450,16 @@ const RunRow = memo(
 						{part}
 					</span>
 				))}
-				{warning !== null && (
-					<span className="run-meta run-meta-warning">{warning}</span>
-				)}
+				{warnings.map((warning) => (
+					<span key={warning} className="run-meta run-meta-warning">
+						{warning}
+					</span>
+				))}
 			</>
 		);
-		const canToggle = over && steps.length > 0;
+		const hasNotes = answered.length > 0 || unpushed !== null;
+		const showNotes = hasNotes && (!over || stepsExpanded);
+		const canToggle = over && (steps.length > 0 || hasNotes);
 		const toggle = () => setStepsExpanded((open) => !open);
 
 		return (
@@ -633,24 +516,30 @@ const RunRow = memo(
 							failure={run.status.outcome.failure}
 						/>
 					)}
-				{visibleSteps.length > 0 && (
-					<ol id={stepsId} className="steps">
-						{visibleSteps.map((step) => {
-							const source = run.steps[step.key];
-							return source &&
-								"pageSeq" in source &&
-								typeof source.pageSeq === "number" ? (
-								<PagedStep
-									key={step.key}
-									run={run}
-									step={step}
-									seq={source.pageSeq}
-								/>
-							) : (
-								<Step key={step.key} step={step} />
-							);
-						})}
-					</ol>
+				{(visibleSteps.length > 0 || showNotes) && (
+					<div id={stepsId}>
+						{visibleSteps.length > 0 && (
+							<StepList run={run} steps={visibleSteps} />
+						)}
+						{showNotes && (
+							<ul className="run-notes">
+								{answered.map((ask) => (
+									<AnsweredLine
+										key={ask.id}
+										ask={ask}
+										memberById={memberById}
+									/>
+								))}
+								{run.unpushed?.map((work) => (
+									<li key={`${work.path}\t${work.branch}`}>
+										<code className="run-code">{work.path}</code> ·{" "}
+										<code className="run-code">{work.branch}</code> ·{" "}
+										{unpushedLabel([work])}
+									</li>
+								))}
+							</ul>
+						)}
+					</div>
 				)}
 				{state === "running" && steps.length > latestStepCount && (
 					<button
@@ -728,6 +617,8 @@ export const RunGroup = memo(
 		runs,
 		memberById,
 		watchesByAsker,
+		asks,
+		selfId,
 		ownsMachine,
 		blocked,
 	}: {
@@ -735,6 +626,8 @@ export const RunGroup = memo(
 		runs: readonly GroupedRun[];
 		memberById: ReadonlyMap<MemberId, Member>;
 		watchesByAsker: ReadonlyMap<RunId, readonly WatchLine[]>;
+		asks: ReadonlyMap<RunId, RunAsks>;
+		selfId: MemberId | undefined;
 		ownsMachine: (machineId: MachineId) => boolean;
 		blocked: ReadonlyMap<MemberId, { hint: string }>;
 	}) => {
@@ -765,6 +658,16 @@ export const RunGroup = memo(
 					return conclusion === null ? [] : [{ row, conclusion }];
 				})
 			: [];
+		const asksOf = (row: GroupedRun) => asks.get(row.run.id) ?? noAsks;
+		const computerOf = (row: GroupedRun) => {
+			const host = agentHostOf(memberById, row.run.agentId);
+			return host === undefined ? undefined : hostLabel(host);
+		};
+		// The request already names the only agent there is to report on.
+		const bare = runs.every((row) => asksOf(row).holding);
+		const asking = runs.some(
+			(row) => asksOf(row).open.length > 0 || asksOf(row).owed.length > 0,
+		);
 		return (
 			<>
 				{conclusions.map(({ row, conclusion }) => (
@@ -785,50 +688,84 @@ export const RunGroup = memo(
 					data-override={override ?? undefined}
 					data-expanded={expanded}
 					data-has-conclusion={conclusions.length > 0}
+					data-bare={bare || undefined}
 					aria-label={summary}
+					tabIndex={-1}
 				>
-					<div className="run-header">
-						<button
-							type="button"
-							className="run-toggle"
-							aria-label={
-								compact
-									? t(`1 个 Agent · ${title}`, `1 agent · ${title}`)
-									: summary
-							}
-							aria-expanded={expanded}
-							aria-controls={rowsId}
-							onClick={() => setOverride(!expanded)}
-						>
-							<span className="run-icon">
-								{compact ? (
-									<RunLogIcon />
-								) : (
-									<StatusIcon state={appearance.icon} animate />
-								)}
-							</span>
-							<span className="run-title">{title}</span>
-							<span className="run-chevron">
-								<ChevronIcon />
-							</span>
-						</button>
-					</div>
-					{expanded && (
+					{!bare && (
+						<div className="run-header">
+							<button
+								type="button"
+								className="run-toggle"
+								aria-label={
+									compact
+										? t(`1 个 Agent · ${title}`, `1 agent · ${title}`)
+										: summary
+								}
+								aria-expanded={expanded}
+								aria-controls={rowsId}
+								onClick={() => setOverride(!expanded)}
+							>
+								<span className="run-icon">
+									{compact ? (
+										<RunLogIcon />
+									) : (
+										<StatusIcon state={appearance.icon} animate />
+									)}
+								</span>
+								<span className="run-title">{title}</span>
+								<span className="run-chevron">
+									<ChevronIcon />
+								</span>
+							</button>
+						</div>
+					)}
+					{(expanded || asking) && (
 						<div id={rowsId}>
-							{runs.map((row) => (
-								<RunRow
-									key={row.run.id}
-									deliveryId={deliveryId}
-									row={row}
-									agentName={agentName(row)}
-									memberById={memberById}
-									watches={watchesByAsker.get(row.run.id) ?? []}
-									nestOutcome={!outside}
-									owns={ownsOf(row.run, memberById, ownsMachine)}
-									blockedHint={blocked.get(row.run.agentId)?.hint ?? null}
-									followedUp={followUpRun(plain, row.run) !== undefined}
-								/>
-							))}
+							{runs.flatMap((row) => {
+								const { holding, open, answered, owed } = asksOf(row);
+								return [
+									expanded && !holding && (
+										<RunRow
+											key={row.run.id}
+											deliveryId={deliveryId}
+											row={row}
+											agentName={agentName(row)}
+											memberById={memberById}
+											watches={watchesByAsker.get(row.run.id) ?? []}
+											answered={answered}
+											nestOutcome={!outside}
+											owns={ownsOf(row.run, memberById, ownsMachine)}
+											blockedHint={blocked.get(row.run.agentId)?.hint ?? null}
+											followedUp={followUpRun(plain, row.run) !== undefined}
+										/>
+									),
+									...open.map((command) => (
+										<OwnerAsk
+											key={command.id}
+											deliveryId={deliveryId}
+											command={command}
+											run={row.run}
+											agentName={agentName(row)}
+											ownerName={memberDisplayName(memberById, command.ownerId)}
+											mine={command.ownerId === selfId}
+											computer={computerOf(row)}
+										/>
+									)),
+									...owed.map((commandId) => (
+										<p
+											key={commandId}
+											className="ask-owed"
+											data-copy="permission"
+										>
+											{t(
+												`已允许。「${computerOf(row)}」上线后继续。`,
+												`Allowed. Continues when “${computerOf(row)}” is online.`,
+											)}
+										</p>
+									)),
+								];
+							})}
 						</div>
 					)}
 				</section>

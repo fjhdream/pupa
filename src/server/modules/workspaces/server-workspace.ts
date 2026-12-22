@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
@@ -33,6 +32,12 @@ import {
 } from "../../../../packages/contract/src/workspaces.ts";
 import { cleanInboxArtifacts } from "../../../runtime/chat-assets.ts";
 import {
+	isGitRepository,
+	isInGitRepository,
+	namesGitInternals,
+	outsideGitRepositories,
+} from "../../../runtime/git-repositories.ts";
+import {
 	deleteWorkspaceFileIfUnchanged,
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
@@ -55,6 +60,7 @@ import {
 	type RoomArtifactRowRecord,
 	type WorkspaceRecord,
 } from "./rows.ts";
+import { withServerWorkspaceLock } from "./server-workspace-lock.ts";
 import type { WorkspacesStore } from "./store.ts";
 
 export class WorkspaceNotInitializedError extends Error {
@@ -157,70 +163,6 @@ const assertSyncNotAborted = (signal?: AbortSignal) => {
 const sha256OfBytes = (bytes: Uint8Array): Sha256 =>
 	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
 
-const serverWorkspaceLocks = new Map<string, Promise<void>>();
-const heldServerWorkspaceLocks = new AsyncLocalStorage<ReadonlySet<string>>();
-
-export const withServerWorkspaceLock = async <T>(
-	rootPath: string,
-	work: () => Promise<T>,
-): Promise<T> => {
-	const key = resolve(rootPath);
-	const held = heldServerWorkspaceLocks.getStore();
-	if (held?.has(key)) {
-		return await work();
-	}
-	const previous = serverWorkspaceLocks.get(key) ?? Promise.resolve();
-	let release!: () => void;
-	const gate = new Promise<void>((resolveGate) => {
-		release = resolveGate;
-	});
-	const tail = previous.then(() => gate);
-	serverWorkspaceLocks.set(key, tail);
-	await previous;
-	const nextHeld = new Set(held);
-	nextHeld.add(key);
-	try {
-		return await heldServerWorkspaceLocks.run(nextHeld, work);
-	} finally {
-		release();
-		if (serverWorkspaceLocks.get(key) === tail) {
-			serverWorkspaceLocks.delete(key);
-		}
-	}
-};
-
-export const tryWithServerWorkspaceLock = async <T>(
-	rootPath: string,
-	work: () => Promise<T>,
-): Promise<{ acquired: true; value: T } | { acquired: false }> => {
-	const key = resolve(rootPath);
-	const held = heldServerWorkspaceLocks.getStore();
-	if (held?.has(key)) {
-		return { acquired: true, value: await work() };
-	}
-	if (serverWorkspaceLocks.has(key)) {
-		return { acquired: false };
-	}
-	let release!: () => void;
-	const gate = new Promise<void>((resolveGate) => {
-		release = resolveGate;
-	});
-	serverWorkspaceLocks.set(key, gate);
-	const nextHeld = new Set(held);
-	nextHeld.add(key);
-	try {
-		return {
-			acquired: true,
-			value: await heldServerWorkspaceLocks.run(nextHeld, work),
-		};
-	} finally {
-		release();
-		if (serverWorkspaceLocks.get(key) === gate) {
-			serverWorkspaceLocks.delete(key);
-		}
-	}
-};
-
 export const serverWorkspaceRoot = (
 	dataDir: string,
 	workspaceId: WorkspaceId,
@@ -277,7 +219,6 @@ export const ensureWorkspaceRecord = async ({
 };
 
 const protectedDeskTopLevel = new Set([
-	".git",
 	"node_modules",
 	".pupa-scratch",
 	"inbox",
@@ -286,7 +227,7 @@ const protectedDeskTopLevel = new Set([
 
 const isSafeDeskPath = (relPath: ArtifactName): boolean => {
 	const top = relPath.split("/")[0] ?? "";
-	return !protectedDeskTopLevel.has(top);
+	return !protectedDeskTopLevel.has(top) && !namesGitInternals(relPath);
 };
 
 const safePathWithin = (
@@ -660,10 +601,17 @@ export const pullServerWorkspace = async ({
 			keepUnsent &&
 			previous?.unsent === true &&
 			previous.revision === workspace.remoteRevision;
-		if (pullDesk && !keepsDesk) {
-			const remoteEntries = workspace.manifest.filter((entry) =>
-				isSafeDeskPath(entry.path),
-			);
+		// Nothing in a repository syncs. What changes here meanwhile still has to
+		// reach the room once this directory is no longer one.
+		const isRepository = isGitRepository(executionWs.rootPath);
+		if (isRepository && previous !== undefined) {
+			writeSyncedManifest(executionWs, { ...previous, unsent: true });
+		}
+		if (pullDesk && !keepsDesk && !isRepository) {
+			const remoteEntries = outsideGitRepositories(
+				executionWs.rootPath,
+				workspace.manifest,
+			).filter((entry) => isSafeDeskPath(entry.path));
 			const manifestPaths = new Set(remoteEntries.map((entry) => entry.path));
 
 			// Remove only obsolete previously synced paths (preserving untracked
@@ -672,7 +620,11 @@ export const pullServerWorkspace = async ({
 			if (previous !== undefined) {
 				for (const stalePath of previous.paths) {
 					assertSyncNotAborted(signal);
-					if (manifestPaths.has(stalePath) || !isSafeDeskPath(stalePath)) {
+					if (
+						manifestPaths.has(stalePath) ||
+						!isSafeDeskPath(stalePath) ||
+						isInGitRepository(executionWs.rootPath, stalePath)
+					) {
 						continue;
 					}
 					const target = safePathWithin(executionWs.rootPath, stalePath);
@@ -811,7 +763,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	agentId,
 	runId,
 	publishOutbox,
-	pushDesk,
+	pushDesk: pushRequested,
 	forceCommit = false,
 	scanOptions,
 	nowIso,
@@ -841,6 +793,9 @@ export const publishOutboxAndPushServerWorkspace = async ({
 		// BEFORE creating an empty root directory or publishing outbox artifacts
 		// so stale workers cannot clobber newer revisions.
 		const hadLocalRoot = existsSync(executionWs.rootPath);
+		// Nothing in a repository syncs. An empty manifest would say its files
+		// were deleted.
+		const pushDesk = pushRequested && !isGitRepository(executionWs.rootPath);
 		const previousSynced = hadLocalRoot
 			? readSyncedManifest(executionWs)
 			: undefined;
@@ -891,7 +846,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 			return { published: [], workspace };
 		}
 		ensureExecutionWorkspace(executionWs);
-		if (pushDesk && previousSynced !== undefined) {
+		if (pushRequested && previousSynced !== undefined) {
 			writeSyncedManifest(executionWs, { ...previousSynced, unsent: true });
 		}
 

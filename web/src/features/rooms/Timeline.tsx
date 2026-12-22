@@ -7,6 +7,7 @@ import type {
 	MemberId,
 } from "@pupa/contract/ids.ts";
 import { imagesOf, type MessageImage } from "@pupa/contract/images.ts";
+import { awaitsOwner } from "@pupa/contract/owner-commands.ts";
 import type { RoomArtifactRecord, RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import {
@@ -27,6 +28,7 @@ import {
 	failureSentence,
 	hostLabel,
 	inSandbox,
+	memberDisplayName,
 	modelLabel,
 	retryWarning,
 	runsWhere,
@@ -36,11 +38,8 @@ import { Time } from "../../Time.tsx";
 import { FormError } from "../accounts/index.ts";
 import { CheckProposalRow } from "../checks/index.tsx";
 import { ArtifactTimelineCard } from "../deliverables/index.ts";
-import { MessageBody } from "./MessageBody.tsx";
-import { MessageRow } from "./MessageRow.tsx";
-import { useMessage } from "./message-pages.ts";
-import { RunGroup } from "./RunCard.tsx";
 import {
+	asksByRun,
 	type FeedEntry,
 	feedEntries,
 	headline,
@@ -49,7 +48,11 @@ import {
 	runClockKey,
 	runState,
 	watchLinesByAsker,
-} from "./run-group.ts";
+} from "../runs/index.ts";
+import { MessageBody } from "./MessageBody.tsx";
+import { MessageRow } from "./MessageRow.tsx";
+import { useMessage } from "./message-pages.ts";
+import { RunGroup } from "./RunCard.tsx";
 import {
 	overscan,
 	type TimelineView,
@@ -246,6 +249,7 @@ export const Timeline = ({
 	delivery,
 	state,
 	memberById,
+	selfId,
 	previewId,
 	selectedEditionId,
 	onPreview,
@@ -257,6 +261,7 @@ export const Timeline = ({
 	delivery: Delivery;
 	state: RoomState;
 	memberById: ReadonlyMap<MemberId, Member>;
+	selfId: MemberId | undefined;
 	previewId: ArtifactId | null;
 	selectedEditionId?: EditionId | null;
 	onPreview: (artifact: RoomArtifactRecord) => void;
@@ -298,7 +303,7 @@ export const Timeline = ({
 					!selection.isCollapsed &&
 					selection.containsNode(list, true)) ||
 				list.querySelector(
-					'[role="dialog"], [role="alert"], [data-override], .run-agent[data-expanded="true"], .run-agent button:disabled',
+					'[role="dialog"], [role="alert"], [data-override], .run-agent[data-expanded="true"], .run-agent [aria-disabled="true"], .ask [aria-expanded="true"]',
 				)
 			)
 				return;
@@ -461,6 +466,17 @@ export const Timeline = ({
 		[clockKey, handleKey],
 	);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: clockKey stands in for state.runs
+	const asks = useMemo(
+		() =>
+			asksByRun(
+				state.commands,
+				state.runs,
+				(agentId) => blocked.get(agentId)?.state === "offline",
+			),
+		[state.commands, clockKey, blocked],
+	);
+
 	const renderEntry = (entry: FeedEntry) => {
 		switch (entry.kind) {
 			case "joined": {
@@ -487,6 +503,8 @@ export const Timeline = ({
 						runs={entry.runs}
 						memberById={memberById}
 						watchesByAsker={watchesByAsker}
+						asks={asks}
+						selfId={selfId}
 						ownsMachine={(machineId) => owned.has(machineId)}
 						blocked={blocked}
 					/>
@@ -496,9 +514,7 @@ export const Timeline = ({
 				if (!artifact) return null;
 				const previous =
 					entry.previousId && state.artifacts.get(entry.previousId);
-				const who =
-					memberById.get(entry.acceptedBy)?.displayName ??
-					t("未知成员", "Unknown member");
+				const who = memberDisplayName(memberById, entry.acceptedBy);
 				return (
 					<p className="join">
 						<span>
@@ -561,9 +577,7 @@ export const Timeline = ({
 				if (edition === undefined) {
 					return null;
 				}
-				const who =
-					memberById.get(edition.finalizedBy)?.displayName ??
-					t("未知成员", "Unknown member");
+				const who = memberDisplayName(memberById, edition.finalizedBy);
 				const selected = selectedEditionId === edition.id;
 				return (
 					<div
@@ -601,9 +615,7 @@ export const Timeline = ({
 			}
 			case "reopened": {
 				const fromEdition = state.editions.get(entry.fromEditionId);
-				const who =
-					memberById.get(entry.reopenedBy)?.displayName ??
-					t("未知成员", "Unknown member");
+				const who = memberDisplayName(memberById, entry.reopenedBy);
 				return (
 					<p className="join">
 						<span>
@@ -629,6 +641,21 @@ export const Timeline = ({
 
 	return (
 		<div className="timeline-frame">
+			{/* Rows leave the timeline and come back. This announces a request once. */}
+			<div className="sr-only" aria-live="polite" aria-relevant="additions">
+				{[...state.commands.values()].filter(awaitsOwner).map((command) => {
+					const agent = memberDisplayName(memberById, command.agentId);
+					const owner = memberDisplayName(memberById, command.ownerId);
+					return (
+						<p key={command.id}>
+							{t(
+								`${agent} 等 ${owner} 批准一条命令`,
+								`${agent} is waiting for ${owner} to allow a command`,
+							)}
+						</p>
+					);
+				})}
+			</div>
 			<div
 				ref={scroller}
 				className="timeline"

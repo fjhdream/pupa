@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
-import type { FeedEntry } from "./run-group.ts";
+import type { FeedEntry } from "../runs/index.ts";
 import { timelineWindow } from "./timeline-window.ts";
 
 const entries: FeedEntry[] = Array.from({ length: 1000 }, (_, seq) => ({

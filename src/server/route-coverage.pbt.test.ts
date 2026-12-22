@@ -15,6 +15,7 @@ import {
 	MachineId,
 	MemberId,
 	OrgId,
+	OwnerCommandId,
 	RunId,
 	UserId,
 	WorkspaceId,
@@ -343,6 +344,7 @@ const sampleBySchema = (schema: z.ZodType): fc.Arbitrary<string> => {
 	if (schema === ImageId) return idArb("img");
 	if (schema === ArtifactId) return idArb("art");
 	if (schema === CheckId) return idArb("chk");
+	if (schema === OwnerCommandId) return idArb("ocm");
 	if (schema === WorkspaceId) return idArb("wsp");
 	if (schema === WorkspaceSyncId) return idArb("wsy");
 	if (schema === InviteToken) {

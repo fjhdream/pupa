@@ -42,6 +42,9 @@ export type ArtifactId = z.infer<typeof ArtifactId>;
 export const CheckId = prefixed<"CheckId">("chk");
 export type CheckId = z.infer<typeof CheckId>;
 
+export const OwnerCommandId = prefixed<"OwnerCommandId">("ocm");
+export type OwnerCommandId = z.infer<typeof OwnerCommandId>;
+
 export const EditionId = prefixed<"EditionId">("edn");
 export type EditionId = z.infer<typeof EditionId>;
 
@@ -82,6 +85,7 @@ export const idPrefix = {
 	workspace: "wsp",
 	artifact: "art",
 	check: "chk",
+	ownerCommand: "ocm",
 	edition: "edn",
 	workspaceSync: "wsy",
 	org: "org",
@@ -94,12 +98,21 @@ const randomSuffix = () =>
 		(byte % 36).toString(36),
 	).join("");
 
+// The page makes only these two ids. As functions of their own they let the web
+// build leave out the rest of `newId`.
+export function newTraceId(): TraceId {
+	return TraceId.parse(`trc_${randomSuffix()}`);
+}
+
+export function newClientMessageId(): ClientMessageId {
+	return ClientMessageId.parse(`cmsg_${randomSuffix()}`);
+}
+
 export const newId = {
 	delivery: () => DeliveryId.parse(`${idPrefix.delivery}_${randomSuffix()}`),
 	member: () => MemberId.parse(`${idPrefix.member}_${randomSuffix()}`),
 	message: () => MessageId.parse(`${idPrefix.message}_${randomSuffix()}`),
-	clientMessage: () =>
-		ClientMessageId.parse(`${idPrefix.clientMessage}_${randomSuffix()}`),
+	clientMessage: newClientMessageId,
 	image: () => ImageId.parse(`${idPrefix.image}_${randomSuffix()}`),
 	run: () => RunId.parse(`${idPrefix.run}_${randomSuffix()}`),
 	user: () => UserId.parse(`${idPrefix.user}_${randomSuffix()}`),
@@ -111,10 +124,12 @@ export const newId = {
 	workspace: () => WorkspaceId.parse(`${idPrefix.workspace}_${randomSuffix()}`),
 	artifact: () => ArtifactId.parse(`${idPrefix.artifact}_${randomSuffix()}`),
 	check: () => CheckId.parse(`${idPrefix.check}_${randomSuffix()}`),
+	ownerCommand: () =>
+		OwnerCommandId.parse(`${idPrefix.ownerCommand}_${randomSuffix()}`),
 	edition: () => EditionId.parse(`${idPrefix.edition}_${randomSuffix()}`),
 	workspaceSync: () =>
 		WorkspaceSyncId.parse(`${idPrefix.workspaceSync}_${randomSuffix()}`),
 	org: () => OrgId.parse(`${idPrefix.org}_${randomSuffix()}`),
-	trace: () => TraceId.parse(`${idPrefix.trace}_${randomSuffix()}`),
+	trace: newTraceId,
 	request: () => RequestId.parse(`${idPrefix.request}_${randomSuffix()}`),
 };

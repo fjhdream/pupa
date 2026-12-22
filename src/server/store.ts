@@ -18,6 +18,7 @@ import {
 	MemberId,
 	type MessageId,
 	OrgId,
+	type OwnerCommandId,
 	RunId,
 	type UserId,
 	type WorkspaceId,
@@ -64,6 +65,7 @@ import { orgsStoreOver } from "./modules/orgs/store.ts";
 import type {
 	ClientMessageKey,
 	InviteInsert,
+	OwedCommandRun,
 	RoomLease,
 	StoredRule,
 } from "./modules/rooms/rows.ts";
@@ -506,6 +508,9 @@ type CoreStore = MaintenanceStore & {
 		rule: StoredRule,
 		at: string,
 	): Promise<void>;
+	oweCommandRun(owed: OwedCommandRun): Promise<void>;
+	owedCommandRuns(machineId?: MachineId): Promise<OwedCommandRun[]>;
+	settleOwedCommandRun(commandId: OwnerCommandId): Promise<void>;
 	orgsOf(userId: UserId): Promise<OrgMembership[]>;
 	orgStanding(orgId: OrgId, userId: UserId): Promise<OrgStanding | undefined>;
 	createOrg(org: OrgRecord, ownerId: UserId): Promise<void>;

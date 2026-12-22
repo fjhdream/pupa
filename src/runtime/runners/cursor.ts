@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
 import { isImageMediaType } from "../../../packages/contract/src/images.ts";
 import { cursorPermissionsOf } from "../../../packages/contract/src/permissions.ts";
+import { ownerToolName, ownerToolServer } from "../owner-tool.ts";
 import {
 	type AgentRunner,
 	assertRunnerAttachments,
@@ -206,9 +207,109 @@ export const cursorArgs = (request: RunRequest): string[] => {
 	];
 };
 
+// Grok names an MCP tool `server__tool` and calls it through its own
+// `use_tool`. A second `__` is not allowed, so this names one tool only. A
+// server that the workspace defines under the same name loses to the one Pupa
+// passes in `session/new`.
+const ownerToolKey = `${ownerToolServer}__${ownerToolName}`;
+
+const OwnerToolPermission = z.object({
+	toolCall: z.object({
+		rawInput: z.object({
+			variant: z.literal("UseTool"),
+			tool_name: z.literal(ownerToolKey),
+		}),
+	}),
+});
+
+function asksForOwnerTool(params: unknown): boolean {
+	return OwnerToolPermission.safeParse(params).success;
+}
+
+const GrokToolUpdate = z.object({
+	update: z.looseObject({
+		toolCallId: z.string(),
+		title: z.string().optional(),
+		status: z.string().optional(),
+		rawInput: z
+			.looseObject({
+				tool_name: z.string().optional(),
+				query: z.string().optional(),
+				command: z.string().optional(),
+				target_file: z.string().optional(),
+			})
+			.optional(),
+		rawOutput: z.object({ exit_code: z.number().optional() }).optional(),
+	}),
+});
+
+type GrokToolCall = z.infer<typeof GrokToolUpdate>["update"];
+
+function concernsOwnerTool({ title, rawInput }: GrokToolCall): boolean {
+	return (
+		(title === "use_tool" && rawInput?.tool_name === ownerToolKey) ||
+		(title === "search_tool" &&
+			[ownerToolServer, ownerToolName].some((name) =>
+				rawInput?.query?.includes(name),
+			))
+	);
+}
+
+// Keeps the transcript of an ACP run the same as that of a `--print` run: the
+// same names for a command and a file read, and a command that exits with an
+// error is a failed step, which ACP calls completed. The owner tool is left
+// out, because the machine program puts its own step for it there.
+function createPrintLikeUpdates(): (params: unknown) => unknown {
+	const hidden = new Set<string>();
+	return (params) => {
+		const parsed = GrokToolUpdate.safeParse(params);
+		if (!parsed.success) return params;
+		const { update } = parsed.data;
+		if (concernsOwnerTool(update)) hidden.add(update.toolCallId);
+		if (hidden.has(update.toolCallId)) return undefined;
+		const { title, status, rawInput, rawOutput } = update;
+		const exitCode = rawOutput?.exit_code ?? 0;
+		return {
+			update: {
+				...update,
+				...(title === "run_terminal_command" && {
+					name: "Shell",
+					title: rawInput?.command,
+				}),
+				...(title === "read_file" && {
+					name: "Read",
+					title: rawInput?.target_file,
+				}),
+				...(status === "completed" && exitCode !== 0 && { status: "failed" }),
+			},
+		};
+	};
+}
+
+// Grok sends loopback requests to the proxy too unless told not to.
+function withoutProxyFor(
+	hostname: string,
+	env: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+	const set = ["NO_PROXY", "no_proxy"].filter((name) => env[name]);
+	const names = set.length === 0 ? ["NO_PROXY"] : set;
+	return {
+		...env,
+		...Object.fromEntries(
+			names.map((name) => [
+				name,
+				env[name] ? `${env[name]},${hostname}` : hostname,
+			]),
+		),
+	};
+}
+
 export const cursorAcpArgs = (request: RunRequest): string[] => {
 	const permissions = cursorPermissionsOf(request.permissions);
 	return [
+		// `--print` trusts the folder, which loads its AGENTS.md and skills. A run
+		// that moves to ACP for the owner tool keeps that.
+		...(request.ownerTool === undefined ? [] : ["--trust"]),
 		"agent",
 		"--no-leader",
 		"--model",
@@ -234,10 +335,14 @@ export const createCursorRunner =
 	async (request, emit) => {
 		const images = request.images ?? [];
 		assertRunnerAttachments("cursor", request.model, "Grok CLI", images);
-		const needsAcp = images.some(
-			(item) =>
-				item.delivery === "native-link" || !isImageMediaType(item.mediaType),
-		);
+		const { ownerTool } = request;
+		// `--print` has no flag for an MCP server.
+		const needsAcp =
+			ownerTool !== undefined ||
+			images.some(
+				(item) =>
+					item.delivery === "native-link" || !isImageMediaType(item.mediaType),
+			);
 		if (needsAcp) {
 			const permissions = cursorPermissionsOf(request.permissions);
 			try {
@@ -265,12 +370,29 @@ export const createCursorRunner =
 					command: launch?.command ?? command,
 					args: cursorAcpArgs(request),
 					cwd: request.workspace.rootPath,
-					env: acpEnv,
+					env:
+						ownerTool === undefined
+							? acpEnv
+							: withoutProxyFor(new URL(ownerTool.url).hostname, acpEnv),
 					blocked: launch?.blocked,
 					signal: request.signal,
 					childrenDir,
 					prompt: acpContentBlocks(taskText(request), images),
 					emit,
+					...(ownerTool === undefined
+						? {}
+						: {
+								mcpServers: [
+									{
+										type: "http",
+										name: ownerToolServer,
+										url: ownerTool.url,
+										headers: [],
+									},
+								],
+								allowsPermission: asksForOwnerTool,
+								reviseUpdate: createPrintLikeUpdates(),
+							}),
 					spawn: acpSpawn,
 				});
 			} catch (error) {

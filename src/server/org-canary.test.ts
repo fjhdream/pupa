@@ -288,6 +288,12 @@ const webRecipes: {
 			body: { agreed: true },
 		},
 	],
+	decideCommand: (s) => [
+		{
+			params: { id: s.b.deliveryId, commandId: newId.ownerCommand() },
+			body: { allowed: true },
+		},
+	],
 	createInvite: (s) => [
 		{ params: { id: s.b.deliveryId }, body: { email: s.me.user.email } },
 	],
@@ -390,6 +396,20 @@ const machineRecipes: {
 				token,
 				params: { runId },
 				body: { kind: "replied" as const, reply: ink },
+			})),
+		),
+	command: (s) =>
+		s.machineTokens.flatMap((token) =>
+			s.b.runIds.map((runId) => ({
+				token,
+				params: { runId },
+				body: {
+					command: {
+						id: newId.ownerCommand(),
+						command: "git push",
+						reason: ink,
+					},
+				},
 			})),
 		),
 	jobImage: (s) =>

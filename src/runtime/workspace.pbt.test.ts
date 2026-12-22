@@ -868,7 +868,7 @@ test("scanWorkspaceFilesChecked and scanOutboxFilesChecked are deterministic, pr
 					mkdirSync(join(ws.rootPath, "node_modules", "pkg"), {
 						recursive: true,
 					});
-					writeFileSync(join(ws.rootPath, ".git", "HEAD"), "ref");
+					writeFileSync(join(ws.rootPath, ".git", "index.lock"), "x");
 					writeFileSync(
 						join(ws.rootPath, "node_modules", "pkg", "index.js"),
 						"x",
@@ -909,16 +909,17 @@ test("scanWorkspaceFilesChecked and scanOutboxFilesChecked are deterministic, pr
 						writeSpecFile(ws.rootPath, spec);
 					}
 
-					// Outbox should even scan top-level ".git" because ignoreTopLevel is [].
-					const outboxExtra: FileSpec[] = [
+					// The outbox ignores no top-level name, but Git's internals never sync.
+					mkdirSync(join(ws.outboxPath, ".git"));
+					writeFileSync(join(ws.outboxPath, ".git", "index.lock"), "x");
+					const sortedOutbox = toPrefixFreeSpecs([
 						...outboxFiles,
 						{
-							path: ".git/outbox-note.txt",
+							path: "node_modules/note.txt",
 							bytes: new TextEncoder().encode("allowed-in-outbox"),
 							executable: false,
 						},
-					];
-					const sortedOutbox = toPrefixFreeSpecs(outboxExtra);
+					]);
 					for (const spec of sortedOutbox) {
 						writeSpecFile(ws.outboxPath, spec);
 					}

@@ -1,4 +1,4 @@
-import { newId } from "../ids.ts";
+import { newTraceId } from "../ids.ts";
 import { redactDiagnosticBundle } from "./redact.ts";
 import {
 	createDiagnosticRingBuffer,
@@ -121,7 +121,7 @@ export const createDiagnosticHub = (
 			runtime: resolve(options.runtime),
 			causal: {
 				...input.causal,
-				traceId: input.causal?.traceId ?? newId.trace(),
+				traceId: input.causal?.traceId ?? newTraceId(),
 			},
 			fault: input.fault,
 			slices,

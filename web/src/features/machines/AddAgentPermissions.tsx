@@ -60,15 +60,9 @@ export type PermissionGate =
 
 type ClaudeDraft = {
 	permissionMode: ClaudePermissionMode;
-	permissionPrompts: "none" | "host";
 	allowRead: string;
 	allowDomain: string;
 	allowEnv: string;
-};
-
-type CodexDraft = {
-	askForApproval: "never" | "on-request";
-	sandbox: CodexSandboxMode;
 };
 
 export function riskSummary(gate: PermissionGate) {
@@ -119,16 +113,6 @@ const claudeModes: Choices<ClaudePermissionMode> = [
 	{ value: "plan" },
 	{ value: "dontAsk" },
 	{ value: "bypassPermissions", tone: "danger" },
-];
-
-const claudePrompts: Choices<ClaudeDraft["permissionPrompts"]> = [
-	{ value: "none" },
-	{ value: "host", tone: "unavailable" },
-];
-
-const codexApprovals: Choices<CodexDraft["askForApproval"]> = [
-	{ value: "never" },
-	{ value: "on-request", tone: "unavailable" },
 ];
 
 const codexSandboxes: Choices<CodexSandboxMode> = [
@@ -252,18 +236,8 @@ const Risk = ({
 	</>
 );
 
-const ApprovalUnavailable = () => (
-	<p className="perm-note" data-copy="permission">
-		{t(
-			"房间暂不支持审批，请改选无需审批的选项。",
-			"Approvals aren’t available here. Choose an option that doesn’t require approval.",
-		)}
-	</p>
-);
-
 const initialClaude = (): ClaudeDraft => ({
 	permissionMode: defaultClaudePermissions.permissionMode,
-	permissionPrompts: "none",
 	allowRead: "",
 	allowDomain: "",
 	allowEnv: "",
@@ -284,7 +258,7 @@ export const AddAgentPermissions = ({
 }) => {
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const [claude, setClaude] = useState(initialClaude);
-	const [codex, setCodex] = useState<CodexDraft>(defaultCodexPermissions);
+	const [codex, setCodex] = useState<CodexPermissions>(defaultCodexPermissions);
 	const [cursor, setCursor] = useState(defaultCursorPermissions);
 	const [antigravity, setAntigravity] = useState(defaultAntigravityPermissions);
 	const readError = pathError(claude.allowRead);
@@ -304,7 +278,7 @@ export const AddAgentPermissions = ({
 	const gate = useMemo((): PermissionGate => {
 		switch (runner) {
 			case "claude-code": {
-				if (claude.permissionPrompts === "host" || invalid) {
+				if (invalid) {
 					return {
 						runner,
 						highRisk: false,
@@ -330,25 +304,12 @@ export const AddAgentPermissions = ({
 					permissions,
 				};
 			}
-			case "codex": {
-				const loosened = codex.sandbox === "danger-full-access";
-				if (codex.askForApproval === "on-request") {
-					return {
-						runner,
-						highRisk: false,
-						permissions: null,
-					};
-				}
-				const permissions: CodexPermissions = {
-					askForApproval: "never",
-					sandbox: codex.sandbox,
-				};
+			case "codex":
 				return {
 					runner,
-					highRisk: loosened,
-					permissions,
+					highRisk: codex.sandbox === "danger-full-access",
+					permissions: codex,
 				};
-			}
 			case "cursor":
 				return {
 					runner,
@@ -393,17 +354,6 @@ export const AddAgentPermissions = ({
 								value={claude.permissionMode}
 								onChange={(permissionMode) =>
 									setClaude((current) => ({ ...current, permissionMode }))
-								}
-							/>
-							<ChoiceRow
-								{...row(
-									"--permission-prompts",
-									t("权限询问", "Permission prompts"),
-								)}
-								options={claudePrompts}
-								value={claude.permissionPrompts}
-								onChange={(permissionPrompts) =>
-									setClaude((current) => ({ ...current, permissionPrompts }))
 								}
 							/>
 							<FlagRow
@@ -504,26 +454,12 @@ export const AddAgentPermissions = ({
 								}
 							/>
 						) : null}
-						{claude.permissionPrompts === "host" ? (
-							<ApprovalUnavailable />
-						) : null}
 					</>
 				);
 			case "codex":
 				return (
 					<>
 						<div className="perm-rows">
-							<ChoiceRow
-								{...row(
-									"--ask-for-approval",
-									t("何时要求批准", "Ask for approval"),
-								)}
-								options={codexApprovals}
-								value={codex.askForApproval}
-								onChange={(askForApproval) =>
-									setCodex((current) => ({ ...current, askForApproval }))
-								}
-							/>
 							<ChoiceRow
 								{...row("--sandbox", t("沙箱范围", "Sandbox"))}
 								options={codexSandboxes}
@@ -550,9 +486,6 @@ export const AddAgentPermissions = ({
 									</>
 								}
 							/>
-						) : null}
-						{codex.askForApproval === "on-request" ? (
-							<ApprovalUnavailable />
 						) : null}
 					</>
 				);
@@ -683,6 +616,14 @@ export const AddAgentPermissions = ({
 				{t("运行权限", "Run permissions")}
 			</legend>
 			{body}
+			{host === "machine" && (
+				<p className="field-hint">
+					{t(
+						"要用电脑主人的权限时，Agent 会在房间里问。",
+						"It asks in the room for owner access.",
+					)}
+				</p>
+			)}
 		</fieldset>
 	);
 };

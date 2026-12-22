@@ -62,6 +62,12 @@ import {
 	WorkspaceManifest,
 } from "../../packages/contract/src/workspaces.ts";
 import {
+	isGitRepository,
+	isInGitRepository,
+	namesGitInternals,
+	outsideGitRepositories,
+} from "../runtime/git-repositories.ts";
+import {
 	deleteWorkspaceFileIfUnchanged,
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
@@ -217,7 +223,6 @@ export async function retrySync<T>(
 
 const maxDeclaredMounts = 32;
 const protectedDeskTopLevel = new Set([
-	".git",
 	"node_modules",
 	".pupa-scratch",
 	"inbox",
@@ -429,7 +434,7 @@ const isSafeDeskPath = (relPath: string): relPath is ArtifactName => {
 	const parsed = ArtifactName.safeParse(relPath);
 	if (!parsed.success || parsed.data !== relPath) return false;
 	const top = relPath.split("/")[0] ?? "";
-	return !protectedDeskTopLevel.has(top);
+	return !protectedDeskTopLevel.has(top) && !namesGitInternals(relPath);
 };
 
 const assertSafeDirectory = (dirPath: string): void => {
@@ -672,6 +677,12 @@ export const pullRemoteDesk = async ({
 		signal,
 		transport: resolvedTransport,
 	});
+	// Nothing in a repository syncs. What changes here meanwhile still has to
+	// reach the server once this directory is no longer one.
+	if (isGitRepository(executionWs.rootPath)) {
+		markDeskUnsent(executionWs);
+		return { revision: manifest.revision, downloaded: 0, unsent: true };
+	}
 	const previous = readSyncedManifest(executionWs);
 	if (
 		keepUnsent &&
@@ -680,9 +691,10 @@ export const pullRemoteDesk = async ({
 	) {
 		return { revision: manifest.revision, downloaded: 0, unsent: true };
 	}
-	const remoteEntries = manifest.files.filter((entry) =>
-		isSafeDeskPath(entry.path),
-	);
+	const remoteEntries = outsideGitRepositories(
+		executionWs.rootPath,
+		manifest.files,
+	).filter((entry) => isSafeDeskPath(entry.path));
 	const remotePaths = new Set<ArtifactName>(
 		remoteEntries.map((entry) => entry.path),
 	);
@@ -692,7 +704,13 @@ export const pullRemoteDesk = async ({
 	// (e.g. "foo" -> "foo/bar" and "foo/bar" -> "foo") succeed cleanly.
 	if (previous !== undefined) {
 		for (const stalePath of previous.paths) {
-			if (remotePaths.has(stalePath) || !isSafeDeskPath(stalePath)) continue;
+			if (
+				remotePaths.has(stalePath) ||
+				!isSafeDeskPath(stalePath) ||
+				isInGitRepository(executionWs.rootPath, stalePath)
+			) {
+				continue;
+			}
 			try {
 				const target = safeTargetPath(executionWs.rootPath, stalePath);
 				const stat = lstatSync(target);
@@ -861,6 +879,11 @@ export const pushRemoteDesk = async ({
 		signal,
 		transport: resolvedTransport,
 	});
+	// Nothing in a repository syncs. An empty manifest would say its files were
+	// deleted, and every other computer would delete them too.
+	if (isGitRepository(executionWs.rootPath)) {
+		return { revision: remote.revision, uploaded: 0 };
+	}
 	if (remote.revision > 0) {
 		const localEntries =
 			localFiles === undefined ? undefined : toManifestEntries(localFiles);

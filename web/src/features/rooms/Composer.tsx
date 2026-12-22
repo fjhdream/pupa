@@ -6,7 +6,7 @@ import {
 	type DeliveryId,
 	type ImageId,
 	type MemberId,
-	newId,
+	newClientMessageId,
 	type UserId,
 } from "@pupa/contract/ids.ts";
 import {
@@ -492,7 +492,7 @@ export const Composer = ({
 		setSending(true);
 		setError(null);
 		const { body, images, reusedImages } = post;
-		const clientMessageId = retryId ?? newId.clientMessage();
+		const clientMessageId = retryId ?? newClientMessageId();
 		const reply = api.postMessage(deliveryId, {
 			body,
 			...(images.length > 0 ? { images } : {}),

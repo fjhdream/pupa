@@ -10,6 +10,7 @@ import { useState } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { duration } from "../../format.ts";
 import { t } from "../../i18n.ts";
+import { memberDisplayName } from "../../labels.ts";
 import { Time } from "../../Time.tsx";
 import { FormError } from "../accounts/index.ts";
 
@@ -85,9 +86,7 @@ export function CheckProposalRow({
 	const [failure, setFailure] = useState<ClientError | null>(null);
 	const first = checks[0];
 	if (first === undefined) return null;
-	const who =
-		memberById.get(first.proposedBy)?.displayName ??
-		t("未知成员", "Unknown member");
+	const who = memberDisplayName(memberById, first.proposedBy);
 	async function decide(checkId: CheckId, agreed: boolean) {
 		setPending(checkId);
 		setFailure(null);
@@ -120,8 +119,7 @@ export function CheckProposalRow({
 					const decider =
 						decision === undefined
 							? ""
-							: (memberById.get(decision.by)?.displayName ??
-								t("未知成员", "Unknown member"));
+							: memberDisplayName(memberById, decision.by);
 					return (
 						<li key={check.id}>
 							<p className="check-title">{check.title}</p>
