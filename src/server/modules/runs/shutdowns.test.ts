@@ -108,6 +108,40 @@ test("a server that stops takes nothing new, so the next one need not wait for i
 	assert.equal((await store.durableRun(second))?.status, "queued");
 });
 
+test("a server that stops before a stream gets its job leaves the run in the queue", async (t) => {
+	const gateway = await openGateway(t);
+	const { store, queueRun, quiet, storyOf } = gateway;
+	const { coordinator } = await gateway.startAnother();
+	const { machineId, sessions } = await gateway.stage(idle);
+	const runId = await queueRun(machineId);
+	const { connection, events } = createLegacyStreamSpy();
+	await coordinator.connectLegacyStream(
+		machineId,
+		machineName,
+		sessions.first,
+		connection,
+		version(streamContract),
+	);
+	let stopped: Promise<void> | undefined;
+	await interrupted(
+		"claimMachineRuns",
+		async () => {
+			stopped = coordinator.shutdown();
+		},
+		() =>
+			coordinator.reportLegacyPrograms(
+				machineId,
+				sessions.first,
+				readyReport(),
+			),
+	);
+	await quiet();
+	await stopped;
+	assert.equal((await store.durableRun(runId))?.status, "queued");
+	assert.deepEqual(await storyOf(runId), []);
+	assert.deepEqual(events, []);
+});
+
 test("a server that stops while a stream closes leaves its runs to the sweep of the next one", async (t) => {
 	const gateway = await openGateway(t);
 	const { coordinator, store, queueRun, storyOf } = gateway;

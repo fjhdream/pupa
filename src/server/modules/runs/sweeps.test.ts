@@ -286,19 +286,32 @@ test("a sweep loses to a stop or a machine that comes first", async (t) => {
 	const { store, coordinator } = gateway;
 	const lateScenes: Array<Partial<Scene>> = [
 		{ seen: -10 },
+		{ connected: "revoked" },
 		{ ...waiting, grace: 0 },
 		{ ...settling, grace: 0 },
 		{ ...queued, ...away, seen: -10 },
+		{ ...queued, connected: "revoked" },
 		{ host: "server" },
 	];
 	for (const scene of lateScenes) {
-		const staged = await gateway.stage({ ...overdue, ...scene });
-		await interrupted(
-			"in the room",
-			() => store.requestDurableRunCancel(staged.runId, at(0)),
-			() => coordinator.reconcileOnce(),
-		);
-		assert.deepEqual((await staged.changes()).story, ["cancelled"]);
+		for (const isClosing of [false, true]) {
+			const staged = await gateway.stage({ ...overdue, ...scene });
+			const server = await gateway.startAnother();
+			let closed: Promise<void> | undefined;
+			await interrupted(
+				"in the room",
+				async () => {
+					await store.requestDurableRunCancel(staged.runId, at(0));
+					if (isClosing) closed = server.coordinator.shutdown();
+				},
+				() => server.coordinator.reconcileOnce(),
+			);
+			await closed;
+			assert.deepEqual(
+				{ scene, isClosing, story: (await staged.changes()).story },
+				{ scene, isClosing, story: ["cancelled"] },
+			);
+		}
 	}
 
 	function returns({ machineId, sessions, runId }: Staged) {
@@ -379,4 +392,37 @@ test("a mention of a machine agent queues, waits or fails by where the machine i
 		const story = await gateway.storyOf(runId);
 		return [run?.status, ...story].join(", ");
 	});
+});
+
+test("a machine that is back in time keeps the run that was about to wait for it", async (t) => {
+	const gateway = await openGateway(t);
+	const { coordinator, store } = gateway;
+	const { machineId, sessions } = await gateway.stage({
+		...running,
+		...away,
+		status: "finished",
+		seen: -1,
+	});
+	const runId = await gateway.queueRun(machineId, { isDelivered: false });
+	await interrupted(
+		"renewDurableRunLease",
+		() =>
+			coordinator.heartbeatMachine(machineId, {
+				connectionId: sessions.second,
+				register: true,
+				contractVersion: pullContract,
+				runs: [{ runId, epoch: 1, phase: "alive" }],
+			}),
+		() => coordinator.drainOutboxOnce(),
+	);
+	const run = await store.durableRun(runId);
+	assert.deepEqual(
+		{
+			status: run?.status,
+			holder: run?.leaseHolder,
+			until: run?.leaseExpiresAt,
+		},
+		{ status: "leased", holder: sessions.second, until: at(4.5) },
+	);
+	assert.deepEqual(await gateway.storyOf(runId), []);
 });
