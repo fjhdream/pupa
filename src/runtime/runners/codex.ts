@@ -2,6 +2,12 @@ import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
 import { codexPermissionsOf } from "../../../packages/contract/src/permissions.ts";
 import {
+	type OwnerTool,
+	ownerToolName,
+	ownerToolServer,
+	ownerToolTimeoutMs,
+} from "../owner-tool.ts";
+import {
 	type AgentRunner,
 	assertRunnerAttachments,
 	type RunRequest,
@@ -150,6 +156,10 @@ export const createCodexTranscript = () => {
 			reply = text;
 			return [{ kind: "note", text }];
 		}
+		// The machine program shows this call itself, with the owner's answer.
+		if (item.server === ownerToolServer && item.tool === ownerToolName) {
+			return [];
+		}
 		const described = toolOf(item);
 		if (described === undefined) return [];
 		sequence += 1;
@@ -189,6 +199,22 @@ export const createCodexTranscript = () => {
 	};
 };
 
+function ownerToolConfig({ url }: OwnerTool): string[] {
+	const server = `mcp_servers.${ownerToolServer}`;
+	return [
+		"-c",
+		`${server}.url=${JSON.stringify(url)}`,
+		"-c",
+		`${server}.tool_timeout_sec=${ownerToolTimeoutMs / 1_000}`,
+		"-c",
+		`${server}.default_tools_approval_mode="approve"`,
+		// `codex exec` ignores --ask-for-approval. Without this line Codex tells
+		// the agent to ask for approvals that exec always rejects.
+		"-c",
+		'approval_policy="never"',
+	];
+}
+
 export const codexArgs = (request: RunRequest): string[] => {
 	const permissions = codexPermissionsOf(request.permissions);
 	const thinking =
@@ -201,6 +227,9 @@ export const codexArgs = (request: RunRequest): string[] => {
 		...(thinking?.serviceTier === null || thinking?.serviceTier === undefined
 			? []
 			: ["-c", `service_tier=${thinking.serviceTier}`]),
+		...(request.ownerTool === undefined
+			? []
+			: ownerToolConfig(request.ownerTool)),
 	];
 	return [
 		"--ask-for-approval",
