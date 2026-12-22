@@ -357,7 +357,7 @@ const artifactPublishedOf = (
 		version,
 		parentArtifactId: null,
 		source: artifactSourceOf(idx, kindIdx),
-		createdBy: owner.id,
+		createdBy: idx % 2 === 0 ? owner.id : idOf.mem(11),
 		runId: null,
 		workspaceId: null,
 	},
@@ -621,7 +621,7 @@ test("Property: fold associativity and snapshot hydration equivalence (fold(all)
 
 	fc.assert(
 		fc.property(
-			fc.array(eventBodyArb, { minLength: 0, maxLength: 40 }),
+			fc.array(eventBodyArb, { maxLength: 40, size: "max" }),
 			fc.nat(),
 			(rawBodies, rawSplit) => {
 				const events = buildValidTimeline(rawBodies);
@@ -668,7 +668,7 @@ test("Property: lastSeq strictly tracks max seq and stale-seq replay is a refere
 						),
 					),
 				}),
-				{ minLength: 0, maxLength: 30 },
+				{ maxLength: 30, size: "max" },
 			),
 			(rawEntries) => {
 				const events = rawEntries.map((entry, idx) =>
@@ -728,6 +728,7 @@ test("Property: nextBatch is monotonic within a job, resets to 0 on reran=true, 
 		fc.property(
 			fc.array(runStepEventsFor(fc.constant(targetRun), true, false), {
 				maxLength: 30,
+				size: "max",
 			}),
 			(steps) => {
 				const events = toTimeline([
@@ -837,12 +838,31 @@ test("Property: once a run reaches finished, subsequent started/progress/waiting
 test("Property: latestArtifacts, context.patched, workspaceOfMember, and runsReadBy maintain projection invariants", () => {
 	fc.assert(
 		fc.property(
-			fc.array(eventBodyArb, { minLength: 1, maxLength: 35 }),
+			fc.array(eventBodyArb, { minLength: 1, maxLength: 35, size: "max" }),
 			(raw) => {
 				let state = emptyRoom;
 				for (const event of buildValidTimeline(raw)) {
 					const before = state;
 					state = reduceRoom(state, event);
+					assert.deepEqual(
+						state.items.slice(0, before.items.length),
+						before.items,
+					);
+					if (
+						event.kind === "artifact.published" &&
+						before.deliveryReview.kind === "review"
+					) {
+						assert.deepEqual(state.deliveryReview, before.deliveryReview);
+					}
+					if (event.kind === "run.recovering") {
+						const was = before.runs.get(event.runId)?.status;
+						const is = state.runs.get(event.runId)?.status;
+						if (is?.kind === "recovering") {
+							const isAway =
+								was?.kind === "waiting" || was?.kind === "recovering";
+							assert.equal(is.since, isAway ? was.since : event.at);
+						}
+					}
 					if (event.kind === "context.patched") {
 						assert.equal(state.items.length, before.items.length);
 						const applied = applyContext(before.context, event.patches);
@@ -887,6 +907,19 @@ test("Property: latestArtifacts, context.patched, workspaceOfMember, and runsRea
 				}
 				assert.equal(latestEdition(state), editions.at(-1));
 				const contributors = editionContributors(state);
+				const reversed = {
+					...state,
+					artifacts: new Map([...state.artifacts].reverse()),
+					editions: new Map([...state.editions].reverse()),
+				};
+				assert.deepEqual(latestArtifacts(reversed), latest);
+				assert.deepEqual(orderedEditions(reversed), editions);
+				for (const { seq } of [...editions, { seq: state.lastSeq }]) {
+					assert.deepEqual(
+						editionContributors(reversed, seq),
+						editionContributors(state, seq),
+					);
+				}
 				assert.deepEqual(
 					contributors,
 					editionContributors(state, state.lastSeq),
@@ -944,6 +977,20 @@ test("Property: latestArtifacts, context.patched, workspaceOfMember, and runsRea
 				}
 			},
 		),
-		pbtOptions("room.projections-invariants", { runs: 120 }),
+		pbtOptions("room.projections-invariants", {
+			runs: 120,
+			examples: [
+				[
+					[
+						queuedOf(targetRun),
+						{ kind: "run.started", runId: targetRun },
+						{ kind: "run.recovering", runId: targetRun },
+						{ kind: "run.recovering", runId: targetRun },
+						waitingOf(targetRun, 50, 60),
+						{ kind: "run.recovering", runId: targetRun },
+					],
+				],
+			],
+		}),
 	);
 });

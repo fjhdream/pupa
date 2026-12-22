@@ -21,6 +21,7 @@ import {
 	cleanArtifactName,
 	DeliverableDirective,
 	HttpUrl,
+	MachineMount,
 	MessageSyncOverride,
 	MountName,
 	NonFileArtifactSource,
@@ -41,6 +42,8 @@ test("artifact names reject traversal and clean untrusted headers", () => {
 
 	assert.equal(cleanArtifactName("../../报告/终稿.docx"), "报告/终稿.docx");
 	assert.equal(cleanArtifactName("///"), "artifact.bin");
+	assert.equal(cleanArtifactName(undefined), "artifact.bin");
+	assert.equal(cleanArtifactName("dir\\re\r\npo\0rt.md"), "dir/report.md");
 	assert.equal(
 		artifactNameFromHeader(encodeURIComponent("audio/旁白 v2.wav")),
 		"audio/旁白 v2.wav",
@@ -59,6 +62,32 @@ test("a Sha256 is 64 lowercase hex characters with nothing around them", () => {
 		digest.toUpperCase(),
 	]) {
 		assert.equal(Sha256.safeParse(bad).success, false, bad);
+	}
+});
+
+test("a commit is 7 to 40 lowercase hex characters with nothing around them", () => {
+	function accepts(commitSha: string) {
+		return ArtifactSource.safeParse({
+			kind: "code-ref",
+			provider: "git",
+			repo: "org/pupa",
+			ref: "main",
+			commitSha,
+		}).success;
+	}
+	const digest = "0123456789abcdef0123456789abcdef01234567";
+	for (const good of [digest, digest.slice(0, 7)]) {
+		assert.equal(accepts(good), true, good);
+	}
+	for (const bad of [
+		digest.slice(0, 6),
+		`${digest}8`,
+		`-${digest.slice(0, 7)}`,
+		`${digest.slice(0, 7)}-`,
+		`${digest.slice(0, 7)}\n`,
+		"ABCDEF0",
+	]) {
+		assert.equal(accepts(bad), false, bad);
 	}
 });
 
@@ -515,6 +544,24 @@ test("text an artifact must carry is trimmed, and blank text is refused", () => 
 		],
 	}).deliverables;
 	assert.equal(deliverable?.summary, "why");
+	const artifact = {
+		id: newId.artifact(),
+		lineageKey: "d",
+		name: "d",
+		version: 1,
+		parentArtifactId: null,
+		source: decision,
+		createdBy: newId.member(),
+		runId: null,
+		workspaceId: null,
+	};
+	assert.equal(
+		RoomArtifact.parse({ ...artifact, summary: " why " }).summary,
+		"why",
+	);
+	const mount = { name: "docs", label: " Team docs " };
+	assert.equal(MachineMount.parse(mount).label, "Team docs");
+	assert.equal(MachineMount.safeParse({ ...mount, label: " " }).success, false);
 });
 
 test("DeliverableDirective validates agent deliverable fences and enforces limits", () => {
