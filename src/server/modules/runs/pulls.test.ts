@@ -201,7 +201,7 @@ test("an open stream gets its jobs, and nothing once it is closed", async (t) =>
 
 test("an open stream hears of new jobs, and of a session that replaced it elsewhere", async (t) => {
 	const gateway = await openGateway(t);
-	const { queueRun, quiet } = gateway;
+	const { store, queueRun, quiet } = gateway;
 	const [staged, neighbour] = [
 		await gateway.stage(idle),
 		await gateway.stage(idle),
@@ -212,18 +212,30 @@ test("an open stream hears of new jobs, and of a session that replaced it elsewh
 	await stream.report();
 	await beside.report();
 	await queueRun("server");
+	// One piece of news may reach a stream twice, and in any order with others.
+	function heard() {
+		const named = stream.events.map((event) => {
+			if (event.kind === "job") return `job ${event.job.runId}`;
+			return event.kind === "cancel" ? `cancel ${event.runId}` : event.kind;
+		});
+		return new Set([...named, ...stream.ends]);
+	}
 	const first = await queueRun(machineId);
-	assert.equal((await stream.nextJob).runId, first);
+	await quiet();
+	const news = [`job ${first}`];
+	assert.deepEqual(heard(), new Set(news));
+
+	// Another server took the stop, and this one finds it with the next job.
+	await store.requestDurableRunCancel(first, at(0));
+	news.push(`cancel ${first}`, `job ${await queueRun(machineId)}`);
+	await quiet();
+	assert.deepEqual(heard(), new Set(news));
 
 	const other = await gateway.startAnother();
 	const next = await openStream(other, staged, "second");
 	const second = await queueRun(machineId);
 	await quiet();
-	assert.deepEqual(
-		stream.events.map(({ kind }) => kind),
-		["job", "replaced"],
-	);
-	assert.deepEqual(stream.ends, ["closed"]);
+	assert.deepEqual(heard(), new Set([...news, "replaced", "closed"]));
 	await next.report();
 	assert.equal((await next.nextJob).runId, second);
 	assert.deepEqual([beside.events, beside.ends, next.ends], [[], [], []]);
@@ -232,32 +244,44 @@ test("an open stream hears of new jobs, and of a session that replaced it elsewh
 test("a stream that closes leaves the queue to the next session, which may have the program", async (t) => {
 	const gateway = await openGateway(t);
 	const { store, queueRun, quiet, storyOf } = gateway;
-	const staged = await gateway.stage(idle);
-	const { machineId, sessions } = staged;
-	const leaving = await openStream(gateway, staged);
-	await store.recordMachinePrograms({
-		id: machineId,
-		connectionId: sessions.first,
-		programs: notInstalled,
-		at: at(0),
-	});
-	const close = once(leaving.close);
-	let isTold = false;
-	const left = await gateScope.run(
-		{
-			afterStore: {
-				completeOutbox: async () => {
-					isTold = true;
-				},
-				machineState: async () => {
-					if (isTold) await close();
+	for (const [closes, story] of [
+		[false, ["failed: machine-not-ready"]],
+		[true, []],
+	] as const) {
+		const staged = await gateway.stage(idle);
+		const { machineId, sessions } = staged;
+		const stream = await openStream(gateway, staged);
+		await store.recordMachinePrograms({
+			id: machineId,
+			connectionId: sessions.first,
+			programs: notInstalled,
+			at: at(0),
+		});
+		const close = once(stream.close);
+		let step: "waits" | "queued" | "told" = "waits";
+		const runId = await gateScope.run(
+			{
+				afterStore: {
+					insertDurableRun: async () => {
+						step = "queued";
+					},
+					completeOutbox: async () => {
+						if (step === "queued") step = "told";
+					},
+					// The stream has just looked whether its session is current.
+					machineState: async () => {
+						if (closes && step === "told") await close();
+					},
 				},
 			},
-		},
-		() => queueRun(machineId),
-	);
-	await quiet();
-	assert.deepEqual(await storyOf(left), []);
+			() => queueRun(machineId),
+		);
+		await quiet();
+		assert.deepEqual(
+			{ closes, story: await storyOf(runId) },
+			{ closes, story },
+		);
+	}
 });
 
 test("a heartbeat tells a session that it is no longer the current one", async (t) => {

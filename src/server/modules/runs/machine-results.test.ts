@@ -223,6 +223,50 @@ test("a machine's steps reach the room and renew the lease it holds", async (t) 
 	assert.deepEqual(await theirs.changes(), { run: {}, story: [] });
 });
 
+test("a room shows each step once, and says when a run took too many", async (t) => {
+	const { stage, coordinator, rooms, deliveryId } = await openGateway(t);
+	const most = 2_000;
+	for (const [sizes, shown] of [
+		[
+			[most - 1, 3, 5],
+			[most - 1, most + 1, most + 1],
+		],
+		[
+			[most, 1, 1],
+			[most, most + 1, most + 1],
+		],
+		[[most + 1], [most + 1]],
+	] as const) {
+		const { machineId, runId } = await stage(running);
+		async function send(batch: number, size: number) {
+			const accepted = await coordinator.recordMachineSteps(machineId, runId, {
+				batch,
+				steps: Array.from({ length: size }, () => ({
+					kind: "note",
+					text: "Reading",
+				})),
+				epoch: 1,
+			});
+			assert.equal(accepted, true);
+			const run = await rooms.withRoom(deliveryId, async (room) =>
+				room.state().runs.get(runId),
+			);
+			return run?.steps ?? [];
+		}
+		for (const [batch, size] of sizes.entries()) {
+			const steps = await send(batch, size);
+			assert.equal(steps.length, shown[batch]);
+			const last = steps.at(-1);
+			assert.ok(last?.kind === "note");
+			const isCut = steps.length > most;
+			assert.equal(last.text !== "Reading", isCut);
+			assert.equal(last.text.includes(String(most)), isCut);
+			// The machine did not hear that it arrived.
+			assert.equal((await send(batch, size)).length, steps.length);
+		}
+	}
+});
+
 test("a machine is online while its session is fresh, and can be mentioned within its grace", async (t) => {
 	const { coordinator, store, stage, startPull } = await openGateway(t);
 	const queued: Scene = {

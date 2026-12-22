@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { RunStep } from "../../../../packages/contract/src/events.ts";
-import { newId } from "../../../../packages/contract/src/ids.ts";
+import { type CheckId, newId } from "../../../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../../../packages/contract/src/images.ts";
 import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
 import { workspaceOfMember } from "../../../../packages/contract/src/room.ts";
@@ -649,4 +649,81 @@ test("a server that stops ends the runs of its agents and leaves the others to t
 
 	await gateway.startAnother({ serverRunner: replies });
 	assert.deepEqual(await ending(waits), ["run.started", "succeeded"]);
+});
+
+test("the checks a room agreed to run where the agent left its files, and a red one asks it once more", async (t) => {
+	const { asked, agents, ...server } = await openAgents(t);
+	const { store, rooms, deliveryId, queueRun, ending } = server;
+	const checks = {
+		green: { id: newId.check(), command: "test -f report.txt" },
+		red: { id: newId.check(), command: "test -f sources.txt" },
+		shown: { id: newId.check(), command: "touch shown.txt" },
+		droppedLate: { id: newId.check(), command: "touch dropped.txt" },
+	};
+	async function decide(ids: CheckId[], isAgreed: boolean, runs: boolean) {
+		await rooms.withRoom(deliveryId, async (room) => {
+			const by = room.state().members.find(({ kind }) => kind === "human")?.id;
+			assert.ok(by);
+			const decision = { by, agreed: isAgreed, authorizesRun: runs };
+			await room.append(
+				ids.map((checkId) => ({
+					kind: "check.decided" as const,
+					checkId,
+					...decision,
+				})),
+			);
+		});
+	}
+	await rooms.withRoom(deliveryId, async (room) => {
+		const [author] = room.state().members;
+		assert.ok(author);
+		await room.append([
+			{
+				kind: "check.proposed",
+				proposedBy: author.id,
+				checks: Object.entries(checks).map(([title, check]) => ({
+					title,
+					...check,
+				})),
+			},
+		]);
+	});
+	const { green, red, shown, droppedLate } = checks;
+	await decide([green.id, red.id, droppedLate.id], true, true);
+	await decide([shown.id], true, false);
+
+	agents.work = async ({ workspace }) => {
+		const isRepair = asked.length > 1;
+		const name = isRepair ? "sources.txt" : "report.txt";
+		writeFileSync(join(workspace.rootPath, name), "24 rows");
+		if (!isRepair) await decide([droppedLate.id], false, false);
+		return { reply: "Done." };
+	};
+	const runId = await queueRun("server");
+	await ending(runId);
+	await server.coordinator.drainOutboxOnce();
+	const repair = await openRun(server.gateway);
+	await ending(repair.id);
+	assert.deepEqual(await store.unfinishedDurableRuns(), []);
+	const events = await store.eventsAfter(deliveryId, 0);
+	const outcomes = events.flatMap((event) =>
+		event.kind === "check.ran"
+			? [[event.runId, event.checkId, event.outcome.status]]
+			: [],
+	);
+	assert.deepEqual(outcomes, [
+		[runId, green.id, "passed"],
+		[runId, red.id, "failed"],
+		[repair.id, green.id, "passed"],
+		[repair.id, red.id, "passed"],
+	]);
+	assert.equal(asked.length, 2);
+	const root = asked[0]?.workspace.rootPath;
+	assert.ok(root);
+	assert.deepEqual(
+		readdirSync(root)
+			.filter((name) => name.endsWith(".txt"))
+			.sort(),
+		["report.txt", "sources.txt"],
+	);
 });
