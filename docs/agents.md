@@ -158,7 +158,7 @@ Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`�
 
 Grok CLI 默认用 `grok --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。添加时改过的 `--sandbox` 和 `--force` 会按当时的选择传。`--model` 原样传入选中的模型编号，例如 `grok-4.7` 或 `grok-4.7-build-fast`。Pupa 不另设思考强度或 Fast 开关。`--sandbox disabled` 关掉 Grok CLI 的沙箱。`--force` 不关沙箱，只跳过本来要批准的操作。任务从标准输入读入，不放进命令行参数。
 
-能请主人代跑命令时，Pupa 改用 `grok --trust agent stdio`，因为 `--print` 没有传入工具服务器的参数。沙箱和 `--force` 的取值不变。
+能请主人代跑命令时，Pupa 改用 `grok --trust agent stdio`，因为 `--print` 没有传入工具服务器的参数。沙箱和 `--force` 的取值不变。`--trust` 会让 Grok 把这个工作目录记进你的 `~/.grok/trusted_folders.toml`，一个工作目录一条。
 
 不传 `--force` 时，Grok CLI 改文件和跑命令都要批准，而 Pupa 只批准 `run_as_owner` 这一个工具，所以它只能读文件和回答问题。要让它写代码，添加时打开「跳过确认」。
 
