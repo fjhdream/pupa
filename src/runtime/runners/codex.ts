@@ -208,6 +208,11 @@ function ownerToolConfig({ url }: OwnerTool): string[] {
 		`${server}.tool_timeout_sec=${ownerToolTimeoutMs / 1_000}`,
 		"-c",
 		`${server}.default_tools_approval_mode="approve"`,
+		// Leaves only the direct call. Codex would otherwise hide the tool behind a
+		// lookup and run it in a script that returns before the owner has answered,
+		// and the agent often ended the run there.
+		"-c",
+		`${server}.omit_tools_from=["code_mode","deferred"]`,
 		// `codex exec` ignores --ask-for-approval. Without this line Codex tells
 		// the agent to ask for approvals that exec always rejects.
 		"-c",

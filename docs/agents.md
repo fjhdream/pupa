@@ -150,7 +150,7 @@ Claude Code 默认用 `claude --print --output-format stream-json --verbose --pe
 
 Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。添加时改过的 `--sandbox` 会换成当时选的值。`danger-full-access` 会去掉 Codex 自己的沙箱边界。Claude Code 的 `bypassPermissions` 关掉的是 Pupa 写给 Claude 的沙箱和文件工具的工作目录限制，不改变 Codex。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
 
-它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来，思考强度和 `service_tier` 也不会从用户配置补上。需要批准才能跑的命令不会停下来问人，而是被拒绝。能请主人代跑命令时，Pupa 用 `-c` 加上自己的工具服务器和 `approval_policy="never"`，并用 `features.apps=false` 关掉你 ChatGPT 账号上的连接器，不然 Agent 会绕过群聊直接用它们。仓库就是工作目录本身时，Codex 的沙箱不让写 `.git`，所以建分支和提交也要请主人代跑。仓库在工作目录的子目录里时没有这个限制。选定的 `model_reasoning_effort` 用 `-c model_reasoning_effort=<值>` 传。`service_tier` 可以是 `fast` 或 `ultrafast`，选定后用 `-c service_tier=<值>` 传。没选就不传。每个 Codex 模型都提供这两项。GPT-6.1 Sol 的思考强度没改过时传官方默认 `medium`。没有核对到官方默认的模型不传思考强度。`service_tier` 没有核对到官方默认，所以不预选。
+它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来，思考强度和 `service_tier` 也不会从用户配置补上。需要批准才能跑的命令不会停下来问人，而是被拒绝。能请主人代跑命令时，Pupa 用 `-c` 加上自己的工具服务器和 `approval_policy="never"`，并用 `features.apps=false` 关掉你 ChatGPT 账号上的连接器，不然 Agent 会绕过群聊直接用它们。Codex 默认把外来工具藏在查找和脚本后面，脚本会在主人回答之前就返回。Pupa 用 `omit_tools_from` 让 Agent 直接调用 `run_as_owner`，一直等到有结果。仓库就是工作目录本身时，Codex 的沙箱不让写 `.git`，所以建分支和提交也要请主人代跑。仓库在工作目录的子目录里时没有这个限制。选定的 `model_reasoning_effort` 用 `-c model_reasoning_effort=<值>` 传。`service_tier` 可以是 `fast` 或 `ultrafast`，选定后用 `-c service_tier=<值>` 传。没选就不传。每个 Codex 模型都提供这两项。GPT-6.1 Sol 的思考强度没改过时传官方默认 `medium`。没有核对到官方默认的模型不传思考强度。`service_tier` 没有核对到官方默认，所以不预选。
 
 它没有 Claude Code 那套按路径拦截文件工具的钩子，也没有同一份域名白名单。沙箱挡住工作目录以外的写入。读工作目录以外的文件，以及联网，比 Claude Code 宽。这次运行不把会话写进 Codex 的历史。
 
@@ -170,7 +170,7 @@ Grok CLI 的沙箱只限制写入。里面的命令能联网，也能读你主�
 
 ### Antigravity CLI
 
-Antigravity CLI 每次运行都从新会话开始，在 Agent 的工作目录里执行。首轮不传 `--continue`、`-c`、`--conversation`、`--resume` 或 `-r`。只有工具调用因权限被自动拒绝、导致这一轮在写出答复前提前结束时，Pupa 才会用本次运行返回的 `conversation_id` 传 `--conversation` 续跑最多两轮，让模型改用允许的操作或直接说明情况。ACP 路径遇到同样情况时，会在同一个会话里补发最多两轮提示。任务写进标准输入，同时带 `--input-format text` 和 `--output-format stream-json`，并带 `--disable-slash-commands`。不传 `-p` 或 `--print`。`--print` 把提示当成这个参数的值，空值不会去读标准输入。
+Antigravity CLI 每次运行都从新会话开始，在 Agent 的工作目录里执行。首轮不传 `--continue`、`-c`、`--conversation`、`--resume` 或 `-r`。只有工具调用因权限被自动拒绝、导致这一轮在写出答复前提前结束时，Pupa 才会用本次运行返回的 `conversation_id` 传 `--conversation` 续跑最多两轮，让模型改用允许的操作或直接说明情况。ACP 路径遇到同样情况时，会在同一个会话里补发最多两轮提示。任务写进标准输入，同时带 `--input-format text` 和 `--output-format stream-json`，并带 `--disable-slash-commands`。不传 `-p` 或 `--print`。`--print` 把提示当成这个参数的值，空值不会去读标准输入。能请主人代跑命令时，Pupa 用 `--add-dir` 加上一个只在这次运行里存在的临时目录，里面写着自己的工具服务器和一个只放行 `run_as_owner` 的钩子，不改你的 Antigravity 设置。
 
 `--mode` 只能是 `auto` 或 `accept-edits`。默认 `auto`，这时带上 `--sandbox`。`accept-edits` 不带 `--sandbox`。`default` 和 `plan` 不能保存。勾选 `--dangerously-skip-permissions` 才传这个参数。它会自动批准每一次工具调用，包括写文件和执行命令。添加时要再确认一次。没有单独的关掉沙箱开关，也没有 `--allow-read` 这一类名单。
 

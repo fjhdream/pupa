@@ -200,6 +200,8 @@ test("codex gets the owner tool in every sandbox mode, and its calls are not sho
 			"-c",
 			'mcp_servers.pupa.default_tools_approval_mode="approve"',
 			"-c",
+			'mcp_servers.pupa.omit_tools_from=["code_mode","deferred"]',
+			"-c",
 			'approval_policy="never"',
 			"-c",
 			"features.apps=false",
