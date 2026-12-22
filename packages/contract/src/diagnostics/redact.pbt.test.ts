@@ -1759,6 +1759,15 @@ test("malformed JSON near a header fails closed and hides nothing else", () => {
 			JSON.stringify({ a: '{"cookie":[C:\\', b: "kept" }),
 			JSON.stringify({ a: '{"cookie":["[REDACTED]"]', b: "kept" }),
 		],
+		// A line break or a tab in such a string, not a third item.
+		[
+			String.raw`[\"cookie\",\"SECRET\"\null]`,
+			String.raw`[\"cookie\",\"[REDACTED]\"\null]`,
+		],
+		[
+			String.raw`[\"cookie\",\"SECRET\"\true]`,
+			String.raw`[\"cookie\",\"[REDACTED]\"\true]`,
+		],
 	];
 	for (const [text, shown] of cases) {
 		assert.equal(scrubText(text), shown);
@@ -1853,6 +1862,8 @@ const secretValueArb = fc.letrec<{ secret: Redaction }>((tie) => ({
 			pair(`${pupaToken}!`, "[REDACTED]"),
 			pair(7, "[REDACTED]"),
 			pair(null, "[REDACTED]"),
+			// An empty password must not show as one.
+			pair("", "[REDACTED]"),
 			pair({ raw: "SECRET" }, "[REDACTED]"),
 		),
 		fc.array(tie("secret"), { maxLength: 3 }).map(pairUp),
@@ -2145,13 +2156,16 @@ test("a bundle keeps odd slices readable and drops unusable flat fields", () => 
 });
 
 test("P17: private keys go whole and the text around them stays", () => {
+	const headers = "\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\n";
 	const keyArb = fc
 		.record({
 			label: fc.constantFrom("", "RSA ", "ENCRYPTED ", "OPENSSH "),
 			body: fc.constantFrom(
 				"",
 				"\nMIIEpAIBAAKCAQEA\n",
-				"\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\nMIIEpA==\n",
+				`${headers}MIIEpA==\n`,
+				// The longest key with headers that still goes whole.
+				headers.padEnd(8192, "MIIEpAIB"),
 				`\n${"MIIEpAIB".repeat(1200)}\n`,
 			),
 		})
@@ -2270,6 +2284,9 @@ test("sensitive names are recognized in every spelling, and similar names are no
 		]);
 	const similar =
 		"tokenCount maxTokens hasToken has_token sessionState session-expired secretsCount tokenRejected secretary passport keyboard cookies author idea";
+	// Escapes are read in names of up to 512 characters.
+	const long = String.raw`${"a".repeat(501)}_to\u006ben`;
+	assert.equal(scrubText(`{"${long}":"SECRET"}`), `{"${long}":"[REDACTED]"}`);
 	for (const [keys, shown] of [
 		[spellings, "[REDACTED]"],
 		[similar.split(" "), "kept"],
