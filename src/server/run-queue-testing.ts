@@ -9,8 +9,11 @@ import {
 	type MemberId,
 	newId,
 	type RunId,
+	type UserId,
 	type WorkspaceId,
 } from "../../packages/contract/src/ids.ts";
+import type { MachineJob } from "../../packages/contract/src/machine-api.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import { contractVersion } from "../../packages/contract/src/version.ts";
 import { Email } from "../../packages/contract/src/web-api.ts";
 import { defaultOrgId, type OutboxTopic, type Store } from "./store.ts";
@@ -34,6 +37,7 @@ export interface RunState {
 	started: boolean;
 	grace: number | null;
 	lease: number | null;
+	restarted?: boolean;
 }
 
 // "server, was mine" is a server run that still names my machine.
@@ -59,6 +63,7 @@ export interface QueuedRun extends RunPlan {
 
 export interface World {
 	store: Store;
+	ownerId: UserId;
 	url: string;
 	db: pg.Client;
 	room: DeliveryId;
@@ -78,36 +83,9 @@ export async function openWorld(t: TestContext): Promise<World> {
 	await db.connect();
 	t.after(() => db.end());
 
-	const ownerId = newId.user();
-	await store.insertUser(
-		{
-			user: {
-				id: ownerId,
-				email: Email.parse("queue@example.com"),
-				displayName: "Queue",
-			},
-			passwordHash: "unused",
-		},
-		at(-60),
-	);
-	const [mine, theirs] = [newId.machine(), newId.machine()];
-	const connection = newId.machineConnection();
-	const theirConnection = newId.machineConnection();
-	for (const [id, connectionId] of [
-		[mine, connection],
-		[theirs, theirConnection],
-	] as const) {
-		await store.insertMachine(
-			{ id, ownerId, name: id, createdAt: at(-60) },
-			`hash_${id}`,
-		);
-		await store.connectMachineSession({
-			id,
-			connectionId,
-			contractVersion: String(contractVersion.machine),
-			at: at(-60),
-		});
-	}
+	const ownerId = await insertOwner(store);
+	const mine = await connectNewMachine(store, ownerId);
+	const theirs = await connectNewMachine(store, ownerId);
 	const [room, otherRoom] = [newId.delivery(), newId.delivery()];
 	for (const id of [room, otherRoom]) {
 		await store.insertDelivery({
@@ -128,16 +106,58 @@ export async function openWorld(t: TestContext): Promise<World> {
 	assert.ok(lease);
 	return {
 		store,
+		ownerId,
 		url,
 		db,
 		room,
 		otherRoom,
 		roomEpoch: lease.epoch,
-		mine,
-		theirs,
-		connection,
-		theirConnection,
+		mine: mine.id,
+		theirs: theirs.id,
+		connection: mine.connection,
+		theirConnection: theirs.connection,
 	};
+}
+
+export async function insertOwner(store: Store) {
+	const id = newId.user();
+	const email = Email.parse(`${id}@example.com`);
+	await store.insertUser(
+		{ user: { id, email, displayName: "Owner" }, passwordHash: "unused" },
+		at(-60),
+	);
+	return id;
+}
+
+export async function connectNewMachine(store: Store, ownerId: UserId) {
+	const id = newId.machine();
+	const connection = newId.machineConnection();
+	await store.insertMachine(
+		{ id, ownerId, name: id, createdAt: at(-60) },
+		`hash_${id}`,
+	);
+	await connectMachine(store, id, connection);
+	return { id, connection };
+}
+
+export async function connectMachine(
+	store: Store,
+	id: MachineId,
+	connectionId: MachineConnectionId,
+) {
+	return store.connectMachineSession({
+		id,
+		connectionId,
+		contractVersion: String(contractVersion.machine),
+		at: at(-60),
+	});
+}
+
+export async function waitsForLock({ db }: Pick<World, "db">) {
+	const { rows } = await db.query<{ count: number }>(
+		"SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+	);
+	return rows[0]?.count === 1;
 }
 
 export async function emptyWorld({ db }: World) {
@@ -159,30 +179,60 @@ export async function insertRun(store: Store, world: World, run: QueuedRun) {
 		machineId: run.host === "server" ? null : machineId,
 		machineName: null,
 		runner: run.runner,
+		nextBatch: 3,
 		createdAt: at(-60),
 	});
 	assert.equal(inserted, true);
 }
 
-export async function bringTo(store: Store, runId: RunId, state: RunState) {
+export const firstJob: MachineJob = {
+	runId: newId.run(),
+	prompt: "First prompt",
+	systemPrompt: "",
+	workspace: {
+		id: newId.workspace(),
+		backing: { kind: "remote-desk" },
+		syncMode: "manual",
+		pullBeforeRun: false,
+		pushAfterRun: false,
+		remoteRevision: 0,
+		artifacts: [],
+	},
+	agent: {
+		runner: "claude-code",
+		model: "claude-sonnet-5-5",
+		permissions: defaultClaudePermissions,
+	},
+};
+
+export async function bringTo(
+	store: Store,
+	runId: RunId,
+	state: RunState,
+	{ epoch, holder }: { epoch: number; holder?: string } = { epoch: 0 },
+) {
 	const updatedAt = at(-50);
 	if (state.started) {
 		await store.updateDurableRunStart({
 			runId,
-			epoch: 0,
+			epoch,
 			startedAt: at(-55),
 			seenContext: emptyContext,
+			job: firstJob,
 			preserveGrace: true,
 			updatedAt,
 		});
 	}
 	await store.renewDurableRunLease({
 		runId,
-		epoch: 0,
+		epoch,
+		leaseHolder: holder,
 		status: state.status === "finished" ? "leased" : state.status,
 		leaseExpiresAt: state.lease === null ? null : at(state.lease),
 		dispatchedAt: state.dispatched ? at(-52) : null,
 		reranPending: state.rerun,
+		fullRestarts: state.restarted ? 1 : 0,
+		graceSince: state.grace === null ? null : at(-51),
 		graceDeadline: state.grace === null ? null : at(state.grace),
 		updatedAt,
 	});

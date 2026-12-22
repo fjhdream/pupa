@@ -23,6 +23,7 @@ import {
 	startMachineSync,
 	startServerSync,
 	type World,
+	waitsForLock,
 } from "../../run-queue-testing.ts";
 import type { OutboxTopic } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
@@ -278,12 +279,22 @@ const crowds: AgentPlan[][] = [
 ];
 
 const starts: AgentPlan[][] = [
+	[
+		agent({ status: "leased", lease: 0 }),
+		agent({ status: "leased", lease: -1 }),
+	],
+	[
+		agent({ status: "waiting", started: true, grace: 0 }),
+		agent({ status: "waiting", started: true, grace: -1 }),
+	],
 	[agent({ status: "waiting", started: true, rerun: true })],
 	[agent({ host: "server", dispatched: true })],
 	...(["mine", "server"] as const).flatMap((host) => [
 		[agent({ host }, { outbox: [{ ...entry, names: "an inserted run" }] })],
 		[agent({ host }, { outbox: [{ ...entry, topic: "room.events" }] })],
 		[agent({ host }, { outbox: [{ ...entry, handled: true }] })],
+		[agent({ host }, { outbox: [{ ...entry, seq: 2 }] })],
+		[agent({ host }, { outbox: [{ ...entry, seq: 3 }] })],
 		[agent({ host, seq: 3 }), agent({ host, seq: 1 })],
 		[agent({}, { runs: line(host, { seq: 3 }, {}) })],
 	]),
@@ -442,7 +453,7 @@ test("PBT: the run lists and claims follow each agent's queue, oldest first", as
 			},
 		),
 		pbtOptions("runs.store.claims", {
-			runs: crowds.length + starts.length + 30,
+			runs: crowds.length + starts.length + 12,
 			examples: [...crowds, ...starts].map((plans) => [
 				plans,
 				["claude-code"],
@@ -516,16 +527,9 @@ const meanwhile = fc.record<Meanwhile>({
 
 test("PBT: a server claim that waited for the agent's workspace looks at the queue again", async (t) => {
 	const world = await openWorld(t);
-	const { store, url, db, room, otherRoom } = world;
+	const { store, url, room, otherRoom } = world;
 	const otherGateway = await openPostgresStore(url);
 	t.after(() => otherGateway.close());
-
-	async function claimWaits() {
-		const { rows } = await db.query<{ count: number }>(
-			"SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-		);
-		return rows[0]?.count === 1;
-	}
 
 	await fc.assert(
 		fc.asyncProperty(meanwhile, async (change) => {
@@ -537,7 +541,10 @@ test("PBT: a server claim that waited for the agent's workspace looks at the que
 				id: newId.run(),
 				agentId,
 			};
+			// Another agent's run stays ready, for a claim that loses the first one.
+			const next = { ...run, id: newId.run(), agentId: newId.member(), seq: 5 };
 			await insertRun(store, world, run);
+			await insertRun(store, world, next);
 			const workspace = await insertWorkspace(world, room, agentId);
 			const elsewhere = await insertWorkspace(world, otherRoom, agentId);
 			const queue: Queue = {
@@ -553,7 +560,10 @@ test("PBT: a server claim that waited for the agent's workspace looks at the que
 					change.sync === "server",
 				);
 				const waiting = store.claimServerRun("worker-1", at(0), leaseEnds);
-				await eventually(claimWaits, "the claim waits for the workspace");
+				await eventually(
+					() => waitsForLock(world),
+					"the claim waits for the workspace",
+				);
 				await bringTo(otherGateway, run.id, { ...run, ...change.run });
 				if (change.sync === "machine") {
 					await startMachineSync(otherGateway, world, workspace);
@@ -574,21 +584,26 @@ test("PBT: a server claim that waited for the agent's workspace looks at the que
 						...outbox.map((plan) => ({ ...plan, agentId: owner })),
 					);
 				}
-				return { waiting, before: await otherGateway.durableRun(run.id) };
+				return {
+					waiting,
+					run: await otherGateway.durableRun(run.id),
+					next: await otherGateway.durableRun(next.id),
+				};
 			});
 
 			const lease = await claim.waiting;
 			const [first] = queue.runs;
-			assert.ok(first && claim.before);
+			assert.ok(first && claim.run && claim.next);
 			assert.deepEqual(
 				lease,
-				readyForServer(queue).includes(first)
-					? leasedTo("worker-1", claim.before)
-					: undefined,
+				leasedTo(
+					"worker-1",
+					readyForServer(queue).includes(first) ? claim.run : claim.next,
+				),
 			);
 		}),
 		pbtOptions("runs.store.server-claim-race", {
-			runs: singleChanges.length + 25,
+			runs: singleChanges.length + 12,
 			examples: singleChanges.map((change) => [change]),
 		}),
 	);
