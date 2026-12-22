@@ -33,6 +33,12 @@ import {
 } from "../../../../packages/contract/src/workspaces.ts";
 import { cleanInboxArtifacts } from "../../../runtime/chat-assets.ts";
 import {
+	isGitRepository,
+	isInGitRepository,
+	namesGitInternals,
+	outsideGitRepositories,
+} from "../../../runtime/git-repositories.ts";
+import {
 	deleteWorkspaceFileIfUnchanged,
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
@@ -277,7 +283,6 @@ export const ensureWorkspaceRecord = async ({
 };
 
 const protectedDeskTopLevel = new Set([
-	".git",
 	"node_modules",
 	".pupa-scratch",
 	"inbox",
@@ -286,7 +291,7 @@ const protectedDeskTopLevel = new Set([
 
 const isSafeDeskPath = (relPath: ArtifactName): boolean => {
 	const top = relPath.split("/")[0] ?? "";
-	return !protectedDeskTopLevel.has(top);
+	return !protectedDeskTopLevel.has(top) && !namesGitInternals(relPath);
 };
 
 const safePathWithin = (
@@ -649,10 +654,11 @@ export const pullServerWorkspace = async ({
 		await assertActive?.();
 		ensureExecutionWorkspace(executionWs);
 
-		if (pullDesk) {
-			const remoteEntries = workspace.manifest.filter((entry) =>
-				isSafeDeskPath(entry.path),
-			);
+		if (pullDesk && !isGitRepository(executionWs.rootPath)) {
+			const remoteEntries = outsideGitRepositories(
+				executionWs.rootPath,
+				workspace.manifest,
+			).filter((entry) => isSafeDeskPath(entry.path));
 			const manifestPaths = new Set(remoteEntries.map((entry) => entry.path));
 
 			// Remove only obsolete previously synced paths (preserving untracked
@@ -662,7 +668,11 @@ export const pullServerWorkspace = async ({
 			if (previous !== undefined) {
 				for (const stalePath of previous.paths) {
 					assertSyncNotAborted(signal);
-					if (manifestPaths.has(stalePath) || !isSafeDeskPath(stalePath)) {
+					if (
+						manifestPaths.has(stalePath) ||
+						!isSafeDeskPath(stalePath) ||
+						isInGitRepository(executionWs.rootPath, stalePath)
+					) {
 						continue;
 					}
 					const target = safePathWithin(executionWs.rootPath, stalePath);
@@ -801,7 +811,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	agentId,
 	runId,
 	publishOutbox,
-	pushDesk,
+	pushDesk: pushRequested,
 	forceCommit = false,
 	scanOptions,
 	nowIso,
@@ -831,6 +841,9 @@ export const publishOutboxAndPushServerWorkspace = async ({
 		// BEFORE creating an empty root directory or publishing outbox artifacts
 		// so stale workers cannot clobber newer revisions.
 		const hadLocalRoot = existsSync(executionWs.rootPath);
+		// Nothing in a repository syncs. An empty manifest would say its files
+		// were deleted.
+		const pushDesk = pushRequested && !isGitRepository(executionWs.rootPath);
 		const previousSynced = hadLocalRoot
 			? readSyncedManifest(executionWs)
 			: undefined;
