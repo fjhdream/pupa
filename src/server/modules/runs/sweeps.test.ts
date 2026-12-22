@@ -53,6 +53,8 @@ function waits(since: number, until: number) {
 
 const leases: Row[] = [
 	[{ lease: 1 }, { answer: "connected" }],
+	// The lease outlives the silence of the machine, so nobody hangs up on it.
+	[{ lease: 1, seen: -10 }, { answer: "connected" }],
 	[{}, { answer: "connected", ...waits(-1, 9) }],
 	// The machine never got it, so the next pull may take it again.
 	[
