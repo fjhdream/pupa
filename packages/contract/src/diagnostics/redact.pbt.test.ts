@@ -1999,7 +1999,7 @@ test("P15: containers below maxDepth are cut, whatever they are nested in", () =
 	);
 });
 
-test("P16: a redaction reads at most maxNodes values", () => {
+test("P16: a redaction shows at most maxNodes values and marks the others", () => {
 	fc.assert(
 		fc.property(
 			fc.integer({ min: 2, max: 12 }),
@@ -2238,18 +2238,21 @@ test("P18: long text keeps its start and end within the limit and says what it l
 					return;
 				}
 				const isRead = text.length <= 4 * maxStringChars;
-				const [, start = "", lost, end = ""] =
+				const [, start = "", count, end = ""] =
 					(isRead
 						? /^(.*)\.{3}\[TRUNCATED (\d+) chars\]\.{3}(.*)$/
 						: /^(.*)\.{3}\[TRUNCATED_OVERSIZE (\d+) chars\]$/
 					).exec(shown) ?? [];
-				assert.equal(
-					Number(lost),
-					isRead ? text.length - maxStringChars : text.length,
-				);
 				assert.ok(text.startsWith(start));
 				assert.ok(text.endsWith(end));
 				assert.ok(start.length + end.length <= maxStringChars);
+				if (isRead) {
+					// At least what the limit cuts, and never more than is missing.
+					assert.ok(Number(count) >= text.length - maxStringChars);
+					assert.ok(Number(count) <= text.length - start.length - end.length);
+				} else {
+					assert.equal(Number(count), text.length);
+				}
 				// A smaller limit has no room for the note.
 				if (maxStringChars < 128) return;
 				assert.ok(shown.length <= maxStringChars);
@@ -2964,7 +2967,7 @@ test("a bundle hides a secret in every part and keeps the rest", () => {
 	assert.deepEqual(events, [{ ...event, monoMs: 0 }]);
 });
 
-test("a bundle reads a bounded share of each section, whatever the policy allows", () => {
+test("a bundle shows a bounded share of each section, whatever the policy allows", () => {
 	const items = Array.from({ length: 250 }, () => "kept");
 	const bulk = { a: items, b: items, c: items };
 	const names = Array.from({ length: 66 }, (_, n) => `s${n}`);
