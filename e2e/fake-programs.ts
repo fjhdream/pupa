@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ownerToolName, ownerToolServer } from "../src/runtime/owner-tool.ts";
 import { e2e } from "./contract.ts";
 
 type Answer = {
@@ -296,6 +298,55 @@ const runDynamicCodex = (cwd: string, prompt: string): boolean => {
 	return false;
 };
 
+// Commits on a new branch of the clone in work/site, then asks the owner of
+// this computer to push it, through the tool server Codex gets on its command
+// line.
+async function runOwnerPush(
+	cwd: string,
+	argv: readonly string[],
+	branch: string,
+) {
+	const site = join(cwd, "work", "site");
+	function git(...args: string[]) {
+		execFileSync("git", ["-C", site, ...args], { stdio: "pipe" });
+	}
+	if (!existsSync(site)) {
+		const remote = process.env.E2E_REMOTE ?? "";
+		execFileSync("git", ["clone", "--quiet", remote, site], { stdio: "pipe" });
+	}
+	try {
+		git("rev-parse", "--verify", branch);
+	} catch {
+		git("switch", "--quiet", "-c", branch, "origin/main");
+		git("commit", "--quiet", "--allow-empty", "-m", branch);
+	}
+	const setting = `mcp_servers.${ownerToolServer}.url=`;
+	const url = argv.find((arg) => arg.startsWith(setting));
+	if (url === undefined) throw new Error("Codex got no owner tool.");
+	const response = await fetch(JSON.parse(url.slice(setting.length)), {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "tools/call",
+			params: {
+				name: ownerToolName,
+				arguments: {
+					command: `git push -u origin ${branch}`,
+					reason: e2e.ownerPushReason,
+					cwd: "work/site",
+				},
+			},
+		}),
+	});
+	const last = (await response.text())
+		.split("\n")
+		.findLast((line) => line.startsWith("data: "));
+	const { result } = JSON.parse(last?.slice("data: ".length) ?? "{}");
+	emitCodex(codexLines([], `${branch}: ${result.content[0].text}`));
+}
+
 const runFakeAcp = (cwd: string) => {
 	const write = (msg: Record<string, unknown>) =>
 		process.stdout.write(`${JSON.stringify(msg)}\n`);
@@ -379,6 +430,13 @@ if (import.meta.main) {
 		}
 		if (name === "codex" && containsRun(argv, ["exec", "--json"])) {
 			const stdin = readFileSync(0, "utf8");
+			const branch = new RegExp(`${e2e.ownerPushTrigger} (\\S+)`).exec(
+				stdin.split("Request to act on:").at(-1) ?? "",
+			)?.[1];
+			if (branch !== undefined) {
+				await runOwnerPush(process.cwd(), argv, branch);
+				process.exit(process.exitCode ?? 0);
+			}
 			if (runDynamicCodex(process.cwd(), stdin)) {
 				process.exit(process.exitCode ?? 0);
 			}

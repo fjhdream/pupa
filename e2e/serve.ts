@@ -40,7 +40,7 @@ const server = await startServer({
 	orgSignup: orgSignupFlag === "open",
 	port,
 	runners: scriptedRunners,
-	limits: { disconnectGraceMs: 4_000 },
+	limits: { disconnectGraceMs: 4_000, ownerCommandHoldMs: e2e.ownerHoldMs },
 	// pnpm e2e:skew points this at an earlier release's built page.
 	web: {
 		root:
