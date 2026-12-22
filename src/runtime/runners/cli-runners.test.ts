@@ -154,6 +154,26 @@ test("codex maps command progress and the final message, and stays inside the wo
 	);
 });
 
+test("codex keeps the reply when its connection drops and recovers", async () => {
+	const codex = scripted([
+		JSON.stringify({
+			type: "error",
+			message:
+				"Reconnecting... 2/5 (stream disconnected before completion: Connection reset by peer (os error 54))",
+		}),
+		JSON.stringify({
+			type: "item.completed",
+			item: { id: "msg-1", type: "agent_message", text: "The PR is open." },
+		}),
+		JSON.stringify({ type: "turn.completed" }),
+	]);
+	const reply = await createCodexRunner({ run: codex.run })(
+		request("gpt-6-luna"),
+		() => {},
+	);
+	assert.deepEqual(reply, { reply: "The PR is open." });
+});
+
 test("a codex turn failure becomes the run's error", async () => {
 	const failed = scripted([
 		JSON.stringify({

@@ -131,6 +131,11 @@ export const createCodexTranscript = () => {
 				"Codex 这次运行失败了。";
 			return [];
 		}
+		// An `error` also reports a dropped connection Codex then restores.
+		if (event.data.type === "turn.completed") {
+			failure = undefined;
+			return [];
+		}
 		if (
 			event.data.type !== "item.started" &&
 			event.data.type !== "item.completed"
