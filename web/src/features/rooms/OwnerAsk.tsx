@@ -91,15 +91,12 @@ export function OwnerAsk({
 			className="ask"
 			// The timeline announces a new request once, outside this block.
 			aria-live="off"
-			aria-label={t(
-				`${agentName} 申请运行命令`,
-				`${agentName} asks to run a command`,
-			)}
+			aria-labelledby={`${id}-title`}
 		>
 			<div className="ask-top">
 				<div className="ask-what">
 					<p className="ask-title">
-						<span>
+						<span id={`${id}-title`}>
 							{mine
 								? t(
 										`${agentName} 想用你的权限运行`,
@@ -166,8 +163,8 @@ export function OwnerAsk({
 										"It can use the files and logins on your computer, this one time.",
 									)
 								: t(
-										`能用 ${ownerName} 这台电脑上的文件和登录，只限这一次。`,
-										`It can use the files and logins on ${ownerName}’s computer, this one time.`,
+										"能用主人这台电脑上的文件和登录，只限这一次。",
+										"It can use the files and logins on the owner’s computer, this one time.",
 									)}
 						</dd>
 						{command.cwd !== undefined && (

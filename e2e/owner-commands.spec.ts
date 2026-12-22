@@ -10,7 +10,7 @@ import { expect, test } from "./people.ts";
 import { addAgent, createDelivery, send, shot, timeline } from "./room.ts";
 
 function ask(page: Page) {
-	return page.getByRole("region", { name: "Ana 的 Codex 申请运行命令" });
+	return page.getByRole("region", { name: /^Ana 的 Codex 想用.+的权限运行$/ });
 }
 
 test("an agent asks the owner of its computer to push, and only that owner can answer", async ({

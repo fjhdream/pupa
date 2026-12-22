@@ -65,9 +65,8 @@ export function sameCommand(
 
 // Characters that a reader cannot see or takes for a plain space, and those that
 // change the order of others. Line breaks and tabs stay, because a page shows
-// those as they are.
-const hiddenCharacters =
-	/(?![\n\t ])[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+// those as they are. `DI` is short for Default_Ignorable_Code_Point.
+const hiddenCharacters = /(?![\n\t ])[\p{C}\p{Z}\p{DI}\u2800]/gu;
 
 // What a page shows for a command, so nobody approves text they cannot see.
 export function visibleCommand(command: string): string {

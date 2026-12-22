@@ -24,46 +24,51 @@ export interface RunAsks {
 	readonly owed: readonly OwnerCommandId[];
 }
 
-export const noAsks: RunAsks = {
-	holding: false,
-	open: [],
-	answered: [],
-	owed: [],
-};
+function newAsks() {
+	return {
+		holding: false,
+		open: [] as RoomCommand[],
+		answered: [] as AnsweredAsk[],
+		owed: [] as OwnerCommandId[],
+	};
+}
+
+export const noAsks: RunAsks = newAsks();
 
 export function asksByRun(
 	commands: ReadonlyMap<OwnerCommandId, RoomCommand>,
 	runs: ReadonlyMap<RunId, Run>,
 	isOffline: (agentId: MemberId) => boolean,
 ): ReadonlyMap<RunId, RunAsks> {
-	const asks = new Map<RunId, RunAsks>();
+	const asks = new Map<RunId, ReturnType<typeof newAsks>>();
 	const continued = new Set([...runs.values()].map((run) => run.continues));
 	for (const command of commands.values()) {
 		const { id, runId, status } = command;
-		const { holding, open, answered, owed } = asks.get(runId) ?? noAsks;
+		const its = asks.get(runId) ?? newAsks();
 		if (awaitsOwner(command)) {
-			asks.set(runId, {
-				holding: holding || status.kind === "waiting",
-				open: [...open, command],
-				answered,
-				owed,
-			});
+			its.holding ||= status.kind === "waiting";
+			its.open.push(command);
 		} else if (status.kind === "decided") {
 			const { by, allowed, late } = status;
-			const waits =
+			its.answered.push({
+				id,
+				by,
+				allowed,
+				command: visibleCommand(command.command),
+			});
+			if (
 				allowed &&
 				late &&
 				command.claim === undefined &&
 				!continued.has(id) &&
-				isOffline(command.agentId);
-			const shown = visibleCommand(command.command);
-			asks.set(runId, {
-				holding,
-				open,
-				answered: [...answered, { id, by, allowed, command: shown }],
-				owed: waits ? [...owed, id] : owed,
-			});
+				isOffline(command.agentId)
+			) {
+				its.owed.push(id);
+			}
+		} else {
+			continue;
 		}
+		asks.set(runId, its);
 	}
 	return asks;
 }
@@ -77,8 +82,5 @@ export function unpushedLabel(work: UnpushedWork | undefined): string | null {
 	const count = work.some(({ commits }) => commits >= unpushedCap)
 		? `${unpushedCap}+`
 		: total;
-	return t(
-		`${count} 个提交没推送`,
-		`${count} ${count === 1 ? "commit" : "commits"} not pushed`,
-	);
+	return t(`${count} 个提交没推送`, `Unpushed commits: ${count}`);
 }

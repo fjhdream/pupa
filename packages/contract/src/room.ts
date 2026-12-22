@@ -224,52 +224,40 @@ const withRun = (
 	return new Map(runs).set(runId, change(run));
 };
 
+function mapCommands(
+	commands: ReadonlyMap<OwnerCommandId, RoomCommand>,
+	change: (command: RoomCommand) => RoomCommand,
+): Map<OwnerCommandId, RoomCommand> {
+	return new Map(
+		[...commands].map(([id, command]) => [id, change(command)] as const),
+	);
+}
+
 function withCommand(
 	commands: ReadonlyMap<OwnerCommandId, RoomCommand>,
 	commandId: OwnerCommandId,
 	change: (command: RoomCommand) => RoomCommand,
 ): ReadonlyMap<OwnerCommandId, RoomCommand> {
-	const command = commands.get(commandId);
-	if (command === undefined) return commands;
-	return new Map(commands).set(commandId, change(command));
+	return mapCommands(commands, (command) =>
+		command.id === commandId ? change(command) : command,
+	);
 }
 
 // A run that ends can no longer wait or use a yes. Its open requests stay
 // answerable, except when a person stopped the run.
 function statusAfterRun(
-	{ status, claim }: RoomCommand,
+	command: RoomCommand,
 	outcome: RunOutcome,
 ): OwnerCommandStatus {
+	const { status, claim } = command;
 	const stopped = outcome.kind === "cancelled";
-	switch (status.kind) {
-		case "waiting":
-		case "parked":
-			return { kind: stopped ? "withdrawn" : "parked" };
-		case "decided":
-			return status.allowed && !stopped && claim === undefined
-				? { ...status, late: true }
-				: status;
-		case "withdrawn":
-			return status;
-		default: {
-			const _exhaustive: never = status;
-			return _exhaustive;
-		}
-	}
-}
-
-function commandsAfterRun(
-	commands: ReadonlyMap<OwnerCommandId, RoomCommand>,
-	runId: RunId,
-	outcome: RunOutcome,
-): ReadonlyMap<OwnerCommandId, RoomCommand> {
-	return new Map(
-		[...commands].map(([id, command]) =>
-			command.runId === runId
-				? [id, { ...command, status: statusAfterRun(command, outcome) }]
-				: [id, command],
-		),
-	);
+	if (awaitsOwner(command)) return { kind: stopped ? "withdrawn" : "parked" };
+	return status.kind === "decided" &&
+		status.allowed &&
+		!stopped &&
+		claim === undefined
+		? { ...status, late: true }
+		: status;
 }
 
 // A later run on the same request that is still going or has succeeded, so this
@@ -476,7 +464,11 @@ export const reduceRoom = (
 				...next,
 				runs,
 				workspaces,
-				commands: commandsAfterRun(state.commands, event.runId, event.outcome),
+				commands: mapCommands(state.commands, (command) =>
+					command.runId === event.runId
+						? { ...command, status: statusAfterRun(command, event.outcome) }
+						: command,
+				),
 			};
 		}
 		case "command.requested": {
@@ -486,19 +478,18 @@ export const reduceRoom = (
 			}
 			// The same command asked for again takes the place of the open request
 			// an earlier attempt left behind.
-			const earlier = [...state.commands].map(
-				([id, command]): [OwnerCommandId, RoomCommand] =>
-					command.status.kind === "parked" &&
-					command.agentId === run.agentId &&
-					state.runs.get(command.runId)?.triggerMessageId ===
-						run.triggerMessageId &&
-					sameCommand(command, event.command)
-						? [id, { ...command, status: { kind: "withdrawn" } }]
-						: [id, command],
+			const commands = mapCommands(state.commands, (command) =>
+				command.status.kind === "parked" &&
+				command.agentId === run.agentId &&
+				state.runs.get(command.runId)?.triggerMessageId ===
+					run.triggerMessageId &&
+				sameCommand(command, event.command)
+					? { ...command, status: { kind: "withdrawn" } }
+					: command,
 			);
 			return {
 				...next,
-				commands: new Map(earlier).set(event.command.id, {
+				commands: commands.set(event.command.id, {
 					...event.command,
 					runId: run.id,
 					agentId: run.agentId,

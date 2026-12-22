@@ -644,13 +644,13 @@ export const Timeline = ({
 			{/* Rows leave the timeline and come back. This announces a request once. */}
 			<div className="sr-only" aria-live="polite" aria-relevant="additions">
 				{[...state.commands.values()].filter(awaitsOwner).map((command) => {
-					const agent = memberById.get(command.agentId)?.displayName ?? "Agent";
+					const agent = memberDisplayName(memberById, command.agentId);
 					const owner = memberDisplayName(memberById, command.ownerId);
 					return (
 						<p key={command.id}>
 							{t(
-								`${agent} 请 ${owner} 批准一条命令`,
-								`${agent} needs approval from ${owner} for a command`,
+								`${agent} 等 ${owner} 批准一条命令`,
+								`${agent} is waiting for ${owner} to allow a command`,
 							)}
 						</p>
 					);
