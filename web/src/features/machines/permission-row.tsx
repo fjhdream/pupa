@@ -7,7 +7,7 @@ export type Tone = "danger" | "unavailable";
 export type Choices<Value extends string> = ReadonlyArray<{
 	value: Value;
 	label?: string;
-	tone?: Tone;
+	tone?: "danger";
 }>;
 
 export function Tag({ label, tone }: { label?: string; tone: Tone }) {

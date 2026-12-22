@@ -228,11 +228,11 @@ select {
 	box-shadow: var(--shadow-sm);
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled="true"]) {
 	background: color-mix(in srgb, var(--surface) 100%, var(--text) 5%);
 }
 
-.button:disabled {
+.button:is(:disabled, [aria-disabled="true"]) {
 	opacity: 0.5;
 	cursor: not-allowed;
 }
@@ -4132,7 +4132,7 @@ fieldset.field > legend {
 	overflow-wrap: anywhere;
 }
 
-.field :is(.perm-note, .perm-risk, .perm-widen) code {
+.field :is(.perm-risk, .perm-widen) code {
 	font-family: var(--font-mono);
 	font-size: 0.92em;
 }
@@ -4198,10 +4198,6 @@ fieldset.field > legend {
 	background: var(--danger-soft);
 }
 
-.perm-option[data-tone="unavailable"]:has(input:checked) {
-	background: var(--warning-soft);
-}
-
 .perm-tag {
 	flex: none;
 	padding: 1px 6px;
@@ -4222,7 +4218,6 @@ fieldset.field > legend {
 	color: var(--warning);
 }
 
-.perm-note,
 .perm-risk {
 	margin: 0;
 	font-size: 12.5px;
@@ -4236,7 +4231,6 @@ fieldset.field > legend {
 }
 
 .perm-risk,
-.perm-note,
 .consent-check[data-tone="danger"] {
 	margin-top: 8px;
 }
@@ -4255,13 +4249,6 @@ fieldset.field > legend {
 
 .perm-risk p + p {
 	margin-top: 6px;
-}
-
-.perm-note {
-	padding: 10px 12px;
-	border: 1px solid var(--border-strong);
-	border-radius: var(--radius);
-	background: var(--warning-soft);
 }
 
 .consent-check[data-tone="danger"] {
@@ -4921,6 +4908,189 @@ fieldset.field > legend {
 	margin-top: 6px;
 }
 
+.run-notes {
+	display: grid;
+	gap: 4px;
+	margin: 0;
+	padding: 0 12px 10px 38px;
+	list-style: none;
+	color: var(--text-muted);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.run-code {
+	font-family: var(--font-mono);
+	font-size: 12px;
+}
+
+.run[data-bare] {
+	border-color: transparent;
+	background: none;
+	box-shadow: none;
+}
+
+.ask {
+	margin: 0 8px 8px;
+	padding: 12px 14px;
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+	color: var(--text);
+	font-size: 13px;
+}
+
+.ask + .ask {
+	margin-top: 8px;
+}
+
+.run:is([data-bare], [data-has-conclusion="true"][data-expanded="false"]) .ask {
+	margin-inline: -1px;
+}
+
+.ask-top {
+	display: flex;
+	align-items: center;
+	gap: 12px 16px;
+}
+
+.ask-what {
+	flex: 1;
+	min-width: 0;
+}
+
+.ask-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: 13px;
+	margin: 0;
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
+.ask-command {
+	display: block;
+	margin-top: 3px;
+	font-family: var(--font-mono);
+	font-size: 13px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.ask-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--text);
+	font: inherit;
+	cursor: pointer;
+}
+
+.ask-toggle:hover {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+.ask-toggle .icon {
+	width: 12px;
+	height: 12px;
+	color: var(--text-faint);
+	transition: transform var(--duration-fast) ease;
+}
+
+.ask-toggle[aria-expanded="true"] .icon {
+	transform: rotate(90deg);
+}
+
+.ask-actions {
+	display: flex;
+	flex: none;
+	gap: 8px;
+}
+
+.ask-wait {
+	flex: none;
+	max-width: 50%;
+	margin: 0;
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
+.ask-detail {
+	margin-top: 10px;
+	padding-top: 10px;
+	border-top: 1px solid var(--border);
+}
+
+.ask-detail dl {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 4px 14px;
+	margin: 0;
+}
+
+.ask-detail dt {
+	color: var(--text-faint);
+}
+
+.ask-detail dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.ask-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 10px;
+}
+
+.ask-foot > .button {
+	margin-left: auto;
+}
+
+.ask .steps {
+	padding: 8px 0 0;
+}
+
+.ask .step[data-kind="tool"] {
+	align-items: flex-start;
+	line-height: 1.5;
+}
+
+.ask .step .step-tool {
+	flex: none;
+	max-width: 50%;
+}
+
+.ask .step .step-icon {
+	height: 20px;
+}
+
+.ask .step-summary {
+	overflow-wrap: anywhere;
+	white-space: normal;
+}
+
+.run .ask .step[data-kind="note"] .prose {
+	display: block;
+}
+
+.ask-owed {
+	margin: 0;
+	padding: 4px 8px 8px 38px;
+	color: var(--text-muted);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
 @media (max-width: 650px), (pointer: coarse) {
 	:root {
 		--composer-control: var(--touch-target);
@@ -4963,7 +5133,8 @@ fieldset.field > legend {
 		.edition-milestone-button,
 		.colophon-check,
 		.colophon-item-link,
-		.proof-back
+		.proof-back,
+		.ask-toggle
 	) {
 		min-height: var(--touch-target);
 	}
@@ -4978,9 +5149,14 @@ fieldset.field > legend {
 		.discussion-toggle,
 		.colophon-toggle,
 		.colophon-check,
-		.proof-back
+		.proof-back,
+		.ask-toggle
 	) {
 		min-width: var(--touch-target);
+	}
+
+	.ask-what .ask-toggle {
+		margin-block: -12px;
 	}
 
 	.colophon-toggle {
@@ -5019,6 +5195,33 @@ fieldset.field > legend {
 
 	.mention-settings summary {
 		padding-block: 11px;
+	}
+}
+
+@media (max-width: 650px) {
+	.run-toggle:has(.run-meta-warning) {
+		flex-wrap: wrap;
+	}
+
+	.ask-top {
+		flex-wrap: wrap;
+	}
+
+	.ask-what {
+		flex-basis: 100%;
+	}
+
+	.ask-wait {
+		max-width: none;
+	}
+
+	.ask-actions {
+		width: 100%;
+	}
+
+	.ask-actions .button {
+		flex: 1;
+		font-size: 14px;
 	}
 }
 

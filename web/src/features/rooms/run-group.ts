@@ -9,6 +9,7 @@ import {
 } from "@pupa/contract/room.ts";
 import { t } from "../../i18n.ts";
 import { inSandbox } from "../../labels.ts";
+import { unpushedLabel } from "./owner-asks.ts";
 import { failedToolCount, pairSteps } from "./run-view.ts";
 
 export type RunState =
@@ -204,12 +205,17 @@ export const groupSummary = (
 ): string => {
 	const current = currentAttempts(runs);
 	const [only] = current;
+	const unpushed = unpushedLabel(current.flatMap((run) => run.unpushed ?? []));
+	const warnings = unpushed === null ? [] : [unpushed];
 	if (only && current.length === 1 && runs.length > 1 && only === runs.at(-1)) {
 		const said = headline(runState(only.status), hostOf(only.agentId));
-		return t(
-			`1 个 Agent · 第 ${runs.length} 次${said}`,
-			`1 agent · Attempt ${runs.length} · ${said}`,
-		);
+		return [
+			t(
+				`1 个 Agent · 第 ${runs.length} 次${said}`,
+				`1 agent · Attempt ${runs.length} · ${said}`,
+			),
+			...warnings,
+		].join(" · ");
 	}
 	let live = 0;
 	let queued = 0;
@@ -272,7 +278,7 @@ export const groupSummary = (
 	}
 	const stepsFailed = failedStepsIn(current);
 	if (stepsFailed > 0 && failed === 0) bits.push(failedStepCount(stepsFailed));
-	return bits.join(" · ");
+	return [...bits, ...warnings].join(" · ");
 };
 
 export const stepsToShow = <T>(

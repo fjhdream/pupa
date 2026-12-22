@@ -7,6 +7,7 @@ import type {
 	MemberId,
 } from "@pupa/contract/ids.ts";
 import { imagesOf, type MessageImage } from "@pupa/contract/images.ts";
+import { awaitsOwner } from "@pupa/contract/owner-commands.ts";
 import type { RoomArtifactRecord, RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import {
@@ -39,6 +40,7 @@ import { ArtifactTimelineCard } from "../deliverables/index.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
 import { useMessage } from "./message-pages.ts";
+import { asksByRun } from "./owner-asks.ts";
 import { RunGroup } from "./RunCard.tsx";
 import {
 	type FeedEntry,
@@ -246,6 +248,7 @@ export const Timeline = ({
 	delivery,
 	state,
 	memberById,
+	selfId,
 	previewId,
 	selectedEditionId,
 	onPreview,
@@ -257,6 +260,7 @@ export const Timeline = ({
 	delivery: Delivery;
 	state: RoomState;
 	memberById: ReadonlyMap<MemberId, Member>;
+	selfId: MemberId | undefined;
 	previewId: ArtifactId | null;
 	selectedEditionId?: EditionId | null;
 	onPreview: (artifact: RoomArtifactRecord) => void;
@@ -298,7 +302,7 @@ export const Timeline = ({
 					!selection.isCollapsed &&
 					selection.containsNode(list, true)) ||
 				list.querySelector(
-					'[role="dialog"], [role="alert"], [data-override], .run-agent[data-expanded="true"], .run-agent button:disabled',
+					'[role="dialog"], [role="alert"], [data-override], .run-agent[data-expanded="true"], .run-agent [aria-disabled="true"], .ask [aria-expanded="true"]',
 				)
 			)
 				return;
@@ -461,6 +465,17 @@ export const Timeline = ({
 		[clockKey, handleKey],
 	);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: clockKey stands in for state.runs
+	const asks = useMemo(
+		() =>
+			asksByRun(
+				state.commands,
+				state.runs,
+				(agentId) => blocked.get(agentId)?.state === "offline",
+			),
+		[state.commands, clockKey, blocked],
+	);
+
 	const renderEntry = (entry: FeedEntry) => {
 		switch (entry.kind) {
 			case "joined": {
@@ -487,6 +502,8 @@ export const Timeline = ({
 						runs={entry.runs}
 						memberById={memberById}
 						watchesByAsker={watchesByAsker}
+						asks={asks}
+						selfId={selfId}
 						ownsMachine={(machineId) => owned.has(machineId)}
 						blocked={blocked}
 					/>
@@ -629,6 +646,28 @@ export const Timeline = ({
 
 	return (
 		<div className="timeline-frame">
+			{/* Rows leave the timeline and come back. This announces a request once. */}
+			<div className="sr-only" aria-live="polite" aria-relevant="additions">
+				{[...state.commands.values()].filter(awaitsOwner).map((command) => {
+					const agent = memberById.get(command.agentId)?.displayName ?? "Agent";
+					const owner =
+						memberById.get(command.ownerId)?.displayName ??
+						t("未知成员", "Unknown member");
+					return (
+						<p key={command.id}>
+							{command.ownerId === selfId
+								? t(
+										`${agent} 请你批准一条命令`,
+										`${agent} needs your approval for a command`,
+									)
+								: t(
+										`${agent} 请 ${owner} 批准一条命令`,
+										`${agent} needs approval from ${owner} for a command`,
+									)}
+						</p>
+					);
+				})}
+			</div>
 			<div
 				ref={scroller}
 				className="timeline"
