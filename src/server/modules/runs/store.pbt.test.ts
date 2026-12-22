@@ -67,8 +67,7 @@ const entry: EntryPlan = {
 	names: "a run still to insert",
 };
 
-// Each agent does one run at a time, in the order the room queued them. An
-// earlier run that the outbox still has to hand over holds its place.
+// An earlier run that the outbox still has to hand over holds its agent's place.
 function frontRuns({ runs, outbox }: Queue): QueuedRun[] {
 	const open = runs.filter(({ status }) => status !== "finished");
 	return [...Map.groupBy(open, ({ agentId }) => agentId)]

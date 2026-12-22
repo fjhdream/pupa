@@ -23,7 +23,6 @@ import { at } from "../../run-queue-testing.ts";
 
 type Row = [Partial<Scene>, Outcome<string>];
 
-// The first session dropped after it was sent the run. The run waits for it.
 const dropped: Scene = {
 	...running,
 	status: "waiting",
@@ -48,7 +47,6 @@ const neverBack = {
 	story: ["failed: machine-offline", "card: timeout"],
 };
 
-// What the answer to a heartbeat says about the one run.
 async function beat(
 	{ coordinator }: Gateway,
 	{ machineId, runId }: Staged,
@@ -108,8 +106,6 @@ function drops({ store }: Gateway, { machineId, sessions }: Staged) {
 	});
 }
 
-// What can happen to the machine while a gateway handles its call, and what
-// that call then answers.
 const takeovers: Array<
 	[string, (gateway: Gateway, staged: Staged) => Promise<unknown>]
 > = [
@@ -373,8 +369,7 @@ test("a returning machine keeps the runs it still has and aborts the others", as
 	}
 });
 
-// Rows for a machine that comes back without naming the run. An old machine,
-// which holds a stream, has the same rules but counts a missing grace from now.
+// An old machine, which holds a stream, counts a missing grace from now.
 function forgotten(isStream: boolean): Row[] {
 	const answer = isStream ? "taken" : "";
 	const unsent: Partial<Scene> = { dispatched: false };
@@ -437,7 +432,6 @@ function forgotten(isStream: boolean): Row[] {
 	];
 }
 
-// The rows above, and what happens when something else comes first.
 async function checkForgotten(
 	t: TestContext,
 	gateway: Gateway,

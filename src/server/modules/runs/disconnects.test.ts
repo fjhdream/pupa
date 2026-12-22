@@ -84,7 +84,7 @@ test("a session that drops leaves its runs waiting for the machine", async (t) =
 			const client = new AbortController();
 			const pull = gateway.startPull(machineId, sessions.first, client.signal);
 			await pull.waits;
-			// It waited for a while. The grace still counts from the hang-up.
+			// The grace still counts from the hang-up.
 			await gateway.store.touchMachine(machineId, at(-20));
 			client.abort();
 			assert.deepEqual((await pull.answer)?.jobs, []);

@@ -309,7 +309,6 @@ test("a run reads only other agents' runs that had started and had not ended", (
 		at: noon,
 		body: { kind: "run.started", runId: asker },
 	};
-	// What the asker reads when the other run goes through these steps.
 	function read(agentId: typeof agent.id, steps: Step[]) {
 		const queued = [
 			{ id: asker, agentId: agent.id, triggerMessageId: triggerId },

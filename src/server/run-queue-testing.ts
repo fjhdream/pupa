@@ -41,7 +41,6 @@ export interface RunState {
 	sentAt?: number;
 }
 
-// "server, was mine" is a server run that still names my machine.
 export type Host = "server" | "server, was mine" | "mine" | "theirs";
 
 export interface RunPlan extends RunState {

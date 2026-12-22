@@ -1279,16 +1279,14 @@ test("P8: Tailscale identities and custom DERP names scrub in strict mode, prese
 	);
 });
 
-// The JSON scrubber against a model. The model lays a document out as log text
-// and says what each stretch of it still shows. A sensitive key hides its
-// value. So does the name of a sensitive header, in {"name":…,"value":…} and
-// in a two-item array. true, false and null are never secrets.
+// The model's rules: a sensitive key hides its value. So does the name of a
+// sensitive header, in {"name":…,"value":…} and in a two-item array. true,
+// false and null are never secrets.
 
 type JsonNode =
 	| { readonly kind: "atom"; readonly raw: string }
 	| { readonly kind: "array"; readonly items: readonly JsonNode[] }
 	| { readonly kind: "object"; readonly fields: readonly JsonField[] }
-	// The first part of a document, held in a string.
 	| {
 			readonly kind: "embedded";
 			readonly doc: JsonNode;
@@ -1497,12 +1495,10 @@ const atomArb = fc
 	.map(atom);
 
 interface JsonShape {
-	// Whether names of sensitive headers occur.
 	readonly headers: boolean;
-	// The longest array.
 	readonly items: number;
-	// Whether strings hold JSON. Never two levels deep: the scrubber reads one, so
-	// a secret in the second still leaks.
+	// Never two levels deep: the scrubber reads one, so a secret in the second
+	// still leaks.
 	readonly embeds: boolean;
 }
 
@@ -1746,8 +1742,6 @@ test("malformed JSON near a header fails closed and hides nothing else", () => {
 	}
 });
 
-// The value redactor against a model: each generated value comes with what a
-// reader may see of it.
 type Redaction = readonly [raw: unknown, shown: unknown];
 
 function pair(raw: unknown, shown: unknown): Redaction {
@@ -2122,7 +2116,6 @@ test("P17: private keys go whole and the text around them stays", () => {
 	const keyArb = fc
 		.record({
 			label: fc.constantFrom("", "RSA ", "ENCRYPTED ", "OPENSSH "),
-			// The header lines of an encrypted key are not base64.
 			body: fc.constantFrom(
 				"",
 				"\nMIIEpAIBAAKCAQEA\n",
@@ -2224,7 +2217,6 @@ test("sensitive names are recognized in every spelling, and similar names are no
 test("text rules replace the secret and leave the words around it", () => {
 	const hex = "0123456789abcdef".repeat(4);
 	const cases: ReadonlyArray<readonly [string, string]> = [
-		// Credentials after a scheme, and prose that starts like one.
 		["Bearer abcdef", "Bearer [REDACTED]"],
 		["bearer abcdef", "bearer [REDACTED]"],
 		["Basic abc123", "Basic [REDACTED]"],

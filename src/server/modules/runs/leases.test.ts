@@ -22,8 +22,7 @@ import type { DurableRunRecord, DurableRunStatus } from "./rows.ts";
 
 type Session = "first" | "second" | "their machine's";
 
-// A run that the machine's first session claimed, so its lease epoch is 1, and
-// who now calls the store about it.
+// The machine's first session claimed the run, so its lease epoch is 1.
 interface Scene extends RunState {
 	holder: Session;
 	connected: "first" | "second" | "none" | "none, revoked";
@@ -392,7 +391,6 @@ const operations: Operation[] = [
 		],
 	},
 	{
-		// Without a grace, its lease says when to stop waiting for the result.
 		name: "a settling run settles once its grace or its lease is over",
 		base: { status: "settling", grace: -1 },
 		call: (store, { runId, epoch }) =>

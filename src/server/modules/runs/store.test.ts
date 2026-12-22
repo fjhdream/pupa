@@ -255,7 +255,6 @@ async function openMachine(t: TestContext) {
 		});
 		return connectionId;
 	}
-	// A machine that dropped keeps its grace when it connects again.
 	async function reconnectedMachine() {
 		const id = await addMachine();
 		const dropped = await connect(id);
@@ -373,8 +372,6 @@ test("only the current session of a machine can end its grace, and ends no other
 	);
 });
 
-// Another gateway connects a new session to the machine, and commits only once
-// the call waits for that machine.
 async function duringTakeover<T>(
 	t: TestContext,
 	call: (world: World) => Promise<T>,

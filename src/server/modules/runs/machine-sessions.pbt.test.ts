@@ -11,8 +11,8 @@ interface Machine extends MachineStateRecord {
 	revoked: boolean;
 }
 
-// Machines, sessions and owners are indexes, so that they repeat. Each step
-// reads the fields it needs. A grace is in seconds from now.
+// Machines, sessions and owners are indexes, so that they repeat. A grace is in
+// seconds from now.
 interface Step {
 	kind:
 		| "connect"
@@ -129,7 +129,6 @@ test("PBT: a machine's session, grace and requests change only for that machine 
 		return machines;
 	}
 
-	// Takes the step in the store and in the model, and returns both answers.
 	async function take(
 		{ kind, grace, graceFromNow }: Step,
 		box: Machine,

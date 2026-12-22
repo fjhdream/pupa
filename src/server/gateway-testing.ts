@@ -165,9 +165,8 @@ export function createLegacyStreamSpy(): LegacyStreamSpy {
 	};
 }
 
-// A run and its machine as a caller finds them at `at(0)`. The first session
-// claimed the run, unless its epoch is 0: then this database only adopted it.
-// Times are seconds from now.
+// The first session claimed the run, unless its epoch is 0: then this database
+// only adopted it. Times are seconds from now.
 export interface Scene extends RunState {
 	host: "machine" | "server";
 	epoch: 0 | 1;
@@ -184,7 +183,6 @@ export type Session = "first" | "second";
 export const pullContract = String(contractVersion.machine);
 export const streamContract = "1.9.0";
 
-// Sent to the first session, which is still there.
 export const running: Scene = {
 	host: "machine",
 	status: "leased",
@@ -205,8 +203,7 @@ export const running: Scene = {
 
 type Sessions = Record<Session, MachineConnectionId>;
 
-// The fields of a run that changed since, and what the room says about it
-// since. Times are seconds from now.
+// Times are seconds from now.
 type Changes = () => Promise<{ run: Record<string, unknown>; story: string[] }>;
 
 export interface Staged {
@@ -223,17 +220,14 @@ export interface Gateway {
 	ownerId: UserId;
 	deliveryId: DeliveryId;
 	stage(scene: Scene): Promise<Staged>;
-	// Queues a run of a new agent the way a mention does. Without delivery only
-	// the room knows of it so far.
+	// Without `isDelivered` only the room knows of the run.
 	queueRun(
 		host: Scene["host"],
 		machineId: MachineId,
 		options?: { hasTrigger?: boolean; isDelivered?: boolean },
 	): Promise<RunId>;
-	// What the room says about the run, after its first `since` events.
 	storyOf(runId: RunId, since?: number): Promise<string[]>;
-	// Pulls until the signal aborts. `waits` settles once the pull has nothing to
-	// return and listens for a wakeup.
+	// `waits` settles once the pull has nothing to return and listens for a wakeup.
 	startPull(
 		machineId: MachineId,
 		connectionId: MachineConnectionId,
@@ -264,7 +258,6 @@ function secondsFromNow(iso: string) {
 	return (Date.parse(iso) - Date.parse(at(0))) / 1000;
 }
 
-// Runs agents of its own only when it has a runner for them.
 export async function openGateway(
 	t: TestContext,
 	serverRunner?: AgentRunner,
@@ -346,8 +339,6 @@ export async function openGateway(
 	assert.ok(created.ok);
 	const deliveryId = created.delivery.id;
 
-	// The agent, its trigger and its queued run, as the room and the outbox make
-	// them.
 	async function queueRun(
 		host: Scene["host"],
 		machineId: MachineId,
@@ -571,9 +562,8 @@ export interface Outcome<Answer> {
 	story?: string[];
 }
 
-// Every row has a machine and a run of its own. All are staged before the first
-// call, one by one, because a worker takes whichever server run is oldest. The
-// calls run together.
+// All rows are staged before the first call, one by one, because a worker takes
+// whichever server run is oldest.
 export async function checkRows<Answer>(
 	{ stage }: Pick<Gateway, "stage">,
 	base: Scene,
@@ -605,8 +595,6 @@ export async function checkRows<Answer>(
 
 export type Moment = "in the room" | keyof Store;
 
-// Does something else at the moment the call is about to make its first store
-// call of that name, or to enter the room.
 export function interrupted<T>(
 	where: Moment,
 	meanwhile: () => Promise<unknown>,

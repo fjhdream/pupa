@@ -15,7 +15,6 @@ import {
 } from "../../gateway-testing.ts";
 import { at } from "../../run-queue-testing.ts";
 
-// What the machine says beside its steps or its result.
 interface Sender {
 	epoch?: number;
 	contract?: string;
