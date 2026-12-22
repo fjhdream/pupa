@@ -57,19 +57,21 @@ export function commandRoutes(
 					);
 					if (!made.ok) return made;
 					await room.append(made.events);
-					if (made.owesRun && machine !== undefined) {
-						if (await coordinator.isMachineOnline(machine.id)) {
-							await room.append((state) => continuingRun(state, commandId));
-						} else {
-							await store.oweCommandRun({
-								commandId,
-								deliveryId: room.delivery.id,
-								machineId: machine.id,
-								createdAt: new Date().toISOString(),
-							});
-						}
+					if (!allowed || made.events.length === 0 || machine === undefined) {
+						return { ...made, started: false };
 					}
-					return made;
+					const queued = (await coordinator.isMachineOnline(machine.id))
+						? await room.append((state) => continuingRun(state, commandId))
+						: [];
+					if (queued.length === 0) {
+						await store.oweCommandRun({
+							commandId,
+							deliveryId: room.delivery.id,
+							machineId: machine.id,
+							createdAt: new Date().toISOString(),
+						});
+					}
+					return { ...made, started: queued.length > 0 };
 				});
 				if (decision.ok) {
 					if (decision.events.length > 0) {
@@ -79,7 +81,7 @@ export function commandRoutes(
 							allowed,
 						});
 					}
-					if (decision.owesRun) {
+					if (decision.started) {
 						await coordinator.drainOutboxOnce();
 						coordinator.kickOutbox();
 					}
@@ -100,7 +102,14 @@ export function commandRoutes(
 							c,
 							409,
 							"invalid_request",
-							"这条命令已经有了答复、已经撤回，或者这台电脑的凭证已经撤销，不能再决定。",
+							"这条命令已经有了答复，或者已经撤回，不能再决定。",
+						);
+					case "revoked":
+						return fail(
+							c,
+							409,
+							"program_not_ready",
+							"这台电脑的凭证已经撤销，不能再运行这条命令。",
 						);
 					default: {
 						const _exhaustive: never = decision.reason;

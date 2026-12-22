@@ -2,6 +2,7 @@ import type { AgentHost, RunFailure } from "@pupa/contract/events.ts";
 import type { MemberId, MessageId, RunId } from "@pupa/contract/ids.ts";
 import {
 	emptyRoom,
+	followUpRun,
 	type Run,
 	type RunStatus,
 	runsReadBy,
@@ -99,17 +100,6 @@ export const runState = (status: RunStatus): RunState => {
 
 export const groupIsActive = (runs: readonly Run[]): boolean =>
 	runs.some((run) => run.status.kind !== "finished");
-
-/** Another run of the same ask is still going, or already succeeded, so this one must not be queued again. */
-export const followUpRun = (runs: readonly Run[], run: Run) =>
-	runs.findLast(
-		(other) =>
-			other.id !== run.id &&
-			other.agentId === run.agentId &&
-			other.triggerMessageId === run.triggerMessageId &&
-			(other.status.kind !== "finished" ||
-				other.status.outcome.kind === "succeeded"),
-	);
 
 export const groupExpanded = (
 	active: boolean,

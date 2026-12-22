@@ -51,6 +51,29 @@ export function unusedYes(
 	return command?.claim === undefined ? command : undefined;
 }
 
+function owesRun({ status, claim }: RoomCommand): boolean {
+	return (
+		status.kind === "decided" &&
+		status.allowed &&
+		status.late &&
+		claim === undefined
+	);
+}
+
+// What a retry of this run may use: the yes it was started for, or one it asked
+// for and did not live to use.
+export function yesForRetry(
+	state: RoomState,
+	run: Run,
+): RoomCommand | undefined {
+	return (
+		unusedYes(state, run) ??
+		[...state.commands.values()].find(
+			(command) => command.runId === run.id && owesRun(command),
+		)
+	);
+}
+
 export interface AskDecision {
 	readonly answer: MachineCommandAnswer["answer"];
 	readonly events: EventBody[];
@@ -80,6 +103,14 @@ function answerKnown(
 	}
 }
 
+function claimed(
+	command: RoomCommand,
+	runId: RunId,
+	claimId: OwnerCommandId,
+): EventBody {
+	return { kind: "command.claimed", commandId: command.id, runId, claimId };
+}
+
 export function askOwner(
 	state: RoomState,
 	runId: RunId,
@@ -94,11 +125,17 @@ export function askOwner(
 		if (known.runId !== runId || !sameCommand(known, command)) return refused;
 		const held = nowMs - Date.parse(known.requestedAt) < holdMs;
 		const answer = answerKnown(known, held);
+		if (known.status.kind === "waiting" && answer === "parked") {
+			return {
+				answer,
+				events: [{ kind: "command.parked", commandId: known.id }],
+			};
+		}
 		return {
 			answer,
 			events:
-				known.status.kind === "waiting" && answer === "parked"
-					? [{ kind: "command.parked", commandId: known.id }]
+				answer === "allowed" && known.claim === undefined
+					? [claimed(known, runId, known.id)]
 					: [],
 		};
 	}
@@ -111,14 +148,7 @@ export function askOwner(
 		if (yes.claim === undefined) {
 			return {
 				answer: "allowed",
-				events: [
-					{
-						kind: "command.claimed",
-						commandId: yes.id,
-						runId,
-						claimId: command.id,
-					},
-				],
+				events: [claimed(yes, runId, command.id)],
 			};
 		}
 		if (yes.claim.runId === runId && yes.claim.claimId === command.id) {
@@ -147,8 +177,8 @@ export function askOwner(
 }
 
 export type CommandDecision =
-	| { ok: true; events: EventBody[]; owesRun: boolean }
-	| { ok: false; reason: "forbidden" | "not_found" | "closed" };
+	| { ok: true; events: EventBody[] }
+	| { ok: false; reason: "forbidden" | "not_found" | "closed" | "revoked" };
 
 // `machineOwner` is who owns the computer now, or undefined once its
 // credential was revoked.
@@ -167,15 +197,15 @@ export function decideCommand(
 			: machineOwner === actor.userId;
 	if (!owns) return { ok: false, reason: "forbidden" };
 	if (command.status.kind === "decided" && command.status.allowed === allowed) {
-		return { ok: true, events: [], owesRun: false };
+		return { ok: true, events: [] };
 	}
-	if (machineOwner === undefined || !awaitsOwner(command)) {
-		return { ok: false, reason: "closed" };
+	if (!awaitsOwner(command)) return { ok: false, reason: "closed" };
+	if (allowed && machineOwner === undefined) {
+		return { ok: false, reason: "revoked" };
 	}
 	return {
 		ok: true,
 		events: [{ kind: "command.decided", commandId, by: actor.id, allowed }],
-		owesRun: allowed && command.status.kind === "parked",
 	};
 }
 
@@ -188,7 +218,9 @@ export function continuingRun(
 	const asked =
 		command === undefined ? undefined : state.runs.get(command.runId);
 	if (
+		command === undefined ||
 		asked === undefined ||
+		!owesRun(command) ||
 		[...state.runs.values()].some((run) => run.continues === commandId)
 	) {
 		return [];
@@ -209,21 +241,17 @@ export function continuingRun(
 	];
 }
 
-// Whether a later run already does what a retry of this one would do. Runs
-// that continue different commands share an agent and a message, and none of
-// them stands in for another.
-export function isRetried(state: RoomState, run: Run): boolean {
-	const runs = [...state.runs.values()];
-	const later = runs.slice(runs.findIndex((other) => other.id === run.id) + 1);
-	return later.some(
-		(other) =>
-			other.agentId === run.agentId &&
-			other.triggerMessageId === run.triggerMessageId &&
-			(run.continues === undefined ||
-				other.continues === undefined ||
-				other.continues === run.continues) &&
-			(other.status.kind !== "finished" ||
-				other.status.outcome.kind === "succeeded"),
+// Whether the run that asked can still use the yes itself.
+export function isWithItsRun(
+	state: RoomState,
+	commandId: OwnerCommandId,
+): boolean {
+	const command = state.commands.get(commandId);
+	return (
+		command?.status.kind === "decided" &&
+		!command.status.late &&
+		command.claim === undefined &&
+		state.runs.get(command.runId)?.status.kind !== "finished"
 	);
 }
 

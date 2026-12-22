@@ -1,4 +1,4 @@
--- A late yes whose computer was away. The row goes when the run it owes is queued.
+-- A yes no run has used yet. The row goes when a run uses it or is queued for it.
 CREATE TABLE IF NOT EXISTS owed_command_runs (
 	command_id text PRIMARY KEY,
 	delivery_id text NOT NULL REFERENCES deliveries (id) ON DELETE CASCADE,

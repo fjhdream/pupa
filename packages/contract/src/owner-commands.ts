@@ -37,7 +37,7 @@ export type OwnerCommandStatus =
 			allowed: boolean;
 			by: MemberId;
 			at: string;
-			// The run was gone when the answer came, so a yes owes a new run.
+			// The run went on or ended without the answer, so a yes owes a new run.
 			late: boolean;
 	  };
 
@@ -48,7 +48,7 @@ export type RoomCommand = OwnerCommand & {
 	ownerId: MemberId;
 	requestedAt: string;
 	status: OwnerCommandStatus;
-	// A late yes is good for one run of the command. This is that run.
+	// A yes is good for running the command once. This run used it.
 	claim?: { runId: RunId; claimId: OwnerCommandId };
 };
 
@@ -63,11 +63,11 @@ export function sameCommand(
 	return left.command === right.command && left.cwd === right.cwd;
 }
 
-// Characters that change what a reader sees without showing themselves:
-// controls, zero-width characters, and bidirectional overrides. Line breaks
-// and tabs stay, because a page shows those as they are.
+// Characters that a reader cannot see or takes for a plain space, and those that
+// change the order of others. Line breaks and tabs stay, because a page shows
+// those as they are.
 const hiddenCharacters =
-	/(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu;
+	/(?![\n\t ])[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 // What a page shows for a command, so nobody approves text they cannot see.
 export function visibleCommand(command: string): string {

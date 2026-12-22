@@ -4,7 +4,12 @@ import type {
 	MachineCommandRequest,
 } from "../../packages/contract/src/machine-api.ts";
 import type { Logger } from "../runtime/log.ts";
-import { askOwner, continuingRun, type Rooms } from "./modules/rooms/index.ts";
+import {
+	askOwner,
+	continuingRun,
+	isWithItsRun,
+	type Rooms,
+} from "./modules/rooms/index.ts";
 import type { MachineRecord, Store } from "./store.ts";
 
 export interface OwnerCommands {
@@ -14,7 +19,7 @@ export interface OwnerCommands {
 		runId: RunId,
 		request: MachineCommandRequest,
 	): Promise<MachineCommandAnswer["answer"] | undefined>;
-	// Queues the runs that late answers owe to computers that are back.
+	// Queues the runs that computers which are back still owe to a yes.
 	queueOwed(machineId?: MachineId): Promise<void>;
 }
 
@@ -79,6 +84,10 @@ export function createOwnerCommands({
 						holdMs,
 					});
 					await room.append(decision.events);
+					for (const event of decision.events) {
+						if (event.kind !== "command.claimed") continue;
+						await store.settleOwedCommandRun(event.commandId);
+					}
 					return decision;
 				}),
 			);
@@ -98,6 +107,7 @@ export function createOwnerCommands({
 				try {
 					await rooms.withRoom(owed.deliveryId, (room) =>
 						room.transaction(async () => {
+							if (isWithItsRun(room.state(), owed.commandId)) return;
 							await room.append((state) =>
 								continuingRun(state, owed.commandId),
 							);

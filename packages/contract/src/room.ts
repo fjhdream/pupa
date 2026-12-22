@@ -25,6 +25,7 @@ import {
 	awaitsOwner,
 	type OwnerCommandStatus,
 	type RoomCommand,
+	sameCommand,
 } from "./owner-commands.ts";
 import type { Thinking } from "./thinking.ts";
 import {
@@ -233,23 +234,58 @@ function withCommand(
 	return new Map(commands).set(commandId, change(command));
 }
 
-// A run that ends can no longer wait. Its open requests stay answerable,
-// except when a person stopped the run.
+// A run that ends can no longer wait or use a yes. Its open requests stay
+// answerable, except when a person stopped the run.
+function statusAfterRun(
+	{ status, claim }: RoomCommand,
+	outcome: RunOutcome,
+): OwnerCommandStatus {
+	const stopped = outcome.kind === "cancelled";
+	switch (status.kind) {
+		case "waiting":
+		case "parked":
+			return { kind: stopped ? "withdrawn" : "parked" };
+		case "decided":
+			return status.allowed && !stopped && claim === undefined
+				? { ...status, late: true }
+				: status;
+		case "withdrawn":
+			return status;
+		default: {
+			const _exhaustive: never = status;
+			return _exhaustive;
+		}
+	}
+}
+
 function commandsAfterRun(
 	commands: ReadonlyMap<OwnerCommandId, RoomCommand>,
 	runId: RunId,
 	outcome: RunOutcome,
 ): ReadonlyMap<OwnerCommandId, RoomCommand> {
-	const status: OwnerCommandStatus =
-		outcome.kind === "cancelled" ? { kind: "withdrawn" } : { kind: "parked" };
 	return new Map(
 		[...commands].map(([id, command]) =>
-			command.runId === runId &&
-			(command.status.kind === "waiting" ||
-				(command.status.kind === "parked" && status.kind === "withdrawn"))
-				? [id, { ...command, status }]
+			command.runId === runId
+				? [id, { ...command, status: statusAfterRun(command, outcome) }]
 				: [id, command],
 		),
+	);
+}
+
+// A later run on the same request that is still going or has succeeded, so this
+// one needs no retry. Runs that continue different commands share an agent and a
+// message, and none of them stands in for another.
+export function followUpRun(runs: readonly Run[], run: Run): Run | undefined {
+	const later = runs.slice(runs.findIndex(({ id }) => id === run.id) + 1);
+	return later.findLast(
+		(other) =>
+			other.agentId === run.agentId &&
+			other.triggerMessageId === run.triggerMessageId &&
+			(run.continues === undefined ||
+				other.continues === undefined ||
+				other.continues === run.continues) &&
+			(other.status.kind !== "finished" ||
+				other.status.outcome.kind === "succeeded"),
 	);
 }
 
@@ -448,9 +484,21 @@ export const reduceRoom = (
 			if (run === undefined || state.commands.has(event.command.id)) {
 				return next;
 			}
+			// The same command asked for again takes the place of the open request
+			// an earlier attempt left behind.
+			const earlier = [...state.commands].map(
+				([id, command]): [OwnerCommandId, RoomCommand] =>
+					command.status.kind === "parked" &&
+					command.agentId === run.agentId &&
+					state.runs.get(command.runId)?.triggerMessageId ===
+						run.triggerMessageId &&
+					sameCommand(command, event.command)
+						? [id, { ...command, status: { kind: "withdrawn" } }]
+						: [id, command],
+			);
 			return {
 				...next,
-				commands: new Map(state.commands).set(event.command.id, {
+				commands: new Map(earlier).set(event.command.id, {
 					...event.command,
 					runId: run.id,
 					agentId: run.agentId,

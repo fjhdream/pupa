@@ -138,14 +138,24 @@ function push(overrides: Partial<OwnerCommand> = {}): OwnerCommand {
 	};
 }
 
+const crashed = {
+	kind: "failed",
+	failure: { reason: "agent", detail: "claude exited with code 1" },
+};
+
 async function roomWithLaptop(
 	t: TestContext,
 	{
 		ownerCommandHoldMs = 600_000,
+		disconnectGraceMs = 20_000,
 		contract,
-	}: { ownerCommandHoldMs?: number; contract?: string } = {},
+	}: {
+		ownerCommandHoldMs?: number;
+		disconnectGraceMs?: number;
+		contract?: string;
+	} = {},
 ) {
-	const limits = { disconnectGraceMs: 20_000, ownerCommandHoldMs };
+	const limits = { disconnectGraceMs, ownerCommandHoldMs };
 	const pupa = await startPupa({ limits });
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
@@ -237,8 +247,12 @@ test("a yes while the run waits lets exactly that request through", async (t) =>
 		"refused",
 	);
 	assert.equal(await answerOf(laptop.ask(job, push())), "waiting");
-	assert.deepEqual(await continuationsOf(pupa, id), []);
 	assert.ok(agentId);
+
+	// The run used the yes, so nothing is owed when it ends badly.
+	await laptop.finish(job, crashed);
+	await pupa.coordinator.reconcileOnce();
+	assert.deepEqual(await continuationsOf(pupa, id), []);
 
 	const log = JSON.stringify(pupa.logged);
 	assert.match(log, /command\.requested/);
@@ -441,6 +455,45 @@ test("a late yes waits for a computer that is away, across a restart, and starts
 	assert.equal((await continuationsOf(second, id)).length, 1);
 });
 
+test("a yes the run could not use because its computer went away starts one run", async (t) => {
+	for (const back of ["before the run fails", "after the run failed"]) {
+		const { pupa, ana, id, laptop, token } = await roomWithLaptop(t, {
+			disconnectGraceMs: 600,
+		});
+		await say(ana.client, id, "@claude 改完开个 PR");
+		const job = await laptop.nextJob();
+		const command = push();
+		assert.equal(await answerOf(laptop.ask(job, command)), "waiting");
+		await laptop.leave();
+		await allow(ana.client, id, command.id);
+		assert.deepEqual(await continuationsOf(pupa, id), [], back);
+
+		async function failed() {
+			await eventually(async () => {
+				await pupa.coordinator.reconcileOnce();
+				const ended = ofKind(await eventsOf(pupa, id), "run.finished");
+				return ended.some(({ runId }) => runId === job.runId);
+			}, "the asking run fails");
+		}
+		const restarted = machineAt(pupa.app, token);
+		if (back === "after the run failed") await failed();
+		await restarted.register();
+		await failed();
+		await pupa.coordinator.reconcileOnce();
+
+		const runs = await continuationsOf(pupa, id);
+		assert.deepEqual(
+			runs.map((run) => run.continues),
+			[command.id],
+			back,
+		);
+		const next = await restarted.nextJob();
+		assert.equal(next.runId, runs[0]?.id);
+		assert.equal(await answerOf(restarted.ask(next, push())), "allowed");
+		assert.notEqual(await answerOf(restarted.ask(next, push())), "allowed");
+	}
+});
+
 test("two servers that both read an owed run start it once", async (t) => {
 	const { pupa, limits, ana, id, machine, laptop } = await roomWithLaptop(t);
 	const second = await startPupa({ limits, databaseUrl: pupa.databaseUrl });
@@ -549,7 +602,7 @@ test("a cloud sandbox has nobody to ask", async (t) => {
 	assert.deepEqual(ofKind(await eventsOf(pupa, id), "command.requested"), []);
 });
 
-test("a revoked computer takes no more answers", async (t) => {
+test("a revoked computer takes no yes", async (t) => {
 	const { pupa, ana, id, laptop, machine } = await roomWithLaptop(t);
 	const bo = await inviteToJoin(pupa.app, ana.client, id, {
 		email: "bo@example.com",
@@ -568,14 +621,16 @@ test("a revoked computer takes no more answers", async (t) => {
 	await expectError(
 		await decide(ana.client, id, command.id, true),
 		409,
+		"program_not_ready",
+	);
+	// The owner can still close the request.
+	assert.equal((await decide(ana.client, id, command.id, false)).status, 204);
+	await expectError(
+		await decide(ana.client, id, command.id, true),
+		409,
 		"invalid_request",
 	);
 });
-
-const crashed = {
-	kind: "failed",
-	failure: { reason: "agent", detail: "claude exited with code 1" },
-};
 
 test("retrying a continuing run keeps an unused yes and drops a used one", async (t) => {
 	const { pupa, ana, id, laptop } = await roomWithLaptop(t);

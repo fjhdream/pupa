@@ -19,6 +19,7 @@ export {
 	askOwner,
 	continuingGuidance,
 	continuingRun,
+	isWithItsRun,
 	mayAskOwner,
 } from "./owner-commands.ts";
 export type { EventBodies } from "./room.ts";

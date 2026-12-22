@@ -6,7 +6,7 @@ import type {
 	MemberId,
 	RunId,
 } from "@pupa/contract/ids.ts";
-import type { Run } from "@pupa/contract/room.ts";
+import { followUpRun, type Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
 import { agentHostOf } from "../../agent-hosts.ts";
 import { api, type ClientError, errorText } from "../../api.ts";
@@ -37,7 +37,6 @@ import {
 	elapsedMs,
 	failedStepCount,
 	failedToolCount,
-	followUpRun,
 	type GroupedRun,
 	groupAppearance,
 	groupExpanded,

@@ -10,7 +10,6 @@ export {
 	type FeedEntry,
 	failedStepCount,
 	feedEntries,
-	followUpRun,
 	type GroupedRun,
 	groupAppearance,
 	groupExpanded,

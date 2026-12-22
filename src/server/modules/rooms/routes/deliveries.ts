@@ -31,6 +31,7 @@ import {
 	blocksMention,
 	offlinePrograms,
 } from "../../../../../packages/contract/src/programs.ts";
+import { followUpRun } from "../../../../../packages/contract/src/room.ts";
 import { offersThinking } from "../../../../../packages/contract/src/thinking.ts";
 import type { Version } from "../../../../../packages/contract/src/version.ts";
 import {
@@ -86,7 +87,7 @@ import {
 	bindMessageAssets,
 	resolveRequestedAssets,
 } from "../message-assets.ts";
-import { isRetried, unusedYes } from "../owner-commands.ts";
+import { yesForRetry } from "../owner-commands.ts";
 import type { Room } from "../room.ts";
 import type { CreatedDelivery, Rooms } from "../rooms.ts";
 import type { RoomsStore } from "../store.ts";
@@ -1053,8 +1054,8 @@ export const deliveryRoutes = (
 				return fail(c, 409, "program_not_ready", admission.hint);
 			}
 			const written = await room.append((state) => {
-				if (isRetried(state, run)) return [];
-				const yes = unusedYes(state, run);
+				if (followUpRun([...state.runs.values()], run) !== undefined) return [];
+				const yes = yesForRetry(state, run);
 				return [
 					{
 						kind: "run.queued" as const,

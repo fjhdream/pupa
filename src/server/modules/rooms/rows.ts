@@ -40,7 +40,7 @@ export type RoomLease = {
 	expiresAt: string;
 };
 
-// A late yes that still owes its run, because its computer was away.
+// A yes no run has used yet. It goes when a run uses it or is queued for it.
 export interface OwedCommandRun {
 	commandId: OwnerCommandId;
 	deliveryId: DeliveryId;

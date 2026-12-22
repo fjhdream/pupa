@@ -14,7 +14,9 @@ import {
 import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
 import {
 	emptyRoom,
+	followUpRun,
 	type RoomState,
+	type Run,
 	reduceRoom,
 } from "../../../../packages/contract/src/room.ts";
 import type { Thinking } from "../../../../packages/contract/src/thinking.ts";
@@ -24,7 +26,6 @@ import {
 	continuingGuidance,
 	continuingRun,
 	decideCommand,
-	isRetried,
 	mayAskOwner,
 } from "./owner-commands.ts";
 
@@ -144,7 +145,7 @@ test("the run a late yes starts works the way the asking run worked, and there i
 		{ kind: "command.parked", commandId: command.id },
 	]);
 	const decision = decideCommand(parked, ana, command.id, true, ana.userId);
-	assert.ok(decision.ok && decision.owesRun);
+	assert.ok(decision.ok);
 	const state = after(parked, decision.events);
 	const events = continuingRun(state, command.id);
 	assert.partialDeepStrictEqual(events, [
@@ -194,25 +195,42 @@ test("a continuing run is told who allowed which command until the yes is used",
 });
 
 test("runs that continue different commands do not stand in for each other", () => {
-	const commands = [push(), push()];
+	const commands = [push(), { ...push(), command: "gh pr create" }];
 	const queued = commands.reduce((state, command) => {
 		const open = after(asked(state, command), [
 			{ kind: "command.parked", commandId: command.id },
+			{
+				kind: "command.decided",
+				commandId: command.id,
+				by: ana.id,
+				allowed: true,
+			},
 		]);
 		return after(open, continuingRun(open, command.id));
 	}, running);
+	function followUp(state: RoomState, run: Run) {
+		return followUpRun([...state.runs.values()], run)?.id;
+	}
 	const [asking, first, second] = [...queued.runs.values()];
 	assert.ok(asking && first && second);
-	assert.equal(isRetried(queued, asking), true);
-	assert.equal(isRetried(queued, first), false);
+	assert.equal(followUp(queued, asking), second.id);
+	assert.equal(followUp(queued, first), undefined);
 	const { agentId, triggerMessageId } = first;
+	const retry = newId.run();
 	const retried = after(queued, [
+		{ kind: "run.queued", run: { id: retry, agentId, triggerMessageId } },
+	]);
+	assert.equal(followUp(retried, first), retry);
+
+	// The run that asked came first and succeeded. It is no retry of this one.
+	const done = after(queued, [
 		{
-			kind: "run.queued",
-			run: { id: newId.run(), agentId, triggerMessageId },
+			kind: "run.finished",
+			runId,
+			outcome: { kind: "succeeded", replyMessageId: newId.message() },
 		},
 	]);
-	assert.equal(isRetried(retried, first), true);
+	assert.equal(followUp(done, second), undefined);
 });
 
 test("only a member's own computer with a new enough program gets the tool", () => {

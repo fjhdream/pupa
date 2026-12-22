@@ -421,8 +421,8 @@ export const EventBody = z.discriminatedUnion("kind", [
 			// failing agreed check. One per failure, and a repair run never
 			// asks for another, so a red check costs at most one extra run.
 			repair: z.boolean().optional(),
-			// Since contract 5.2.0. The owner said yes after the asking run was
-			// gone. This run may claim that one command, once.
+			// Since contract 5.2.0. The owner said yes, but the asking run did not
+			// use it. This run may claim that one command, once.
 			continues: OwnerCommandId.optional(),
 		}),
 	}),
@@ -478,9 +478,9 @@ export const EventBody = z.discriminatedUnion("kind", [
 		allowed: z.boolean(),
 	}),
 	z.object({
-		// Since contract 5.2.0. The run that continues after a late yes used
-		// that yes. `claimId` is the request it made, so a retry of the same
-		// request still reads as allowed and a second request does not.
+		// Since contract 5.2.0. This run used the yes. `claimId` is the request
+		// it made, so a retry of the same request still reads as allowed and a
+		// second request does not.
 		kind: z.literal("command.claimed"),
 		commandId: OwnerCommandId,
 		runId: RunId,
