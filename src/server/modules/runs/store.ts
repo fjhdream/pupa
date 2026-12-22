@@ -57,6 +57,7 @@ export type RunsStore = WorkspacesStore &
 		| "settleDurableRun"
 		| "takeMachineReconnect"
 		| "tombstoneDurableRunCancel"
+		| "touchIdleMachine"
 		| "touchMachine"
 		| "unfinishedDurableRuns"
 		| "updateDurableRunStart"
@@ -111,6 +112,7 @@ export const runsStoreOver = ({
 	| "expiredWaitingRuns"
 	| "insertMachine"
 	| "touchMachine"
+	| "touchIdleMachine"
 	| "machineLastSeen"
 	| "machinesOf"
 	| "machineStatesOf"
@@ -871,6 +873,35 @@ export const runsStoreOver = ({
 			[at, id],
 		);
 	},
+	// True only when a full pull would find nothing to do. The conditions mirror
+	// claimOutbox, durableRunsOfMachine and claimPendingWorkspaceSyncs, and the
+	// write matches touchMachine plus clearMachineGrace.
+	touchIdleMachine: ({ id, connectionId, at, staleSyncBefore }) =>
+		changed(
+			`UPDATE machines
+			SET last_seen_at = $3, grace_until = NULL
+			WHERE id = $1
+			  AND connection_id = $2
+			  AND revoked_at IS NULL
+			  AND programs_json IS NOT NULL
+			  AND NOT EXISTS (
+				SELECT 1 FROM outbox
+				WHERE processed_at IS NULL
+				  AND (claimed_until IS NULL OR claimed_until <= $3)
+			  )
+			  AND NOT EXISTS (
+				SELECT 1 FROM durable_runs
+				WHERE host_kind = 'machine'
+				  AND machine_id = $1
+				  AND status != 'finished'
+			  )
+			  AND NOT EXISTS (
+				SELECT 1 FROM workspace_syncs
+				WHERE machine_id = $1
+				  AND (status = 'pending' OR (status = 'running' AND updated_at <= $4))
+			  )`,
+			[id, connectionId, at, staleSyncBefore],
+		),
 	machineLastSeen: async () => {
 		const rows = await many(
 			"SELECT id, last_seen_at FROM machines WHERE revoked_at IS NULL AND last_seen_at IS NOT NULL",

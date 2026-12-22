@@ -526,6 +526,12 @@ type CoreStore = MaintenanceStore & {
 	acceptOrgInvite(tokenHash: string, at: string): Promise<boolean>;
 	insertMachine(machine: MachineRecord, tokenHash: string): Promise<void>;
 	touchMachine(id: MachineId, at: string): Promise<void>;
+	touchIdleMachine(input: {
+		id: MachineId;
+		connectionId: string;
+		at: string;
+		staleSyncBefore: string;
+	}): Promise<boolean>;
 	machineLastSeen(): Promise<ReadonlyMap<MachineId, string>>;
 	machinesOf(ownerId: UserId): Promise<MachineRecord[]>;
 	machineStatesOf(ownerId: UserId): Promise<MachineStateRecord[]>;
