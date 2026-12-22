@@ -4,6 +4,7 @@ import { newId } from "../../../../packages/contract/src/ids.ts";
 import { version } from "../../../../packages/contract/src/version.ts";
 import {
 	checkRows,
+	createLegacyStreamSpy,
 	interrupted,
 	openGateway,
 	pullContract,
@@ -57,6 +58,8 @@ const refused: Array<[Sender, Array<Partial<Scene>>]> = [
 	],
 	[{ ...current, epoch: 2 }, [{}, waiting]],
 	[{ contract: pullContract }, [{}]],
+	// The first version that pulls, and so has to name the lease.
+	[{ contract: "1.10.0" }, [{}]],
 	[oldProgram, [{ connected: "second" }, { connected: "revoked" }]],
 ];
 
@@ -222,16 +225,26 @@ test("a machine's steps reach the room and renew the lease it holds", async (t) 
 });
 
 test("a machine is online while its session is fresh, and can be mentioned within its grace", async (t) => {
-	const { coordinator, stage, startPull } = await openGateway(t);
+	const { coordinator, store, stage, startPull } = await openGateway(t);
 	const queued: Scene = {
 		...running,
 		status: "finished",
 		started: false,
 		dispatched: false,
 	};
-	const online = { online: true, mentionable: false, admission: "ready" };
-	const away = { online: false, mentionable: true, admission: "may return" };
-	const gone = { online: false, mentionable: false, admission: "offline" };
+	const online = {
+		online: true,
+		mentionable: false,
+		admission: "ready",
+		program: "ready",
+	};
+	const gone = {
+		online: false,
+		mentionable: false,
+		admission: "offline",
+		program: "offline",
+	};
+	const away = { ...gone, mentionable: true, admission: "may return" };
 	const stream = { contract: streamContract };
 
 	async function look({ machineId }: Pick<Staged, "machineId">) {
@@ -241,6 +254,8 @@ test("a machine is online while its session is fresh, and can be mentioned withi
 			"claude-code",
 		);
 		const contract = await coordinator.machineContract(machineId);
+		const machine = await store.machineState(machineId);
+		const view = machine && coordinator.machineView(machine);
 		return {
 			online: await coordinator.isMachineOnline(machineId),
 			mentionable: await coordinator.isMachineMentionable(machineId),
@@ -248,12 +263,13 @@ test("a machine is online while its session is fresh, and can be mentioned withi
 				admission.kind === "offline" && admission.mentionable
 					? "may return"
 					: admission.kind,
+			program: view?.programs["claude-code"].state,
 			contract: contract && `${contract.major}.${contract.minor}`,
 		};
 	}
 	const contract = pullContract.split(".").slice(0, 2).join(".");
 	const none = { contract: undefined };
-	await checkRows(
+	await checkRows<Record<string, unknown>>(
 		{ stage },
 		queued,
 		[
@@ -263,7 +279,14 @@ test("a machine is online while its session is fresh, and can be mentioned withi
 			[{ seen: -10 }, { answer: { ...gone, ...none } }],
 			[
 				{ reported: false },
-				{ answer: { ...online, admission: "checking", contract } },
+				{
+					answer: {
+						...online,
+						admission: "checking",
+						program: "checking",
+						contract,
+					},
+				},
 			],
 			[{ ...stream, seen: -74 }, { answer: { ...online, contract: "1.9" } }],
 			[{ ...stream, seen: -75 }, { answer: { ...gone, ...none } }],
@@ -279,19 +302,39 @@ test("a machine is online while its session is fresh, and can be mentioned withi
 			],
 			[
 				{ connected: "revoked" },
-				{ answer: { ...gone, admission: "revoked", ...none } },
+				{
+					answer: {
+						...gone,
+						admission: "revoked",
+						program: undefined,
+						...none,
+					},
+				},
 			],
 		],
 		look,
 	);
 
-	// A pull that is still open proves the machine is there.
+	// A pull or a stream that is still open proves the machine is there.
 	const { machineId, sessions } = await stage(queued);
 	const hangUp = new AbortController();
 	const pull = startPull(machineId, sessions.first, hangUp.signal);
 	await pull.waits;
+	await store.touchMachine(machineId, at(-20));
 	assert.equal((await look({ machineId })).online, true);
 	hangUp.abort();
 	await pull.answer;
 	assert.deepEqual(await look({ machineId }), { ...away, ...none });
+
+	const close = await coordinator.connectLegacyStream(
+		machineId,
+		"Box",
+		sessions.second,
+		createLegacyStreamSpy().connection,
+		version(pullContract),
+	);
+	await store.touchMachine(machineId, at(-20));
+	assert.equal((await look({ machineId })).online, true);
+	await close();
+	assert.equal((await look({ machineId })).online, false);
 });
