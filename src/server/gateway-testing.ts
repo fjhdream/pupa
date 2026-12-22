@@ -305,8 +305,9 @@ export interface Gateway extends Server {
 	// A second server with the same database, which hears no signal of the first.
 	startAnother(options?: ServerOptions): Promise<Server>;
 	until(isTrue: () => Promise<boolean> | boolean): Promise<void>;
-	// Settles once no server has a store call under way, except for those that
-	// the test itself holds.
+	// Settles once no server has a call to the store, a room or the object store
+	// under way, except for those that the test itself holds. It does not wait for
+	// an agent, or for a server that takes a pause between two calls.
 	quiet(held?: number): Promise<void>;
 	// Moves the clock and lets the timers of every server run.
 	pass(seconds: number, held?: number): Promise<void>;
@@ -410,7 +411,7 @@ export async function openGateway(
 			store: following(wrapStore(store), calls),
 			rooms: following(wrapRooms(rooms), calls),
 			eventStream,
-			objectStore,
+			objectStore: following(objectStore, calls),
 			runners: { "claude-code": serverRunner ?? (async () => ({ reply: "" })) },
 			log,
 			dataDir: dir,
@@ -609,9 +610,9 @@ export async function openGateway(
 	}
 
 	async function follow(runId: RunId, sessions: Sessions): Promise<Changes> {
-		const before = new Map(
-			Object.entries((await store.durableRun(runId)) ?? {}),
-		);
+		const staged = await store.durableRun(runId);
+		assert.ok(staged);
+		const before = new Map(Object.entries(staged));
 		const seen = (await store.eventsAfter(deliveryId, 0)).length;
 		function named(value: unknown) {
 			if (value === sessions.first) return "first";
@@ -622,14 +623,18 @@ export async function openGateway(
 		}
 		return async () => {
 			const story = await storyOf(runId, seen);
-			const after = Object.entries((await store.durableRun(runId)) ?? {});
+			const after = new Map(
+				Object.entries((await store.durableRun(runId)) ?? {}),
+			);
+			// A row that is gone has lost every field.
+			const fields = new Set(before.keys()).union(after);
+			fields.delete("updatedAt");
 			const run = Object.fromEntries(
-				after
-					.filter(([field]) => field !== "updatedAt")
+				[...fields]
 					.filter(
-						([field, value]) => !isDeepStrictEqual(value, before.get(field)),
+						(field) => !isDeepStrictEqual(after.get(field), before.get(field)),
 					)
-					.map(([field, value]) => [field, named(value)]),
+					.map((field) => [field, named(after.get(field))]),
 			);
 			return { run, story };
 		};

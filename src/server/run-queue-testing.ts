@@ -240,6 +240,36 @@ export async function bringTo(
 	if (state.status === "finished") {
 		await store.settleDurableRun({ runId, updatedAt });
 	}
+	const run = await store.durableRun(runId);
+	assert.deepEqual(
+		{
+			status: run?.status,
+			cancelled: run?.cancelRequested,
+			sentAt: run?.dispatchedAt,
+			rerun: run?.reranPending,
+			startedAt: run?.startedAt,
+			grace: run?.graceDeadline,
+			lease: run?.leaseExpiresAt,
+			restarts: run?.fullRestarts,
+			epoch: run?.leaseEpoch,
+			holder: run?.leaseHolder,
+		},
+		{
+			status: state.status,
+			cancelled: state.cancelled,
+			sentAt: state.dispatched ? at(state.sentAt ?? -52) : null,
+			rerun: state.rerun,
+			startedAt: state.started ? at(-55) : null,
+			grace: state.grace === null ? null : at(state.grace),
+			lease:
+				state.lease === null || state.status === "finished"
+					? null
+					: at(state.lease),
+			restarts: state.restarted ? 1 : 0,
+			epoch,
+			holder: holder ?? null,
+		},
+	);
 }
 
 export async function announce(
