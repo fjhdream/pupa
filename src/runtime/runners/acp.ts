@@ -510,6 +510,9 @@ export type AcpSessionOptions = {
 	// Whether this request is for a tool that is safe to call unasked. Every
 	// other request is still rejected.
 	allowsPermission?: (params: unknown) => boolean;
+	// Changes a program's `session/update` before it becomes steps. Undefined
+	// leaves the update out.
+	reviseUpdate?: (params: unknown) => unknown;
 	emit: (step: RunStep) => void;
 	configureSession?: (session: {
 		sessionId: string;
@@ -535,6 +538,7 @@ export const runAcpSession = async ({
 	prompt,
 	mcpServers = [],
 	allowsPermission,
+	reviseUpdate = (params) => params,
 	emit,
 	configureSession,
 	spawn: spawnTransport = spawnAcpProcess,
@@ -623,7 +627,7 @@ export const runAcpSession = async ({
 			return;
 		}
 		if (message.method === "session/update") {
-			for (const step of updates.push(message.params)) emit(step);
+			for (const step of updates.push(reviseUpdate(message.params))) emit(step);
 			return;
 		}
 		if (typeof message.id === "number") {
