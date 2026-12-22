@@ -230,12 +230,14 @@ test("a server that starts leaves alone what the queue knows, and closes what th
 	const { store, rooms, deliveryId, storyOf } = gateway;
 	const { machineId } = await gateway.stage(idle);
 	const inRow = await gateway.queueRun(machineId);
-	const inOutbox = await gateway.queueRun(machineId, { isDelivered: false });
 	const ended = await gateway.queueRun(machineId);
 	const outcome = { kind: "cancelled" } as const;
 	await rooms.withRoom(deliveryId, (room) =>
 		room.append([{ kind: "run.finished", runId: ended, outcome }]),
 	);
+	// Last, because each run that is delivered takes the waiting ones with it.
+	const inOutbox = await gateway.queueRun(machineId, { isDelivered: false });
+	assert.equal(await store.durableRun(inOutbox), undefined);
 	await gateway.startAnother({ adoptsRuns: true });
 	for (const runId of [inRow, inOutbox]) {
 		assert.equal((await store.durableRun(runId))?.status, "queued");

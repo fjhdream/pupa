@@ -73,6 +73,11 @@ test("a session that drops leaves its runs waiting for the machine", async (t) =
 				},
 			],
 			[{ status: "settling", grace: 5 }, { answer }],
+			// The grace of an earlier drop is over.
+			[
+				{ machineGrace: 0 },
+				{ answer, run: { ...waits, ...grace }, story: ["waits from 0 to 10"] },
+			],
 			[{ holder: "second" }, { answer }],
 			[{ status: "finished" }, { answer }],
 		];
@@ -224,6 +229,7 @@ test("a stream that is still open renews the leases of its own runs", async (t) 
 
 test("a revoked machine loses every run it had", async (t) => {
 	const gateway = await openGateway(t);
+	const { store, coordinator, ownerId, queueRun, storyOf } = gateway;
 	const finished = { status: "finished" };
 	const ended = { ...finished, leaseExpiresAt: null };
 	const story = ["failed: machine-revoked", "card: revoked"];
@@ -247,8 +253,19 @@ test("a revoked machine loses every run it had", async (t) => {
 			],
 			[{ status: "finished" }, { answer: undefined }],
 		],
-		({ machineId }) => gateway.coordinator.revokeMachine(machineId),
+		({ machineId }) => coordinator.revokeMachine(machineId),
 	);
+
+	const { runId, machineId } = await gateway.stage(running);
+	const runIds = [runId, await queueRun(machineId), await queueRun(machineId)];
+	await store.revokeMachine(machineId, ownerId, at(0));
+	await coordinator.revokeMachine(machineId);
+	const stories = await Promise.all(runIds.map((id) => storyOf(id)));
+	assert.deepEqual(
+		stories.map((told) => told.filter((line) => line.startsWith("failed"))),
+		runIds.map(() => ["failed: machine-revoked"]),
+	);
+	assert.deepEqual(await store.durableRunsOfMachine(machineId), []);
 });
 
 test("a run claimed for a pull that cannot take it is given back or ended", async (t) => {
