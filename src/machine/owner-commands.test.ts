@@ -841,7 +841,7 @@ test("repositories the way people set them up are not refused", async (t) => {
 		["pull.rebase", "true"],
 		["mergetool.keepBackup", "false"],
 		["alias.co", "checkout"],
-		["http.proxy", "http://127.0.0.1:7890"],
+		["http.proxy", "http://proxy.example:8080"],
 		["blame.ignoreRevsFile", ".git-blame-ignore-revs"],
 		["filter.lfs.required", "true"],
 		["filter.lfs.clean", "git-lfs clean -- %f"],
