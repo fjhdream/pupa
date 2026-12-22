@@ -396,11 +396,6 @@ function withoutOwnerToolSteps(
 	};
 }
 
-// The sandbox keeps .git read-only, and Antigravity reviews and runs such
-// commands outside it. Without this line it asks the owner for each of them.
-const localGitGuidance =
-	"Git commands that only change this repository, such as git checkout -b, git add and git commit, are not for the owner. When the sandbox blocks one, run the same command again with BypassSandbox set to true.";
-
 type AntigravityRunnerOptions = CliRunnerOptions & {
 	acpSpawn?: AcpSpawn;
 };
@@ -413,14 +408,10 @@ export function createAntigravityRunner(
 		if (request.ownerTool === undefined) return run(request, emit);
 		const folder = ownerToolFolder(request.ownerTool);
 		try {
-			return await run(
-				{
-					...request,
-					systemPrompt: `${request.systemPrompt}\n${localGitGuidance}`,
-				},
-				withoutOwnerToolSteps(emit),
-				["--add-dir", folder],
-			);
+			return await run(request, withoutOwnerToolSteps(emit), [
+				"--add-dir",
+				folder,
+			]);
 		} finally {
 			rmSync(folder, { recursive: true, force: true });
 		}

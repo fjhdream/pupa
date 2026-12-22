@@ -24,7 +24,6 @@ import {
 	type OwnerTool,
 	ownerToolName,
 	ownerToolServer,
-	stillWaiting,
 } from "../runtime/owner-tool.ts";
 import { clipSummary, within } from "../runtime/runners/command.ts";
 import { blockedLaunchRoots } from "../runtime/runners/confine.ts";
@@ -94,8 +93,6 @@ export interface OwnerCommandRun {
 		ExecutionWorkspace,
 		"rootPath" | "scratchDir" | "redactRoots"
 	>;
-	// How long one call may stay open, for programs that drop a longer one.
-	waitMs: number | undefined;
 	signal: AbortSignal;
 	emit: (step: RunStep) => void;
 }
@@ -393,22 +390,7 @@ export function createOwnerCommands({
 			request = settle(run, read.asked);
 			run.requests.set(key, request);
 		}
-		const waited = new AbortController();
-		const reply = await Promise.race([
-			request,
-			...(run.waitMs === undefined
-				? []
-				: [
-						sleep(run.waitMs, undefined, { signal: waited.signal }).catch(
-							() => undefined,
-						),
-					]),
-		]);
-		waited.abort();
-		if (reply === undefined) {
-			send({ text: stillWaiting, failed: false });
-			return;
-		}
+		const reply = await request;
 		// Kept while the program is gone, so its next call gets this result and
 		// does not run the command again.
 		if (response.destroyed) return;

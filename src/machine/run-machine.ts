@@ -46,7 +46,7 @@ import type {
 import { stageChatAssets } from "../runtime/chat-assets.ts";
 import type { Logger } from "../runtime/log.ts";
 import { isLoopbackHostname } from "../runtime/loopback.ts";
-import { ownerToolGuidance, ownerToolWaitMs } from "../runtime/owner-tool.ts";
+import { ownerToolGuidance } from "../runtime/owner-tool.ts";
 import {
 	hidingWorkspace,
 	type RunImage,
@@ -964,7 +964,6 @@ export const runMachine = async ({
 									runId: job.runId,
 									epoch: job.epoch,
 									workspace: executionWs,
-									waitMs: ownerToolWaitMs[job.agent.runner],
 									signal: jobSignal,
 									emit,
 								})

@@ -24,7 +24,7 @@ import {
 } from "../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
 import { pathOf } from "../../packages/contract/src/route.ts";
-import { ownerToolGuidance, stillWaiting } from "../runtime/owner-tool.ts";
+import { ownerToolGuidance } from "../runtime/owner-tool.ts";
 import { executionWorkspace } from "../runtime/workspace.ts";
 import { eventually, quietLog, tempDir } from "../server/testing.ts";
 import { createOwnerCommands } from "./owner-commands.ts";
@@ -83,11 +83,9 @@ async function setUp(
 	t: TestContext,
 	{
 		answer = () => "allowed",
-		waitMs,
 		...timing
 	}: {
 		answer?: (attempt: number) => Answer | Response | Error;
-		waitMs?: number;
 		beatMs?: number;
 		limitMs?: number;
 	} = {},
@@ -116,7 +114,6 @@ async function setUp(
 		runId: newId.run(),
 		epoch: 3,
 		workspace,
-		waitMs,
 		signal: stopping.signal,
 		emit: (step) => steps.push(step),
 	});
@@ -294,22 +291,28 @@ test("the same call joins an open request, and a later one asks again", async (t
 	assert.equal(new Set(posts.map(({ command }) => command.id)).size, 2);
 });
 
-test("a program with a call limit keeps the request across its calls", async (t) => {
-	let answer: Answer = "waiting";
-	const { url, root, posts } = await setUp(t, {
-		answer: () => answer,
-		waitMs: 100,
-	});
+test("a program that hangs up gets the result when it calls again", async (t) => {
+	const { url, root, posts } = await setUp(t);
 	const input = {
 		command: "echo ran >> ran; while [ ! -e go ]; do sleep 0.02; done; cat ran",
 		reason: "Try",
 	};
-	assert.equal((await callTool(url, input)).text, stillWaiting);
-	answer = "allowed";
+	const hangUp = new AbortController();
+	const first = fetch(url, {
+		method: "POST",
+		body: JSON.stringify({
+			jsonrpc: "2.0",
+			id: 7,
+			method: "tools/call",
+			params: { name: "run_as_owner", arguments: input },
+		}),
+		signal: hangUp.signal,
+	}).then((response) => response.text());
 	await eventually(async () => existsSync(join(root, "ran")), "it started");
-	assert.equal((await callTool(url, input)).text, stillWaiting);
+	hangUp.abort();
+	await assert.rejects(first);
 	writeFileSync(join(root, "go"), "");
-	// The command ends between two calls. The next one still gets the result.
+	// The command ends while nobody listens.
 	await new Promise((resolve) => setTimeout(resolve, 200));
 	assert.match((await callTool(url, input)).text, /Exit code 0\.\nran$/);
 	assert.equal(new Set(posts.map(({ command }) => command.id)).size, 1);
