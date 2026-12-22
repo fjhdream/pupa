@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import {
 	type MachineConnectionId,
 	newId,
@@ -229,7 +229,11 @@ test("a returning machine keeps the runs it still has and aborts the others", as
 			gateway,
 			dropped,
 			[
-				[{}, { answer: "keep", run: settling }],
+				[{ machineGrace: 8 }, { answer: "keep", run: settling }],
+				[
+					{ rerun: true },
+					{ answer: "keep", run: { ...settling, reranPending: false } },
+				],
 				[
 					{ grace: null, machineGrace: 8 },
 					{ answer: "keep", run: { ...settling, graceDeadline: 8 } },
@@ -433,17 +437,79 @@ function forgotten(isStream: boolean): Row[] {
 	];
 }
 
+// The rows above, and what happens when something else comes first.
+async function checkForgotten(
+	t: TestContext,
+	gateway: Gateway,
+	base: Scene,
+	isStream: boolean,
+	call: (staged: Staged) => Promise<string>,
+) {
+	await t.test("nothing else happens", () =>
+		checkRows(gateway, base, forgotten(isStream), call),
+	);
+	await t.test("something else happens first", async () => {
+		const unsent = { ...base, dispatched: false };
+		for (const [answer, happens] of takeovers) {
+			await checkRows(
+				gateway,
+				unsent,
+				[[{}, { answer: isStream ? "refused" : answer }]],
+				(staged) =>
+					interrupted(
+						"renewDurableRunLease",
+						() => happens(gateway, staged),
+						() => call(staged),
+					),
+			);
+		}
+		const stopped = {
+			answer: isStream ? "taken" : "",
+			run: { ...finished, cancelRequested: true },
+			story: ["cancelled"],
+		};
+		await checkRows(gateway, unsent, [[{}, stopped]], (staged) =>
+			interrupted(
+				"renewDurableRunLease",
+				() => stop(gateway, staged),
+				() => call(staged),
+			),
+		);
+		await checkRows(
+			gateway,
+			unsent,
+			[
+				[{ grace: 0 }, stopped],
+				[{ ...neverStarted, grace: 0 }, stopped],
+				[{ status: "settling", grace: 0 }, stopped],
+				[{ dispatched: true }, stopped],
+			],
+			(staged) =>
+				interrupted(
+					"in the room",
+					() => gateway.store.requestDurableRunCancel(staged.runId, at(0)),
+					() => call(staged),
+				),
+		);
+	});
+}
+
 test("a returning machine that names no run loses what it was sent and gets the rest again", async (t) => {
 	const gateway = await openGateway(t);
+	await checkForgotten(t, gateway, dropped, false, (staged) =>
+		registers(gateway, staged, []),
+	);
+});
 
-	function reports(staged: Staged) {
-		return gateway.coordinator
-			.reportLegacyPrograms(
-				staged.machineId,
-				staged.sessions.second,
-				readyReport(),
-			)
-			.then((taken) => (taken ? "taken" : "refused"));
+test("an old machine that reports its programs loses what it was sent and gets the rest again", async (t) => {
+	const gateway = await openGateway(t);
+	async function reports({ machineId, sessions }: Staged) {
+		const isTaken = await gateway.coordinator.reportLegacyPrograms(
+			machineId,
+			sessions.second,
+			readyReport(),
+		);
+		return isTaken ? "taken" : "refused";
 	}
 	const streaming: Scene = {
 		...dropped,
@@ -451,71 +517,7 @@ test("a returning machine that names no run loses what it was sent and gets the 
 		contract: streamContract,
 		reported: false,
 	};
-	const callers = [
-		{
-			name: "a machine registers",
-			base: dropped,
-			rows: forgotten(false),
-			call: (staged: Staged) => registers(gateway, staged, []),
-		},
-		{
-			name: "an old machine reports its programs",
-			base: streaming,
-			rows: forgotten(true),
-			call: reports,
-		},
-	];
-
-	for (const { name, base, rows, call } of callers) {
-		await t.test(name, () => checkRows(gateway, base, rows, call));
-
-		await t.test(`${name}, and something else happens first`, async () => {
-			const unsent = { ...base, dispatched: false };
-			for (const [answer, happens] of takeovers) {
-				await checkRows(
-					gateway,
-					unsent,
-					[[{}, { answer: base === streaming ? "refused" : answer }]],
-					(staged) =>
-						interrupted(
-							"renewDurableRunLease",
-							() => happens(gateway, staged),
-							() => call(staged),
-						),
-				);
-			}
-			const answer = base === streaming ? "taken" : "";
-			const stopped = {
-				answer,
-				run: { ...finished, cancelRequested: true },
-				story: ["cancelled"],
-			};
-			await checkRows(gateway, unsent, [[{}, stopped]], (staged) =>
-				interrupted(
-					"renewDurableRunLease",
-					() => stop(gateway, staged),
-					() => call(staged),
-				),
-			);
-			await checkRows(
-				gateway,
-				unsent,
-				[
-					[{ grace: 0 }, stopped],
-					[{ ...neverStarted, grace: 0 }, stopped],
-					[{ status: "settling", grace: 0 }, stopped],
-					[{ dispatched: true }, stopped],
-				],
-				(staged) =>
-					interrupted(
-						"in the room",
-						() => gateway.store.requestDurableRunCancel(staged.runId, at(0)),
-						() => call(staged),
-					),
-			);
-		});
-	}
-
+	await checkForgotten(t, gateway, streaming, true, reports);
 	await t.test("a session that is not the current one changes nothing", () =>
 		checkRows(
 			gateway,
@@ -535,6 +537,21 @@ test("a heartbeat settles a sent job only when the machine had time to name it",
 				runs: [],
 				...body,
 			});
+	}
+	for (const phase of ["alive", "exited"] as const) {
+		const status = phase === "exited" ? { status: "settling" } : {};
+		await checkRows<string>(
+			gateway,
+			running,
+			[
+				[
+					{ sentAt: -3 },
+					{ answer: "keep", run: { ...status, leaseExpiresAt: 4.5 } },
+				],
+			],
+			(staged) =>
+				call({ runs: [{ runId: staged.runId, epoch: 1, phase }] })(staged),
+		);
 	}
 	await checkRows<string>(
 		gateway,
