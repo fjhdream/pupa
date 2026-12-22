@@ -8,6 +8,7 @@ import {
 	type MachineId,
 	newId,
 	type OrgId,
+	type OwnerCommandId,
 	RequestId,
 	type RunId,
 	TraceId,
@@ -732,6 +733,11 @@ export const api = {
 		checkId: CheckId,
 		body: { agreed: boolean; authorizesRun?: boolean },
 	) => call(webApi.decideCheck, { params: { id, checkId }, body }),
+	decideCommand: (
+		id: DeliveryId,
+		commandId: OwnerCommandId,
+		body: BodyOf<typeof webApi.decideCommand>,
+	) => call(webApi.decideCommand, { params: { id, commandId }, body }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		call(webApi.cancelRun, { params: { id, runId } }),
 	retryRun: (id: DeliveryId, runId: RunId) =>
