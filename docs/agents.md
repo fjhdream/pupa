@@ -185,12 +185,11 @@ Agent 自己不能推送分支，也不能开 PR，因为它的沙箱里没有�
 - 命令没有标准输入，不能回答提问。超过 15 分钟会被停掉。停止运行时，命令和它启动的进程一起停。
 - 输出和退出码交给 Agent。输出太长时省略中间。不要同意会打印密钥的命令。
 
-Agent 能改仓库里的 `.git/config` 和 `.git/hooks`。所以代跑时，git 不运行仓库的钩子，也不用仓库自己设的 `core.fsmonitor`、`core.sshCommand`、凭据助手、过滤器、别名和签名程序。仓库设了 `remote.<名字>.receivepack` 或 `uploadpack` 时，命令不跑，Agent 会收到说明。你全局设置里的凭据助手、`core.sshCommand` 和 SSH 密钥照常可用。你全局设置的 `core.hooksPath` 也不生效。Git LFS 靠钩子上传文件，所以 LFS 文件要另外请求 `git lfs push`。推送时不会连带推送子模块。需要 git 2.31 或更高。
+Agent 能改仓库里的 `.git/config` 和 `.git/hooks`。所以代跑时，git 不运行仓库的钩子，也不用仓库自己设的 `core.fsmonitor`、`core.sshCommand`、凭据助手、过滤器、别名和签名程序。仓库设了 `remote.<名字>.receivepack` 或 `uploadpack` 时，命令不跑，Agent 会收到说明。你全局设置里的凭据助手、`core.sshCommand` 和 SSH 密钥照常可用。你全局设置的 `core.hooksPath` 也不生效。Git LFS 靠钩子上传文件，所以 LFS 文件要另外请求 `git lfs push`。推送时不会连带推送子模块。远端地址是本机的一个目录时，git 拒绝推送和拉取，因为那个仓库的钩子会以你的身份运行。确实要用本机目录时，在你的全局 git 设置里把 `protocol.file.allow` 设成 `always`。需要 git 2.31 或更高。
 
 下面这些挡不住，同意前请想清楚：
 
 - 仓库设置仍决定推到哪里、推什么。`git push` 里的 `origin` 指向哪个地址，由 `remote.origin.url`、`remote.origin.pushurl` 和 `url.<地址>.insteadOf` 决定。
-- 如果这个地址是本机的一个目录，那个仓库自己的钩子会以你的身份运行。
 - `npm`、`make` 这类命令会运行工作区里的脚本。脚本是 Agent 能改的，你同意的只是命令这一行。
 - 命令读到的文件以运行那一刻为准，可能和你同意时不同。
 

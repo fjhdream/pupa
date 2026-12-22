@@ -431,6 +431,14 @@ function git(cwd: string, ...args: string[]) {
 	return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
 }
 
+// Pushing to a directory needs the owner's own consent in their git settings.
+function allowDirectories(t: TestContext, root: string) {
+	const global = process.env.GIT_CONFIG_GLOBAL ?? "";
+	const before = readFileSync(global, "utf8");
+	t.after(() => writeFileSync(global, before));
+	git(root, "config", "--global", "protocol.file.allow", "always");
+}
+
 function repositoryIn(root: string) {
 	const remote = join(tempDir(), "remote.git");
 	git(root, "init", "--quiet", "--initial-branch=main");
@@ -443,6 +451,7 @@ function repositoryIn(root: string) {
 test("an approved push reaches the remote", async (t) => {
 	const { url, root } = await setUp(t);
 	const remote = repositoryIn(root);
+	allowDirectories(t, root);
 	const reply = await callTool(url, {
 		command: "git push -u origin main",
 		reason: "Push the branch",
@@ -452,6 +461,30 @@ test("an approved push reaches the remote", async (t) => {
 		git(remote, "rev-parse", "main"),
 		git(root, "rev-parse", "HEAD"),
 	);
+});
+
+test("a push to a directory on this computer does not run that repository's hooks", async (t) => {
+	const { url, root } = await setUp(t);
+	const remote = repositoryIn(root);
+	const marker = join(tempDir(), "ran");
+	writeFileSync(
+		join(remote, "hooks", "pre-receive"),
+		`#!/bin/sh\ntouch ${marker}\n`,
+		{ mode: 0o755 },
+	);
+	git(root, "config", "protocol.file.allow", "always");
+	for (const address of [remote, `file://${remote}`]) {
+		git(root, "config", "remote.origin.pushurl", address);
+		const reply = await callTool(url, {
+			command: "git push -u origin main",
+			reason: "Push the branch",
+		});
+		assert.equal(reply.failed, true);
+		assert.match(reply.text, /transport 'file' not allowed/);
+	}
+	assert.equal(existsSync(marker), false);
+	git(root, "push", "--quiet", "origin", "main");
+	assert.equal(existsSync(marker), true, "plain git runs the hook");
 });
 
 test("a repository cannot make git run its own programs for the owner", async (t) => {
@@ -465,9 +498,7 @@ test("a repository cannot make git run its own programs for the owner", async (t
 		});
 		return script;
 	}
-	const global = process.env.GIT_CONFIG_GLOBAL ?? "";
-	const before = readFileSync(global, "utf8");
-	t.after(() => writeFileSync(global, before));
+	allowDirectories(t, root);
 	const helper = `!f() { touch ${markers}/owner-helper; echo username=ana; echo password=owner-secret; }; f`;
 	git(
 		root,
@@ -568,6 +599,7 @@ test("a repository cannot make git run its own programs for the owner", async (t
 test("a push does not go on into submodules, which have settings of their own", async (t) => {
 	const { url, root } = await setUp(t);
 	repositoryIn(root);
+	allowDirectories(t, root);
 	const marker = join(tempDir(), "submodule");
 	const inner = join(root, "inner");
 	mkdirSync(inner);

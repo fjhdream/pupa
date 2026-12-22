@@ -30,6 +30,9 @@ const pinnedSettings: readonly GitPair[] = [
 	["gpg.x509.program", "gpgsm"],
 	["gpg.ssh.defaultkeycommand", "false"],
 	["protocol.ext.allow", "never"],
+	// Pushing to a directory runs that repository's hooks for the owner, and the
+	// agent can make such a directory.
+	["protocol.file.allow", "never"],
 	// A submodule has settings of its own, and nothing here has read them.
 	// This also covers the settings for push and fetch, because it comes later.
 	["submodule.recurse", "false"],
