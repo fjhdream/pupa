@@ -14,11 +14,11 @@ export {
 export type { WorkspacesStore } from "./store.ts";
 export {
 	classifyWorkspaceSyncError,
-	clearWorkspaceSyncErrorOnRunSuccess,
 	didMachineRunSyncWorkspace,
 	formatSyncError,
 	type WorkspaceSyncErrorReason,
 	type WorkspaceSyncFailureRecord,
 	type WorkspaceSyncFailureStatus,
+	withRunSyncOutcome,
 	workspaceUpdatedEvent,
 } from "./sync-errors.ts";

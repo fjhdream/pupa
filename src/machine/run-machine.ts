@@ -39,7 +39,10 @@ import {
 	fenceReasonHeader,
 	traceIdHeader,
 } from "../../packages/contract/src/version.ts";
-import type { MachineMount } from "../../packages/contract/src/workspaces.ts";
+import type {
+	MachineMount,
+	Sha256,
+} from "../../packages/contract/src/workspaces.ts";
 import { stageChatAssets } from "../runtime/chat-assets.ts";
 import type { Logger } from "../runtime/log.ts";
 import { isLoopbackHostname } from "../runtime/loopback.ts";
@@ -84,9 +87,9 @@ import {
 	pullRemoteDesk,
 	pushRemoteDesk,
 	resolveExecutionWorkspace,
+	retrySync,
 	sameLocalFiles,
 	stageRoomArtifacts,
-	WorkspaceSyncHttpError,
 	workspaceLockKey,
 } from "./workspace-sync.ts";
 
@@ -251,7 +254,7 @@ const fit = (
 ): MachineResultRequest => {
 	switch (result.kind) {
 		case "replied":
-			return withEpoch({ kind: "replied", reply: fitted(result.reply) }, epoch);
+			return withEpoch({ ...result, reply: fitted(result.reply) }, epoch);
 		case "failed":
 			return withEpoch(
 				{
@@ -659,31 +662,11 @@ export const runMachine = async ({
 		}
 	};
 
-	const isRetryableSyncError = (error: unknown): boolean => {
-		if (error instanceof WorkspaceSyncHttpError) return error.retryable;
-		return isRetryableTransportError(error);
-	};
-
-	const withSyncRetry = async <T>(
+	const withSyncRetry = <T>(
 		work: () => Promise<T>,
 		stop: AbortSignal,
-	): Promise<T> => {
-		for (const delayMs of [...retryDelaysMs, undefined]) {
-			try {
-				return await work();
-			} catch (error) {
-				if (
-					stop.aborted ||
-					delayMs === undefined ||
-					!isRetryableSyncError(error)
-				) {
-					throw error;
-				}
-				await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
-			}
-		}
-		throw new Error("Workspace sync retry exhausted.");
-	};
+		progress?: () => number,
+	) => retrySync(work, { delaysMs: retryDelaysMs, signal: stop, progress });
 
 	const runJob = async (
 		job: MachineJob,
@@ -1027,6 +1010,7 @@ export const runMachine = async ({
 									!sameLocalFiles(beforeDesk, afterScan.files);
 								if (deskChanged) {
 									ranPostSync = true;
+									const storedShas = new Set<Sha256>();
 									await withSyncRetry(
 										() =>
 											pushRemoteDesk({
@@ -1037,11 +1021,13 @@ export const runMachine = async ({
 												runId: job.runId,
 												runEpoch: job.epoch,
 												expectedRevision: job.workspace.remoteRevision,
+												storedShas,
 												traceId: postSyncTraceId,
 												signal: jobSignal,
 												transport: activeTransport,
 											}),
 										jobSignal,
+										() => storedShas.size,
 									);
 								}
 							}
@@ -1133,7 +1119,7 @@ export const runMachine = async ({
 										: { status: classified.httpStatus }),
 									error: detail,
 								});
-								runResult = failure(`工作区同步失败：${detail}`, job.epoch);
+								runResult = { ...runResult, syncError: detail.slice(0, 400) };
 							}
 						}
 					}
@@ -1216,6 +1202,7 @@ export const runMachine = async ({
 					mounts,
 					traceId: syncTraceId,
 					diagnostics: diag,
+					retryDelaysMs,
 					signal: fatalStop.signal,
 					transport: activeTransport,
 				});

@@ -84,7 +84,7 @@ Claude Code 可以选固定版本，也可以选标有「跟随 CLI」的系列�
 
 - Claude Code 是一次 `claude --print`。Codex 是一次 `codex exec`。Grok CLI 是一次 `grok --print`。Antigravity CLI 是一次新的 `agy` 进程，任务从标准输入读入。四个都用那台电脑 PATH 上已经登录的命令。Codex、Grok CLI 和 Antigravity CLI 只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
 - 个人机器上的程序在连上时就检查过，见[连接门禁](#连接门禁)。还不能用的程序不会先派任务再失败。
-- Agent 的当前目录是它自己独立的工作区。未发布的草稿文件只留在这个工作区里，不直接与其他 Agent 共享。房间里已发布的产物以只读快照放在 `inbox/` 下。Agent 写进 `outbox/` 的文件会发布为带版本号的房间产物。在默认的自动同步模式下，Pupa 在每次运行前拉取工作区和 `inbox/` 产物，运行后发布 `outbox/` 并推送工作区改动。手动模式下只在人工点击拉取或推送，或 Agent 回复末尾附带 `pupa-sync` 围栏时同步。
+- Agent 的当前目录是它自己独立的工作区。未发布的草稿文件只留在这个工作区里，不直接与其他 Agent 共享。房间里已发布的产物以只读快照放在 `inbox/` 下。Agent 写进 `outbox/` 的文件会发布为带版本号的房间产物。在默认的自动同步模式下，Pupa 在每次运行前拉取工作区和 `inbox/` 产物，运行后发布 `outbox/` 并推送工作区改动。推送途中断线时，机器从还没传完的文件接着传。最后仍没同步成功时，这次运行的回复照常保留，错误显示在这个 Agent 的「工作区与同步」里，点「推送」只补传缺少的文件。手动模式下只在人工点击拉取或推送，或 Agent 回复末尾附带 `pupa-sync` 围栏时同步。
 - Pupa 只把该工作区根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作区里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个工作区里之后每一次 Claude Code 运行。每台机器可以跑多个交付里的多个 Agent，每次运行用的是对应 Agent 自己的工作区目录。
 - Claude Code 不加载 `.claude/` 里的项目设置。那里的钩子、权限规则、技能和子代理都不生效。
 - 添加 Agent 时，展开 **高级设置** 可调整该程序的 **运行权限**。这个 Agent 之后每次启动都沿用该设置。不改的话仍是下面这一组。Claude Code 以 `auto` 权限模式运行，`--permission-prompts` 是 `none`。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝，`--permission-prompts host` 和 Codex 的 `--ask-for-approval on-request` 现在不能选。Codex 默认是 `--ask-for-approval never` 和 `--sandbox workspace-write`。Grok CLI 默认是 `--sandbox enabled`，不传 `--force`。Antigravity CLI 默认是 `--mode auto` 并带 `--sandbox`，不传 `--dangerously-skip-permissions`，也还没选 `--effort` 时不传它。Codex、Grok CLI 和 Antigravity CLI 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。

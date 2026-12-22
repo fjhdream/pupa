@@ -12,6 +12,7 @@ import {
 	type RoomState,
 	workspaceOfMember,
 } from "../../../../packages/contract/src/room.ts";
+import { workspaceSyncFailurePrefix } from "../../../../packages/contract/src/workspaces.ts";
 import { currentTraceContext } from "../../../runtime/diagnostics/index.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import {
@@ -155,22 +156,29 @@ export function didMachineRunSyncWorkspace(
 	return didPublish && didPush;
 }
 
-export function clearWorkspaceSyncErrorOnRunSuccess(
+// Adds what a replied run's sync did to the workspace: a failed sync records
+// its error beside the reply, and a full sync clears an earlier error.
+export function withRunSyncOutcome(
 	state: RoomState,
 	agentId: MemberId,
 	events: readonly EventBody[],
-	synced: boolean,
+	{ syncError, synced }: { syncError: string | undefined; synced: boolean },
 ): EventBody[] {
-	if (
-		!synced ||
-		!events.some(
-			(e) => e.kind === "run.finished" && e.outcome.kind === "succeeded",
-		)
-	) {
-		return [...events];
-	}
 	const workspace = workspaceOfMember(state, agentId);
-	if (workspace === undefined || workspace.lastSyncError === null) {
+	if (workspace === undefined) return [...events];
+	if (syncError !== undefined) {
+		const lastSyncError = `${workspaceSyncFailurePrefix}${syncError}`;
+		return [
+			...events,
+			workspaceUpdatedEvent(workspace, {
+				lastSyncError: lastSyncError.slice(0, 400),
+			}),
+		];
+	}
+	const succeeded = events.some(
+		(e) => e.kind === "run.finished" && e.outcome.kind === "succeeded",
+	);
+	if (!synced || !succeeded || workspace.lastSyncError === null) {
 		return [...events];
 	}
 	return [...events, workspaceUpdatedEvent(workspace, { lastSyncError: null })];
