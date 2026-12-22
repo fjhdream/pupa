@@ -6,12 +6,16 @@ import {
 } from "../../../../packages/contract/src/ids.ts";
 import type { MachineHeartbeatRequest } from "../../../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
+import { version } from "../../../../packages/contract/src/version.ts";
 import {
 	checkRows,
+	createLegacyStreamSpy,
 	type Gateway,
 	gateScope,
 	interrupted,
+	machineName,
 	type Outcome,
+	once,
 	openGateway,
 	pullContract,
 	running,
@@ -282,14 +286,14 @@ test("a returning machine keeps the runs it still has and aborts the others", as
 
 	for (const phase of ["alive", "exited"] as const) {
 		await t.test(`something else happens first, ${phase}`, async () => {
-			function call(meanwhile: (typeof takeovers)[number][1]) {
+			function call(meanwhile: (typeof takeovers)[number][1], epoch = 1) {
 				return (staged: Staged) =>
 					interrupted(
 						"renewDurableRunLease",
 						() => meanwhile(gateway, staged),
 						() =>
 							registers(gateway, staged, [
-								{ runId: staged.runId, epoch: 1, phase },
+								{ runId: staged.runId, epoch, phase },
 							]),
 					);
 			}
@@ -347,6 +351,13 @@ test("a returning machine keeps the runs it still has and aborts the others", as
 				again,
 				[[{}, { answer: "abort", run: claimed }]],
 				call(claimAgain),
+			);
+			// A machine that was sent the run without an epoch reports 0.
+			await checkRows(
+				gateway,
+				{ ...again, epoch: 0 },
+				[[{}, { answer: "abort", run: { ...claimed, leaseEpoch: 1 } }]],
+				call(claimAgain, 0),
 			);
 			await checkRows(
 				gateway,
@@ -758,4 +769,61 @@ test("an old machine claims the runs it still has on its new stream", async (t) 
 			);
 		}
 	});
+});
+
+test("a run says it has seen what its machine was told last", async (t) => {
+	const gateway = await openGateway(t);
+	const { store, coordinator, rooms, deliveryId, quiet } = gateway;
+	const goal = "A newer goal";
+	for (const isClaimLate of [false, true]) {
+		const { runId, machineId, sessions } = await gateway.stage({
+			...dropped,
+			connected: "second",
+			contract: streamContract,
+			dispatched: false,
+			rerun: true,
+		});
+		const { connection, events } = createLegacyStreamSpy();
+		await coordinator.connectLegacyStream(
+			machineId,
+			machineName,
+			sessions.second,
+			connection,
+			version(streamContract),
+		);
+		await rooms.withRoom(deliveryId, async (room) => {
+			const author = room.state().members.find(({ kind }) => kind === "human");
+			assert.ok(author);
+			await room.append([
+				{
+					kind: "context.patched",
+					authorId: author.id,
+					patches: [{ op: "set", field: "goal", value: goal }],
+				},
+			]);
+		});
+		const claim = once(() =>
+			coordinator.claimLegacyHeld(machineId, sessions.second, [
+				{ runId, phase: "alive" },
+			]),
+		);
+		await gateScope.run(
+			isClaimLate ? { afterStore: { claimMachineRuns: claim } } : {},
+			() =>
+				coordinator.reportLegacyPrograms(
+					machineId,
+					sessions.second,
+					readyReport(),
+				),
+		);
+		await quiet();
+		const job = events.find((event) => event.kind === "job")?.job;
+		const seen = (await store.durableRun(runId))?.seenContext?.goal;
+		const isTold = `${job?.systemPrompt}${job?.prompt}`.includes(goal);
+		if (!isClaimLate) assert.ok(isTold);
+		assert.deepEqual(
+			{ isClaimLate, seen },
+			{ isClaimLate, seen: isTold ? goal : "" },
+		);
+	}
 });

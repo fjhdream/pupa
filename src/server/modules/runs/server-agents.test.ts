@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncResource } from "node:async_hooks";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -726,4 +727,48 @@ test("the checks a room agreed to run where the agent left its files, and a red 
 			.sort(),
 		["report.txt", "sources.txt"],
 	);
+});
+
+test("a person can speak in a room while an agent reports very many steps", async (t) => {
+	const { gateway, agents, ...server } = await openAgents(t);
+	const { store, rooms, deliveryId, queueRun, ending } = server;
+	const many = 400;
+	agents.work = async (_request, emit) => {
+		for (let count = 0; count < many; count += 1) {
+			emit({ kind: "note", text: "Reading" });
+		}
+		return replies();
+	};
+	// Bound here, because the hook runs inside a turn of the room.
+	const speak = AsyncResource.bind(() =>
+		rooms.withRoom(deliveryId, async (room) => {
+			const author = room.state().members.find(({ kind }) => kind === "human");
+			assert.ok(author);
+			const message = { id: newId.message(), authorId: author.id };
+			const said = { ...message, body: "Wait", mentions: [] };
+			await room.append([{ kind: "message.posted", message: said }]);
+		}),
+	);
+	const spoken: Array<Promise<unknown>> = [];
+	const runId = await gateScope.run(
+		{
+			beforeStore: {
+				recordDurableRunSteps: async () => {
+					spoken.push(speak());
+				},
+			},
+		},
+		() => queueRun("server"),
+	);
+	await ending(runId);
+	await Promise.all(spoken);
+
+	const events = await store.eventsAfter(deliveryId, 0);
+	const order = events.map(({ kind }) => (kind === "run.progress" ? "." : " "));
+	const waits = order
+		.join("")
+		.split(" ")
+		.map((between) => between.length);
+	assert.equal(order.filter((sign) => sign === ".").length, many);
+	assert.ok(Math.max(...waits) < many / 2, String(waits));
 });
