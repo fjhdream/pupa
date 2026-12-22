@@ -120,17 +120,20 @@ test("a pull answers with the jobs and stops of its own session", async (t) => {
 	assert.deepEqual(lease, claimed);
 	assert.deepEqual(story, ["run.started"]);
 
-	const unready = await gateway.stage(queued);
-	await gateway.store.recordMachinePrograms({
-		id: unready.machineId,
-		connectionId: unready.sessions.first,
-		programs: notInstalled,
-		at: at(0),
-	});
-	assert.equal(await pull(1)(unready), "nothing");
-	assert.deepEqual((await unready.changes()).story, [
-		"failed: machine-not-ready",
-	]);
+	const waiting: Scene = { ...queued, status: "waiting", grace: 5 };
+	for (const scene of [queued, waiting]) {
+		const unready = await gateway.stage(scene);
+		await gateway.store.recordMachinePrograms({
+			id: unready.machineId,
+			connectionId: unready.sessions.first,
+			programs: notInstalled,
+			at: at(0),
+		});
+		assert.equal(await pull(1)(unready), "nothing");
+		assert.deepEqual((await unready.changes()).story, [
+			"failed: machine-not-ready",
+		]);
+	}
 });
 
 test("a waiting pull hears at once what concerns its machine", async (t) => {
@@ -173,6 +176,16 @@ test("a waiting pull hears at once what concerns its machine", async (t) => {
 		await happens(staged);
 		assert.equal(outcomeOf(await pull.answer), answer);
 	}
+
+	const { machineId, sessions } = await gateway.stage({
+		...idle,
+		connected: "second",
+	});
+	const { signal } = new AbortController();
+	const pull = gateway.startPull(machineId, sessions.first, signal, 1);
+	const first = await Promise.race([pull.answer, pull.waits]);
+	assert.ok(first, "It waits, though another session took its place.");
+	assert.equal(outcomeOf(first), "replaced");
 });
 
 test("an open stream gets its jobs, and nothing once it is closed", async (t) => {

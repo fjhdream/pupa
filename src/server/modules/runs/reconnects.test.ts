@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import {
+	type ContextPatch,
+	emptyContext,
+	type SharedContext,
+} from "../../../../packages/contract/src/context.ts";
+import {
 	type MachineConnectionId,
 	newId,
 } from "../../../../packages/contract/src/ids.ts";
@@ -58,7 +63,7 @@ async function beat(
 ) {
 	const answer = await coordinator.heartbeatMachine(machineId, body);
 	if (answer === undefined) return "unknown machine";
-	const { keepRunIds, abortRunIds, replaced, sessionExpired } = answer;
+	const { keepRunIds, abortRunIds, replaced, sessionExpired, hurry } = answer;
 	assert.equal(answer.leaseTtlMs, coordinator.machineLeaseTtlMs);
 	assert.deepEqual(
 		[...keepRunIds, ...abortRunIds].filter((id) => id !== runId),
@@ -67,6 +72,7 @@ async function beat(
 	return [
 		replaced && "replaced",
 		sessionExpired && "session expired",
+		hurry && "hurry",
 		keepRunIds.length > 0 && "keep",
 		abortRunIds.length > 0 && "abort",
 	]
@@ -775,6 +781,22 @@ test("a run says it has seen what its machine was told last", async (t) => {
 	const gateway = await openGateway(t);
 	const { store, coordinator, rooms, deliveryId, quiet } = gateway;
 	const goal = "A newer goal";
+	const news: SharedContext = {
+		goal,
+		constraints: ["No new dependency"],
+		decisions: ["Postgres stays"],
+		openQuestions: ["Who reviews it?"],
+		focus: "The queue",
+		summary: "Half of it is done.",
+	};
+	const patches: ContextPatch[] = [
+		...(["goal", "focus", "summary"] as const).map((field) => {
+			return { op: "set", field, value: news[field] } as const;
+		}),
+		...(["constraints", "decisions", "openQuestions"] as const).map((field) => {
+			return { op: "set-list", field, value: news[field] } as const;
+		}),
+	];
 	for (const isClaimLate of [false, true]) {
 		const { runId, machineId, sessions } = await gateway.stage({
 			...dropped,
@@ -795,11 +817,7 @@ test("a run says it has seen what its machine was told last", async (t) => {
 			const author = room.state().members.find(({ kind }) => kind === "human");
 			assert.ok(author);
 			await room.append([
-				{
-					kind: "context.patched",
-					authorId: author.id,
-					patches: [{ op: "set", field: "goal", value: goal }],
-				},
+				{ kind: "context.patched", authorId: author.id, patches },
 			]);
 		});
 		const claim = once(() =>
@@ -818,12 +836,15 @@ test("a run says it has seen what its machine was told last", async (t) => {
 		);
 		await quiet();
 		const job = events.find((event) => event.kind === "job")?.job;
-		const seen = (await store.durableRun(runId))?.seenContext?.goal;
+		const run = await store.durableRun(runId);
 		const isTold = `${job?.systemPrompt}${job?.prompt}`.includes(goal);
-		if (!isClaimLate) assert.ok(isTold);
+		if (!isClaimLate) {
+			assert.ok(isTold);
+			assert.equal(run?.fullRestarts, 1);
+		}
 		assert.deepEqual(
-			{ isClaimLate, seen },
-			{ isClaimLate, seen: isTold ? goal : "" },
+			{ isClaimLate, seen: run?.seenContext },
+			{ isClaimLate, seen: isTold ? news : emptyContext },
 		);
 	}
 });
