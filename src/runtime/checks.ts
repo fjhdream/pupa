@@ -121,7 +121,7 @@ export async function runAgreedChecks({
 // Keeps the start and the end of what a command prints, without holding the
 // middle. A build or a test suite says why it failed on its last lines, so
 // dropping every chunk after the first ones would drop the answer.
-function outputSink(limit: number) {
+export function outputSink(limit: number) {
 	const half = Math.max(1, Math.floor((limit - 1) / 2));
 	let head = "";
 	let tail = "";
@@ -142,7 +142,7 @@ function outputSink(limit: number) {
 			}
 		},
 		text(): string {
-			if (tail === "") return head;
+			if (dropped === 0) return `${head}${tail}`;
 			return `${head}\n… 省略 ${dropped} 个字符 …\n${tail}`;
 		},
 	};
