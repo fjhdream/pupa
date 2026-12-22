@@ -3289,6 +3289,28 @@ export const createDurableRunCoordinator = ({
 				activeControlWork.add(p);
 				return p.finally(() => activeControlWork.delete(p));
 			};
+			function nothing(): MachinePullResponse {
+				return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
+			}
+			async function scan(): Promise<MachinePullResponse | undefined> {
+				await drainOutboxOnce();
+				const pulled = await claimReadyMachineJobsOnce(
+					machineId,
+					machineName,
+					body.connectionId,
+					body.freeSlots,
+					maxPullBatchChars,
+					signal,
+				);
+				if (pulled === null) return undefined;
+				if (pulled.replaced || signal?.aborted || pulled.jobs.length > 0) {
+					return { ...pulled, syncTasks: [] };
+				}
+				const syncTasks = await claimMachineSyncTasksOnce(
+					new Date(now()).toISOString(),
+				);
+				return { ...pulled, syncTasks };
+			}
 			const disconnectOnClientAbort = async () => {
 				if (!stopping && !serverClosing?.aborted) {
 					const nowDisconnectMs = now();
@@ -3399,25 +3421,22 @@ export const createDurableRunCoordinator = ({
 					: () => {};
 			try {
 				const first = await trackDb(async () => {
-					await drainOutboxOnce();
-					const pulled = await claimReadyMachineJobsOnce(
-						machineId,
-						machineName,
-						body.connectionId,
-						body.freeSlots,
-						maxPullBatchChars,
-						signal,
-					);
-					if (pulled === null) return null;
-					if (pulled.replaced || signal?.aborted || pulled.jobs.length > 0) {
-						return { ...pulled, syncTasks: [] as MachineSyncTask[] };
+					// Most pulls find nothing. One statement settles that; only a pull
+					// that will wait may use it, since its wakeup listener is already on
+					// and catches whatever commits after the statement's snapshot.
+					if (body.waitMs > 0 && body.freeSlots > 0) {
+						const nowMs = now();
+						const idle = await store.touchIdleMachine({
+							id: machineId,
+							connectionId: body.connectionId,
+							at: new Date(nowMs).toISOString(),
+							staleSyncBefore: new Date(nowMs - syncStaleMs).toISOString(),
+						});
+						if (idle) return nothing();
 					}
-					const syncTasks = await claimMachineSyncTasksOnce(
-						new Date(now()).toISOString(),
-					);
-					return { ...pulled, syncTasks };
+					return scan();
 				});
-				if (first === null) {
+				if (first === undefined) {
 					offEarly();
 					return undefined;
 				}
@@ -3435,7 +3454,7 @@ export const createDurableRunCoordinator = ({
 					) {
 						await trackDb(disconnectOnClientAbort);
 					}
-					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
+					return nothing();
 				}
 				if (
 					first.jobs.length > 0 ||
@@ -3456,68 +3475,21 @@ export const createDurableRunCoordinator = ({
 					);
 				}
 				if (stopping || serverClosing?.aborted) {
-					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
+					return nothing();
 				}
 				if (signal?.aborted) {
 					if ((activePulls.get(body.connectionId) ?? 0) === 0) {
 						await trackDb(disconnectOnClientAbort);
 					}
-					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
+					return nothing();
 				}
-				if (!woke && body.freeSlots <= 0) {
-					return trackDb(async () => {
-						const postWait = await store.machineState(machineId);
-						if (postWait === undefined) return undefined;
-						if (
-							postWait.connectionId !== null &&
-							postWait.connectionId !== body.connectionId
-						) {
-							return {
-								replaced: true,
-								jobs: [],
-								abortRunIds: [],
-								syncTasks: [],
-							};
-						}
-						const syncTasks = await claimMachineSyncTasksOnce(
-							new Date(now()).toISOString(),
-						);
-						if (signal?.aborted || stopping || serverClosing?.aborted) {
-							await releaseClaimedSyncTasks(syncTasks);
-							return {
-								replaced: false,
-								jobs: [],
-								abortRunIds: [],
-								syncTasks: [],
-							};
-						}
-						return {
-							replaced: false,
-							jobs: [],
-							abortRunIds: [],
-							syncTasks,
-						};
-					});
+				// Nothing signalled, so a second scan would repeat the first. The
+				// machine pulls again at once, and that pull's scan is the backstop for
+				// a wakeup lost between gateways.
+				if (!woke) {
+					return nothing();
 				}
-				const second = await trackDb(async () => {
-					await drainOutboxOnce();
-					const pulled = await claimReadyMachineJobsOnce(
-						machineId,
-						machineName,
-						body.connectionId,
-						body.freeSlots,
-						maxPullBatchChars,
-						signal,
-					);
-					if (pulled === null) return undefined;
-					if (pulled.replaced || signal?.aborted || pulled.jobs.length > 0) {
-						return { ...pulled, syncTasks: [] as MachineSyncTask[] };
-					}
-					const syncTasks = await claimMachineSyncTasksOnce(
-						new Date(now()).toISOString(),
-					);
-					return { ...pulled, syncTasks };
-				});
+				const second = await trackDb(scan);
 				if (second === undefined || second.replaced) {
 					return second;
 				}
@@ -3526,11 +3498,11 @@ export const createDurableRunCoordinator = ({
 					if ((activePulls.get(body.connectionId) ?? 0) === 0) {
 						await trackDb(disconnectOnClientAbort);
 					}
-					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
+					return nothing();
 				}
 				if (stopping || serverClosing?.aborted) {
 					await trackDb(() => releaseClaimedSyncTasks(second.syncTasks));
-					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
+					return nothing();
 				}
 				return second;
 			} finally {
