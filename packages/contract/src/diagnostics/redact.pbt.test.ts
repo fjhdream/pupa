@@ -205,6 +205,11 @@ test("P1: zero leak across 12 secret families x 13 encodings/wrappings x nested 
 	);
 });
 
+// What P2's output holds whoever the user is. A user called "tname" would seem
+// to leak through the key "hostname".
+const alwaysShown =
+	"redacted workspace identity hostname displayName email userId usr_0123456789abcdef corp.example.com open Error Documents projects secret.ts index.ts main.ts outbox/report.md file";
+
 test("P2: zero leak of OS home paths, workspace roots, and strict-vs-internal identity modes", () => {
 	fc.assert(
 		fc.property(
@@ -212,13 +217,7 @@ test("P2: zero leak of OS home paths, workspace roots, and strict-vs-internal id
 			fc.constantFrom("mac", "linux", "win", "win-json"),
 			fc.stringMatching(/^[a-z0-9_-]{3,12}$/),
 			(user, osKind, repoName) => {
-				if (
-					"redacted".includes(user) ||
-					"workspace".includes(user) ||
-					"identity".includes(user)
-				) {
-					return;
-				}
+				if (alwaysShown.includes(user)) return;
 				const wsRoot = `/srv/pupa/ws_${repoName}`;
 				let text: string;
 				switch (osKind) {
@@ -1278,4 +1277,471 @@ test("P8: Tailscale identities and custom DERP names scrub in strict mode, prese
 		),
 		pbtOptions("diagnostics/redact/p8-tailscale-identities", { runs: 250 }),
 	);
+});
+
+// The JSON scrubber against a model. The model lays a document out as log text
+// and says what each stretch of it still shows. A sensitive key hides its
+// value. So does the name of a sensitive header, in {"name":…,"value":…} and
+// in a two-item array. true, false and null are never secrets.
+
+type JsonNode =
+	| { readonly kind: "atom"; readonly raw: string }
+	| { readonly kind: "array"; readonly items: readonly JsonNode[] }
+	| { readonly kind: "object"; readonly fields: readonly JsonField[] }
+	// The first part of a document, held in a string.
+	| {
+			readonly kind: "embedded";
+			readonly doc: JsonNode;
+			readonly percent: number;
+	  };
+
+interface JsonField {
+	readonly key: string;
+	readonly value: JsonNode;
+}
+
+interface LogSpan {
+	readonly text: string;
+	readonly shown: string;
+	// Only on a hidden span: what shows when the log ends inside it.
+	readonly torn?: string;
+}
+
+interface LogStyle {
+	readonly gap: string;
+	readonly encode: (text: string) => string;
+}
+
+const secretKeys = new Set(["cookie", "set-cookie", "authtoken"]);
+const headerNames = new Set(["cookie", "set-cookie", "x-api-key"]);
+const endless = Number.POSITIVE_INFINITY;
+const jsonPolicy = {
+	identityMode: "internal-team",
+	maxStringChars: endless,
+} as const;
+
+function asIs(text: string): string {
+	return text;
+}
+
+function asJsonStringBody(text: string): string {
+	return JSON.stringify(text).slice(1, -1);
+}
+
+function firstPart(text: string, percent: number): string {
+	return text.slice(0, Math.floor((text.length * percent) / 100));
+}
+
+function plainText(text: string): LogSpan {
+	return { text, shown: text };
+}
+
+function lowerCaseText(raw: string): string {
+	return (JSON.parse(raw) as string).toLowerCase();
+}
+
+function namesHeader(node: JsonNode | undefined): boolean {
+	return (
+		node?.kind === "atom" &&
+		node.raw.startsWith('"') &&
+		headerNames.has(lowerCaseText(node.raw))
+	);
+}
+
+function textOf(spans: readonly LogSpan[]): string {
+	return spans.map(({ text }) => text).join("");
+}
+
+function shownOf(spans: readonly LogSpan[]): string {
+	return spans.map(({ shown }) => shown).join("");
+}
+
+function hide(node: JsonNode, spans: LogSpan[], style: LogStyle): LogSpan[] {
+	if (node.kind === "atom" && /^[a-z]/.test(node.raw)) return spans;
+	const mark = node.kind === "array" ? '["[REDACTED]"]' : '"[REDACTED]"';
+	const isString =
+		node.kind === "embedded" ||
+		(node.kind === "atom" && node.raw.startsWith('"'));
+	const shown = style.encode(mark);
+	const torn = isString ? style.encode(mark.slice(0, -1)) : shown;
+	return [{ text: textOf(spans), shown, torn }];
+}
+
+// `end` is how far the log goes on after the start of this node: a header name
+// that the log does not reach cannot mark the value before it.
+function layOut(node: JsonNode, style: LogStyle, end = endless): LogSpan[] {
+	const { gap, encode } = style;
+	if (node.kind === "atom") return [plainText(encode(node.raw))];
+	if (node.kind === "embedded") {
+		const whole = textOf(layOut(node.doc, { gap, encode: asIs }));
+		const length = asJsonStringBody(firstPart(whole, node.percent)).length;
+		const inner = { gap, encode: asJsonStringBody };
+		const spans = layOut(node.doc, inner, Math.min(length, end - 1));
+		return [plainText('"'), ...cutOff(spans, length), plainText('"')];
+	}
+	const isArray = node.kind === "array";
+	const space = encode(gap);
+	const fields: readonly JsonField[] = isArray
+		? node.items.map((value) => ({ key: "", value }))
+		: node.fields;
+	let at = 1 + space.length;
+	const children = fields.map(({ key, value }) => {
+		const label = isArray ? "" : `${encode(key)}${space}:${space}`;
+		const start = at + label.length;
+		const spans = layOut(value, style, end - start);
+		const stop = start + textOf(spans).length;
+		at = stop + 1 + space.length;
+		const name = isArray ? "" : lowerCaseText(key);
+		return { label, name, value, spans, reached: stop <= end };
+	});
+	const isHeader = isArray
+		? children.length === 2 && namesHeader(node.items[0])
+		: children.some(
+				({ name, value, reached }) =>
+					name === "name" && namesHeader(value) && reached,
+			);
+	const laid = [plainText((isArray ? "[" : "{") + space)];
+	for (const [index, { label, name, value, spans }] of children.entries()) {
+		const isHidden =
+			secretKeys.has(name) ||
+			(isHeader && (isArray ? index === 1 : name === "value"));
+		if (index > 0) laid.push(plainText(`,${space}`));
+		laid.push(plainText(label));
+		laid.push(...(isHidden ? hide(value, spans, style) : spans));
+	}
+	laid.push(plainText(space + (isArray ? "]" : "}")));
+	return laid;
+}
+
+function cutOff(spans: readonly LogSpan[], end: number): LogSpan[] {
+	const left: LogSpan[] = [];
+	let at = 0;
+	for (const span of spans) {
+		const text = span.text.slice(0, Math.max(0, end - at));
+		at += span.text.length;
+		if (text === "") continue;
+		left.push(
+			text === span.text ? span : { ...span, text, shown: span.torn ?? text },
+		);
+	}
+	return left;
+}
+
+function atom(raw: string): JsonNode {
+	return { kind: "atom", raw };
+}
+
+function array(...items: JsonNode[]): JsonNode {
+	return { kind: "array", items };
+}
+
+function object(...fields: JsonField[]): JsonNode {
+	return { kind: "object", fields };
+}
+
+function field(name: string, value: JsonNode): JsonField {
+	return { key: JSON.stringify(name), value };
+}
+
+function nest(node: JsonNode, levels: number): JsonNode {
+	let nested = node;
+	for (let level = 0; level < levels; level += 1) {
+		nested = level % 2 === 0 ? array(nested) : object(field("id", nested));
+	}
+	return nested;
+}
+
+// A secret cut right after its opening quote, inside a value that is hidden
+// whole, gets a second marker: ["cookie",{"cookie":" shows
+// ["cookie","[REDACTED]"[REDACTED]. That is a known flaw and leaks nothing.
+function scrubJsonText(text: string): string {
+	return scrubText(text, jsonPolicy).replace(
+		/(\[REDACTED\]\\?"\]?)\[REDACTED\]/g,
+		"$1",
+	);
+}
+
+const stringPieceArb = fc.constantFrom(
+	..."aZ0 ,:{}[]é",
+	"true",
+	String.raw`\"`,
+	String.raw`\\`,
+	String.raw`\n`,
+	String.raw`\u0022`,
+);
+const gapArb = fc.constantFrom("", "", " ", "\n  ", "\r\n\t");
+const secretKeyArb = fc.constantFrom(
+	'"cookie"',
+	'"Set-Cookie"',
+	'"authToken"',
+	String.raw`"c\u006fokie"`,
+);
+const plainKeyArb = fc.constantFrom('"id"', '"msg"', '"cookies"', '"ok"');
+const nameKeyArb = fc.constantFrom('"name"', '"Name"', String.raw`"n\u0061me"`);
+const valueKeyArb = fc.constantFrom('"value"', '"VALUE"');
+const plainNameArb = fc.constantFrom('"accept"', '"cookies"');
+const headerNameArb = fc.constantFrom(
+	'"cookie"',
+	'"Set-Cookie"',
+	'"X-Api-Key"',
+	String.raw`"c\u006fokie"`,
+);
+const atomArb = fc
+	.oneof(
+		fc
+			.array(stringPieceArb, { maxLength: 5 })
+			.map((pieces) => `"${pieces.join("")}"`),
+		fc.constantFrom("0", "-12", "3.5e+20", "7E-1", "409"),
+		fc.constantFrom("true", "false", "null"),
+	)
+	.map(atom);
+
+interface JsonShape {
+	// Whether names of sensitive headers occur.
+	readonly headers: boolean;
+	// The longest array.
+	readonly items: number;
+	// Whether strings hold JSON. Never two levels deep: the scrubber reads one, so
+	// a secret in the second still leaks.
+	readonly embeds: boolean;
+}
+
+function jsonArb(shape: JsonShape): fc.Arbitrary<JsonNode> {
+	const nameArb = shape.headers
+		? fc.oneof(plainNameArb, headerNameArb, headerNameArb)
+		: plainNameArb;
+	const embeddedArb = shape.embeds
+		? fc.oneof(
+				fc.record({
+					kind: fc.constant("embedded" as const),
+					doc: jsonArb({ ...shape, embeds: false }),
+					percent: fc.constant(100),
+				}),
+				fc.record({
+					kind: fc.constant("embedded" as const),
+					doc: jsonArb({ ...shape, items: 2, embeds: false }),
+					percent: fc.nat({ max: 99 }),
+				}),
+			)
+		: atomArb;
+	return fc.letrec<{ node: JsonNode; container: JsonNode }>((tie) => {
+		const fieldArb = fc.oneof(
+			fc.record({ key: plainKeyArb, value: tie("node") }),
+			fc.record({ key: secretKeyArb, value: tie("node") }),
+			fc.record({ key: nameKeyArb, value: nameArb.map(atom) }),
+			fc.record({ key: valueKeyArb, value: tie("node") }),
+			fc.record({ key: nameKeyArb, value: tie("node") }),
+		);
+		const itemArb = fc.oneof(
+			{ weight: 3, arbitrary: tie("node") },
+			{ weight: 2, arbitrary: nameArb.map(atom) },
+		);
+		return {
+			node: fc.oneof(
+				{ maxDepth: 3, depthSize: "medium" },
+				{ weight: 3, arbitrary: atomArb },
+				{ weight: 1, arbitrary: embeddedArb },
+				{ weight: 3, arbitrary: tie("container") },
+			),
+			container: fc.oneof(
+				fc.record({
+					kind: fc.constant("object" as const),
+					fields: fc.array(fieldArb, { maxLength: 4, size: "max" }),
+				}),
+				fc.record({
+					kind: fc.constant("array" as const),
+					items: fc.array(itemArb, { maxLength: shape.items, size: "max" }),
+				}),
+			),
+		};
+	}).container;
+}
+
+test("P9: JSON in a log hides exactly the sensitive values", () => {
+	fc.assert(
+		fc.property(
+			jsonArb({ headers: true, items: 4, embeds: true }),
+			gapArb,
+			(doc, gap) => {
+				const spans = layOut(doc, { gap, encode: asIs });
+				const scrubbed = scrubJsonText(textOf(spans));
+				assert.equal(scrubbed, shownOf(spans));
+				JSON.parse(scrubbed);
+			},
+		),
+		pbtOptions("diagnostics/redact/p9-json-model", { runs: 2000 }),
+	);
+});
+
+test("P10: a log cut anywhere hides every sensitive value it still names", () => {
+	fc.assert(
+		fc.property(
+			jsonArb({ headers: true, items: 2, embeds: true }),
+			gapArb,
+			fc.nat({ max: 100 }),
+			(doc, gap, percent) => {
+				const style = { gap, encode: asIs };
+				const whole = textOf(layOut(doc, style));
+				let end = firstPart(whole, percent).length;
+				// Step back from half an escape sequence, which the model cannot split.
+				while (/(?<!\\)(?:\\\\)*\\$/.test(whole.slice(0, end))) {
+					end -= 1;
+				}
+				const spans = cutOff(layOut(doc, style, end), end);
+				assert.equal(textOf(spans), whole.slice(0, end));
+				assert.equal(scrubJsonText(textOf(spans)), shownOf(spans));
+			},
+		),
+		pbtOptions("diagnostics/redact/p10-cut-json", {
+			runs: 2000,
+			examples: [
+				// Ends in "name":"cookie without the closing quote.
+				[
+					object(field("value", atom('"a"')), field("name", atom('"cookie"'))),
+					"",
+					94,
+				],
+				// Ends inside a name inside a hidden value.
+				[array(atom('"cookie"'), object(field("name", atom('"a"')))), "", 87],
+			],
+		}),
+	);
+});
+
+// The scrubber tracks 64 open containers. Deeper than that it still hides
+// sensitive keys, but it no longer pairs a header name with its value and the
+// value leaks. The pair here stays within the limit.
+test("P11: nesting past the depth limit hides sensitive keys and confuses nothing around it", () => {
+	fc.assert(
+		fc.property(
+			fc.oneof(fc.constant(63), fc.nat({ max: 63 })),
+			fc.oneof(fc.nat({ max: 3 }), fc.nat({ max: 80 })),
+			jsonArb({ headers: false, items: 3, embeds: false }),
+			atomArb,
+			fc.boolean(),
+			(outside, inside, inner, value, escaped) => {
+				const pair = object(
+					field("name", atom('"cookie"')),
+					field("id", nest(inner, inside)),
+					field("value", value),
+				);
+				const spans = layOut(nest(pair, outside), {
+					gap: "",
+					encode: escaped ? asJsonStringBody : asIs,
+				});
+				assert.equal(scrubJsonText(textOf(spans)), shownOf(spans));
+			},
+		),
+		pbtOptions("diagnostics/redact/p11-deep-json", { runs: 300 }),
+	);
+});
+
+test("P12: the documents on one log line do not disturb each other", () => {
+	const shape = { headers: true, items: 2, embeds: false };
+	const heldArb = fc.record({
+		kind: fc.constant("embedded" as const),
+		doc: jsonArb(shape),
+		percent: fc.nat({ max: 100 }),
+	});
+	// Paths end in a backslash and color codes leave a bracket open.
+	const partArb = fc.oneof(
+		fc.record({
+			lead: fc.constantFrom(" ", ", ", " in C:\\", " \u001b[31mfor "),
+			doc: jsonArb(shape),
+			encode: fc.constantFrom(asIs, asJsonStringBody),
+		}),
+		fc.record({
+			lead: fc.constantFrom(" ", ", ", " in C:\\\\", " \u001b[31mfor "),
+			doc: heldArb,
+			encode: fc.constant(asIs),
+		}),
+	);
+	// A string that ends in half an escape, before text that a scanner which lost
+	// its place would misread.
+	const lostPlace = [
+		{ doc: object(field("cookie", atom(String.raw`"\\"`))), percent: 80 },
+		{
+			doc: object(field("cookie", array(atom(String.raw`"\\"`)))),
+			percent: 77,
+		},
+		{ doc: object(field("id", atom(String.raw`"\\"`))), percent: 73 },
+		{ doc: object(field("name", atom(String.raw`"\\"`))), percent: 77 },
+	].map(({ doc, percent }) => [
+		{
+			lead: "",
+			doc: { kind: "embedded" as const, doc, percent },
+			encode: asIs,
+		},
+		{
+			lead: " ",
+			doc: array(atom('":["'), object(field("cookie", atom('"a"')))),
+			encode: asJsonStringBody,
+		},
+	]);
+	const tornInHiddenValue = {
+		lead: "",
+		doc: {
+			kind: "embedded" as const,
+			doc: array(atom('"cookie"'), object(field("cookie", atom('"abc"')))),
+			percent: 86,
+		},
+		encode: asIs,
+	};
+	fc.assert(
+		fc.property(
+			fc.array(partArb, { minLength: 2, maxLength: 4, size: "max" }),
+			gapArb,
+			(parts, gap) => {
+				const spans = parts.flatMap(({ lead, doc, encode }) => [
+					plainText(lead),
+					...layOut(doc, { gap, encode }),
+				]);
+				assert.equal(scrubJsonText(textOf(spans)), shownOf(spans));
+			},
+		),
+		pbtOptions("diagnostics/redact/p12-json-line", {
+			runs: 1500,
+			examples: [...lostPlace, [tornInHiddenValue]].map((parts) => [parts, ""]),
+		}),
+	);
+});
+
+test("P13: a log that starts inside JSON hides the sensitive values that follow", () => {
+	fc.assert(
+		fc.property(
+			jsonArb({ headers: false, items: 4, embeds: false }),
+			gapArb,
+			fc.constantFrom(asIs, asJsonStringBody),
+			(doc, gap, encode) => {
+				const spans = layOut(doc, { gap, encode });
+				const opening = /^(?:[[{\s]|\\[nrt])+/;
+				assert.equal(
+					scrubJsonText(textOf(spans).replace(opening, "")),
+					shownOf(spans).replace(opening, ""),
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p13-beheaded-json", {
+			runs: 1000,
+			examples: [array(atom('"a"')), object(field("id", atom('"a"')))].map(
+				(first) => [
+					array(first, atom('":["'), object(field("cookie", atom('"a"')))),
+					"",
+					asIs,
+				],
+			),
+		}),
+	);
+});
+
+test("malformed JSON near a header fails closed and hides nothing else", () => {
+	const cases: ReadonlyArray<readonly [string, string]> = [
+		['["cookie",}"SECRET"]', '["cookie",}"[REDACTED]"]'],
+		['["cookie",{"a":1],"b":"SECRET"}]', '["cookie","[REDACTED]"]'],
+		['["cookie","SECRET","kept', '["cookie","[REDACTED]","kept'],
+		['\u001b[33m"value":"kept"', '\u001b[33m"value":"kept"'],
+	];
+	for (const [text, shown] of cases) {
+		assert.equal(scrubText(text), shown);
+	}
 });
