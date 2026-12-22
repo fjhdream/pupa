@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { newId } from "../../../../packages/contract/src/ids.ts";
+import {
+	newId,
+	type WorkspaceSyncId,
+} from "../../../../packages/contract/src/ids.ts";
 import { workspaceOfMember } from "../../../../packages/contract/src/room.ts";
 import type { SyncDirection } from "../../../../packages/contract/src/workspaces.ts";
 import {
@@ -82,10 +85,22 @@ async function askForSync(
 	return queued.sync.id;
 }
 
+// A failure reaches the room only after the sync has ended.
+async function ended(
+	{ store, until, quiet }: Gateway,
+	id: WorkspaceSyncId,
+	held = 0,
+) {
+	await until(async () => {
+		const status = (await store.workspaceSync(id))?.status;
+		return status === "completed" || status === "failed";
+	});
+	await quiet(held);
+}
+
 async function pulledWorkspace(gateway: Gateway) {
 	const workspace = await addWorkspace(gateway);
-	await askForSync(gateway, workspace, "pull");
-	await gateway.quiet();
+	await ended(gateway, await askForSync(gateway, workspace, "pull"));
 	assert.equal((await whatTheRoomSays(gateway, workspace)).error, null);
 	return workspace;
 }
@@ -105,7 +120,7 @@ const untold = { syncedAt: null, error: "An old error" };
 
 test("a sync moves the files it was asked to, and the room hears how it went", async (t) => {
 	const gateway = await openGateway(t, { role: "all" });
-	const { store, deliveryId, quiet, pass, errors } = gateway;
+	const { store, deliveryId, pass, errors } = gateway;
 	let seconds = 0;
 
 	async function sync(
@@ -121,7 +136,7 @@ test("a sync moves the files it was asked to, and the room hears how it went", a
 		seconds += 1;
 		const before = await whatTheRoomSays(gateway, workspace);
 		const syncId = await askForSync(gateway, workspace, direction);
-		await quiet();
+		await ended(gateway, syncId);
 
 		const after = await store.workspaceSync(syncId);
 		const files = (await store.workspace(id))?.manifest ?? [];
@@ -188,7 +203,7 @@ test("a sync moves the files it was asked to, and the room hears how it went", a
 
 test("a sync that another server took over is left to that server", async (t) => {
 	const gateway = await openGateway(t, { role: "all" });
-	const { store, quiet } = gateway;
+	const { store, until, quiet } = gateway;
 	const told = { syncedAt: at(0), error: null };
 
 	async function takeOver() {
@@ -198,6 +213,12 @@ test("a sync that another server took over is left to that server", async (t) =>
 			at(0),
 		);
 		assert.ok(taken);
+	}
+	async function takenOver(id: WorkspaceSyncId) {
+		await until(
+			async () => (await store.workspaceSync(id))?.claimOwner === "another",
+		);
+		await quiet();
 	}
 	const rows: Array<
 		[string, SyncDirection, GateHooks, typeof told | typeof untold, boolean?]
@@ -237,7 +258,7 @@ test("a sync that another server took over is left to that server", async (t) =>
 	for (const [name, direction, hooks, said, isFileLost] of rows) {
 		const workspace = await addWorkspace(gateway, { isFileLost });
 		const syncId = await askForSync(gateway, workspace, direction, hooks);
-		await quiet();
+		await takenOver(syncId);
 		const sync = await store.workspaceSync(syncId);
 		assert.deepEqual(
 			{
@@ -252,10 +273,10 @@ test("a sync that another server took over is left to that server", async (t) =>
 
 	const workspace = await pulledWorkspace(gateway);
 	writeFileSync(join(workspace.root, "outbox", "report.md"), "Ready");
-	await askForSync(gateway, workspace, "push", {
+	const syncId = await askForSync(gateway, workspace, "push", {
 		beforeWithRoom: once(takeOver),
 	});
-	await quiet();
+	await takenOver(syncId);
 	assert.deepEqual(await store.latestRoomArtifacts(gateway.deliveryId), []);
 	assert.equal((await store.workspace(workspace.id))?.remoteRevision, 1);
 });
@@ -300,8 +321,8 @@ test("a sync goes back to the queue when its server stops, and the next one does
 	assert.deepEqual(await whatTheRoomSays(gateway, begun), untold);
 
 	await gateway.startAnother({ role: "worker" });
-	await quiet();
 	for (const id of [first, second]) {
+		await ended(gateway, id);
 		assert.equal((await store.workspaceSync(id))?.status, "completed");
 	}
 });
@@ -309,7 +330,7 @@ test("a sync goes back to the queue when its server stops, and the next one does
 test("a sync stays with its server while that works on it, and leaves a dead one", async (t) => {
 	const gateway = await openGateway(t, { role: "all" });
 	const { store, deliveryId, nodeId, pass, quiet } = gateway;
-	async function progress(id: Awaited<ReturnType<typeof askForSync>>) {
+	async function progress(id: WorkspaceSyncId) {
 		const sync = await store.workspaceSync(id);
 		return [sync?.status, sync?.claimOwner];
 	}
@@ -338,17 +359,18 @@ test("a sync stays with its server while that works on it, and leaves a dead one
 	await quiet(1);
 	const [stale, recent] = [await claimLongAgo(30), await claimLongAgo(29)];
 	const other = await gateway.startAnother({ role: "worker" });
-	await quiet(1);
+	await ended(gateway, stale, 1);
 	assert.deepEqual(await progress(stale), ["completed", other.nodeId]);
 	assert.deepEqual(await progress(recent), ["running", "a dead server"]);
 
 	for (let seconds = 0; seconds < 40; seconds += 5) {
 		await pass(5, 1);
 	}
+	await ended(gateway, recent, 1);
 	assert.equal((await progress(recent))[0], "completed");
 	assert.deepEqual(await progress(long), ["running", nodeId]);
 	reading.release();
-	await quiet();
+	await ended(gateway, long);
 	assert.deepEqual(await progress(long), ["completed", nodeId]);
 	assert.deepEqual(gateway.errors, []);
 });
@@ -368,23 +390,29 @@ test("a sync and the agent whose files it moves take turns", async (t) => {
 				leaves.push(() => resolve({ reply: "Done." }));
 			}),
 	});
-	const { store, coordinator, deliveryId, quiet, pass, ending } = gateway;
+	const { store, coordinator, deliveryId, until, quiet, pass, ending } =
+		gateway;
 	const workspace = await addWorkspace(gateway);
 	const { agentId } = workspace;
-	async function statusOf(id: Awaited<ReturnType<typeof askForSync>>) {
+	async function statusOf(id: WorkspaceSyncId) {
 		await quiet();
 		return (await store.workspaceSync(id))?.status;
 	}
+	async function queueRun() {
+		return gateway.queueRun("server", { agentId });
+	}
 
 	for (const goes of [async () => leaves.at(-1)?.(), () => pass(2)]) {
-		const runId = await gateway.queueRun("server", { agentId });
-		await quiet();
+		const works = leaves.length + 1;
+		const runId = await queueRun();
+		await until(() => leaves.length === works);
 		const syncId = await askForSync(gateway, workspace, "pull");
 		assert.equal(await statusOf(syncId), "pending");
 		await coordinator.cancelRun(deliveryId, runId);
 		assert.deepEqual(await ending(runId), ["run.started", "cancelled"]);
 		assert.equal(await statusOf(syncId), "pending");
 		await goes();
+		await ended(gateway, syncId);
 		assert.equal(await statusOf(syncId), "completed");
 	}
 
@@ -393,11 +421,12 @@ test("a sync and the agent whose files it moves take turns", async (t) => {
 		beforeStore: { workspace: reading.hook },
 	});
 	await reading.reached;
-	const waits = await gateway.queueRun("server", { agentId });
+	const works = leaves.length + 1;
+	const waits = await queueRun();
 	await quiet(1);
 	assert.equal((await store.durableRun(waits))?.status, "queued");
 	reading.release();
-	await quiet();
+	await until(() => leaves.length === works);
 	leaves.at(-1)?.();
 	assert.deepEqual(await ending(waits), ["run.started", "succeeded"]);
 });
