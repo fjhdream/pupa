@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "../../../../packages/contract/src/ids.ts";
+import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import { version } from "../../../../packages/contract/src/version.ts";
 import {
 	checkRows,
@@ -13,6 +14,7 @@ import {
 	openGateway,
 	running,
 	type Scene,
+	type Session,
 	type Staged,
 	streamContract,
 	whereabouts,
@@ -21,14 +23,20 @@ import { at } from "../../run-queue-testing.ts";
 
 type Row = [Partial<Scene>, Outcome<string>];
 
-function openStream({ coordinator }: Gateway, { machineId, sessions }: Staged) {
-	return coordinator.connectLegacyStream(
+async function openStream(
+	{ coordinator }: Gateway,
+	{ machineId, sessions }: Staged,
+	session: Session = "first",
+) {
+	const { connection, events } = createLegacyStreamSpy();
+	const close = await coordinator.connectLegacyStream(
 		machineId,
 		machineName,
-		sessions.first,
-		createLegacyStreamSpy().connection,
+		sessions[session],
+		connection,
 		version(streamContract),
 	);
+	return { close, events };
 }
 
 test("a session that drops leaves its runs waiting for the machine", async (t) => {
@@ -76,11 +84,34 @@ test("a session that drops leaves its runs waiting for the machine", async (t) =
 			const client = new AbortController();
 			const pull = gateway.startPull(machineId, sessions.first, client.signal);
 			await pull.waits;
+			// It waited for a while. The grace still counts from the hang-up.
+			await gateway.store.touchMachine(machineId, at(-20));
 			client.abort();
 			assert.deepEqual((await pull.answer)?.jobs, []);
 			return whereabouts(gateway, staged.machineId);
 		}
 		await checkRows(gateway, running, dropped(true), hangUp);
+	});
+
+	await t.test("the gateway closes at the same moment", async () => {
+		const [client, closing] = [new AbortController(), new AbortController()];
+		const staged = await gateway.stage(running);
+		await interrupted(
+			"touchMachine",
+			async () => {
+				closing.abort();
+				client.abort();
+			},
+			() =>
+				gateway.coordinator.pullMachineJobs(
+					staged.machineId,
+					machineName,
+					{ connectionId: staged.sessions.first, freeSlots: 1, waitMs: 0 },
+					{ signal: client.signal, serverClosing: closing.signal },
+				),
+		);
+		assert.equal(await whereabouts(gateway, staged.machineId), "connected");
+		assert.deepEqual(await staged.changes(), { run: {}, story: [] });
 	});
 
 	await t.test("its pull is hung up during the first scan", async () => {
@@ -124,30 +155,42 @@ test("a session that drops leaves its runs waiting for the machine", async (t) =
 			{ ...running, contract: streamContract },
 			dropped(false),
 			async (staged) => {
-				const close = await openStream(gateway, staged);
+				const { close } = await openStream(gateway, staged);
+				await gateway.store.touchMachine(staged.machineId, at(-20));
 				await close();
 				return whereabouts(gateway, staged.machineId);
 			},
 		);
 	});
 
-	await t.test("another session took over before the stream closed", () =>
-		checkRows(
-			gateway,
-			{ ...running, contract: streamContract },
-			[[{}, { answer: "connected" }]],
-			async (staged) => {
-				const close = await openStream(gateway, staged);
-				await gateway.store.connectMachineSession({
-					id: staged.machineId,
-					connectionId: staged.sessions.second,
-					contractVersion: streamContract,
-					at: at(0),
+	await t.test(
+		"another session took over before the stream closed",
+		async () => {
+			function streams(staged: Staged) {
+				return openStream(gateway, staged, "second");
+			}
+			function pulls({ machineId, sessions }: Staged) {
+				return gateway.coordinator.heartbeatMachine(machineId, {
+					connectionId: sessions.second,
+					register: true,
+					runs: [],
 				});
-				await close();
-				return whereabouts(gateway, staged.machineId);
-			},
-		),
+			}
+			for (const takesOver of [streams, pulls]) {
+				await checkRows(
+					gateway,
+					{ ...running, contract: streamContract },
+					[[{ status: "settling" }, { answer: "replaced, connected" }]],
+					async (staged) => {
+						const { close, events } = await openStream(gateway, staged);
+						await takesOver(staged);
+						await close();
+						const place = await whereabouts(gateway, staged.machineId);
+						return [...events.map(({ kind }) => kind), place].join(", ");
+					},
+				);
+			}
+		},
 	);
 });
 
@@ -324,9 +367,9 @@ test("a run whose trigger is gone fails and says so", async (t) => {
 	assert.match(end.failure.detail, /missing/);
 });
 
-test("a pull takes no sync of a workspace that left the machine", async (t) => {
+test("a pull takes the syncs of its machine and gives them back when it hangs up", async (t) => {
 	const gateway = await openGateway(t);
-	const { store, coordinator, deliveryId } = gateway;
+	const { store, coordinator, deliveryId, startPull } = gateway;
 	const idle: Scene = { ...running, status: "finished" };
 	const [here, elsewhere] = [
 		await gateway.stage(idle),
@@ -354,6 +397,12 @@ test("a pull takes no sync of a workspace that left the machine", async (t) => {
 			requestedBy: null,
 			createdAt: at(-50),
 		});
+		await store.commitWorkspaceManifest({
+			id: workspace.id,
+			expectedRevision: 0,
+			files: [],
+			syncedAt: at(-50),
+		});
 		return { syncId: id, workspaceId: workspace.id };
 	}
 	function pull(signal?: AbortSignal) {
@@ -364,8 +413,44 @@ test("a pull takes no sync of a workspace that left the machine", async (t) => {
 			{ signal },
 		);
 	}
-	const [stays, left] = [await addSync(here), await addSync(elsewhere)];
+	function reconnect() {
+		return store.connectMachineSession({
+			id: here.machineId,
+			connectionId: here.sessions.first,
+			contractVersion: running.contract,
+			at: at(0),
+		});
+	}
 
+	const later = new AbortController();
+	const hungUpLater = await interrupted(
+		"latestRoomArtifacts",
+		async () => later.abort(),
+		async () => {
+			const { machineId, sessions } = here;
+			const waiting = startPull(machineId, sessions.first, later.signal);
+			await waiting.waits;
+			await addSync(here);
+			coordinator.kickOutbox();
+			return waiting.answer;
+		},
+	);
+	assert.deepEqual(hungUpLater?.syncTasks, []);
+	assert.equal(await whereabouts(gateway, here.machineId), "gone until 10");
+	await reconnect();
+	assert.equal((await pull())?.syncTasks?.length, 1);
+	assert.deepEqual((await pull())?.syncTasks, []);
+
+	// Whatever the machine was doing before it registers has to start again.
+	await coordinator.heartbeatMachine(here.machineId, {
+		connectionId: here.sessions.first,
+		register: true,
+		programs: readyReport(),
+		runs: [],
+	});
+	assert.equal((await pull())?.syncTasks?.length, 1);
+
+	const [stays, left] = [await addSync(here), await addSync(elsewhere)];
 	const client = new AbortController();
 	const hungUp = await interrupted(
 		"latestRoomArtifacts",
@@ -373,24 +458,18 @@ test("a pull takes no sync of a workspace that left the machine", async (t) => {
 		() => pull(client.signal),
 	);
 	assert.deepEqual(hungUp?.syncTasks, []);
-	assert.equal((await store.workspaceSync(stays.syncId))?.status, "pending");
 	const refused = await store.workspaceSync(left.syncId);
 	assert.equal(refused?.status, "failed");
 	assert.ok(refused.errorText);
 
-	await store.connectMachineSession({
-		id: here.machineId,
-		connectionId: here.sessions.first,
-		contractVersion: running.contract,
-		at: at(0),
-	});
+	await reconnect();
 	assert.deepEqual((await pull())?.syncTasks, [
 		{
 			...stays,
 			deliveryId,
 			backing: { kind: "remote-desk" },
 			direction: "pull",
-			remoteRevision: 0,
+			remoteRevision: 1,
 			artifacts: [],
 		},
 	]);
