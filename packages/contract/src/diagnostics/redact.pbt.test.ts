@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { newId } from "../ids.ts";
+import { newId, type TraceId } from "../ids.ts";
 import { pbtOptions } from "../pbt.ts";
 import { encodeCanonicalJson } from "./encode-json.ts";
 import { encodeClipboardMarkdownKv16KB } from "./encode-text.ts";
@@ -1843,6 +1843,8 @@ const secretValueArb = fc.letrec<{ secret: Redaction }>((tie) => ({
 			pair("SECRET", "[REDACTED]"),
 			pair(pupaToken, "[REDACTED_TOKEN]"),
 			pair("[REDACTED_TOKEN]", "[REDACTED_TOKEN]"),
+			pair(`x${pupaToken}`, "[REDACTED]"),
+			pair(`${pupaToken}!`, "[REDACTED]"),
 			pair(7, "[REDACTED]"),
 			pair(null, "[REDACTED]"),
 			pair({ raw: "SECRET" }, "[REDACTED]"),
@@ -1902,9 +1904,13 @@ const valueArb = fc.letrec<{ value: Redaction; fields: RedactedField[] }>(
 				)
 				.map((parts) => errorPair(...parts)),
 			fc
-				.tuple(sensitiveHeaderArb, secretValueArb)
-				.map(([name, [value, shown]]) =>
-					pair({ name, value, id: 1 }, { name, value: shown, id: 1 }),
+				.tuple(
+					sensitiveHeaderArb,
+					fc.constantFrom("value", "Value"),
+					secretValueArb,
+				)
+				.map(([name, key, [value, shown]]) =>
+					pair({ name, [key]: value, id: 1 }, { name, [key]: shown, id: 1 }),
 				),
 			fc
 				.tuple(sensitiveHeaderArb, tie("value"))
@@ -2039,6 +2045,7 @@ test("values that throw or lack their usual parts still redact", () => {
 		throw new Error("unreadable");
 	}
 	const secrets = Object.defineProperty(["", "SECRET"], 0, { get: thrower });
+	const items = Object.defineProperty(["", "a", "b"], 0, { get: thrower });
 	const nameless = Object.defineProperties(new Error("lost"), {
 		name: { value: undefined },
 		message: { value: undefined },
@@ -2047,6 +2054,7 @@ test("values that throw or lack their usual parts still redact", () => {
 	});
 	const cases: Redaction[] = [
 		[new Proxy({}, { ownKeys: thrower }), "[UnreadableObject]"],
+		[items, ["[UnreadableItem]", "a", "b"]],
 		[{ token: secrets }, { token: ["[REDACTED]", "[REDACTED]"] }],
 		[
 			{
@@ -2070,6 +2078,7 @@ test("a bundle keeps odd slices readable and drops unusable flat fields", () => 
 		text: "kept",
 		none: null,
 		record: { id: 1 },
+		constructor: { id: "lost" },
 	} as unknown as DiagnosticBundle["slices"];
 	const { slices, causal, fault, runtime } = redactDiagnosticBundle({
 		schemaVersion: "1.0",
@@ -2873,6 +2882,92 @@ test("P24: a path loses the longest workspace root it starts with", () => {
 		}),
 		pbtOptions("diagnostics/redact/p24-workspace-roots", { runs: 300 }),
 	);
+});
+
+function bundleWith(text: string): DiagnosticBundle {
+	return {
+		schemaVersion: "1.0",
+		generatedAt: text,
+		redactionVersion: "pupa.redacted.v1",
+		surface: "web",
+		runtime: {
+			appVersion: text,
+			contractWeb: text,
+			contractMachine: text,
+			os: text,
+			engine: text,
+		},
+		causal: { traceId: text as TraceId, syncId: text, lastSeq: 3 },
+		fault: {
+			kind: "domain",
+			domain: text,
+			visibility: "silent",
+			faultClass: "system",
+			code: text,
+			surfaceMessage: text,
+			primarySlice: text,
+			error: { detail: [text] },
+		},
+		slices: { [text]: { detail: [text], count: 2 } },
+		ringStats: {
+			alertCapacity: 64,
+			routineCapacity: 192,
+			totalRecorded: 5,
+			droppedByOverflow: 4,
+			collapsedByRateLimit: 3,
+		},
+		events: [1.5, 2].map((monoMs) => ({
+			at: text,
+			monoMs,
+			level: "info",
+			domain: text,
+			event: text,
+			fields: { detail: [text] },
+		})),
+		contributorErrors: [{ id: text, reason: text }],
+	};
+}
+
+test("a bundle hides a secret in every part and keeps the rest", () => {
+	assert.deepEqual(
+		redactDiagnosticBundle(bundleWith(`at ${pupaToken}`)),
+		bundleWith("at [REDACTED_TOKEN]"),
+	);
+	const { contributorErrors, ...quiet } = bundleWith("kept");
+	assert.deepEqual(redactDiagnosticBundle(quiet), quiet);
+	const [event] = quiet.events.map((raw) => ({ ...raw, monoMs: Number.NaN }));
+	assert.ok(event);
+	const { events } = redactDiagnosticBundle({ ...quiet, events: [event] });
+	assert.deepEqual(events, [{ ...event, monoMs: 0 }]);
+});
+
+test("a bundle reads a bounded share of each section, whatever the policy allows", () => {
+	const items = Array.from({ length: 250 }, () => "kept");
+	const bulk = { a: items, b: items, c: items };
+	const names = Array.from({ length: 66 }, (_, n) => `s${n}`);
+	const base = bundleWith("a");
+	const raw = {
+		...base,
+		slices: Object.fromEntries(names.map((name) => [name, bulk])),
+		events: base.events.map((event) => ({ ...event, fields: bulk })),
+	};
+	function countKept(section: unknown): number {
+		return JSON.stringify(section).split('"kept"').length - 1;
+	}
+	// Each section and each list in it takes one value of the share.
+	for (const [maxNodes, inSlice, inEvent] of [
+		[undefined, 512 - 4, 128 - 2],
+		[4096, 512 - 4, 128 - 2],
+		[8, 8 - 2, 8 - 2],
+	] as const) {
+		const { slices, events } = redactDiagnosticBundle(raw, {
+			identityMode: "strict",
+			maxNodes,
+		});
+		assert.deepEqual(Object.keys(slices), names.slice(0, 64));
+		assert.equal(countKept(slices.s0), inSlice);
+		assert.equal(countKept(events[0]?.fields), inEvent);
+	}
 });
 
 test("P25: home folders and mail addresses lose the name and nothing else", () => {
