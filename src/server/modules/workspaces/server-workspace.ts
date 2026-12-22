@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
@@ -61,6 +60,7 @@ import {
 	type RoomArtifactRowRecord,
 	type WorkspaceRecord,
 } from "./rows.ts";
+import { withServerWorkspaceLock } from "./server-workspace-lock.ts";
 import type { WorkspacesStore } from "./store.ts";
 
 export class WorkspaceNotInitializedError extends Error {
@@ -162,70 +162,6 @@ const assertSyncNotAborted = (signal?: AbortSignal) => {
 
 const sha256OfBytes = (bytes: Uint8Array): Sha256 =>
 	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
-
-const serverWorkspaceLocks = new Map<string, Promise<void>>();
-const heldServerWorkspaceLocks = new AsyncLocalStorage<ReadonlySet<string>>();
-
-export const withServerWorkspaceLock = async <T>(
-	rootPath: string,
-	work: () => Promise<T>,
-): Promise<T> => {
-	const key = resolve(rootPath);
-	const held = heldServerWorkspaceLocks.getStore();
-	if (held?.has(key)) {
-		return await work();
-	}
-	const previous = serverWorkspaceLocks.get(key) ?? Promise.resolve();
-	let release!: () => void;
-	const gate = new Promise<void>((resolveGate) => {
-		release = resolveGate;
-	});
-	const tail = previous.then(() => gate);
-	serverWorkspaceLocks.set(key, tail);
-	await previous;
-	const nextHeld = new Set(held);
-	nextHeld.add(key);
-	try {
-		return await heldServerWorkspaceLocks.run(nextHeld, work);
-	} finally {
-		release();
-		if (serverWorkspaceLocks.get(key) === tail) {
-			serverWorkspaceLocks.delete(key);
-		}
-	}
-};
-
-export const tryWithServerWorkspaceLock = async <T>(
-	rootPath: string,
-	work: () => Promise<T>,
-): Promise<{ acquired: true; value: T } | { acquired: false }> => {
-	const key = resolve(rootPath);
-	const held = heldServerWorkspaceLocks.getStore();
-	if (held?.has(key)) {
-		return { acquired: true, value: await work() };
-	}
-	if (serverWorkspaceLocks.has(key)) {
-		return { acquired: false };
-	}
-	let release!: () => void;
-	const gate = new Promise<void>((resolveGate) => {
-		release = resolveGate;
-	});
-	serverWorkspaceLocks.set(key, gate);
-	const nextHeld = new Set(held);
-	nextHeld.add(key);
-	try {
-		return {
-			acquired: true,
-			value: await heldServerWorkspaceLocks.run(nextHeld, work),
-		};
-	} finally {
-		release();
-		if (serverWorkspaceLocks.get(key) === gate) {
-			serverWorkspaceLocks.delete(key);
-		}
-	}
-};
 
 export const serverWorkspaceRoot = (
 	dataDir: string,

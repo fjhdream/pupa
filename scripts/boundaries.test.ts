@@ -135,7 +135,7 @@ const longFiles: Record<string, number> = {
 	"src/server/modules/rooms/routes/deliveries.ts": 1061,
 	"src/server/modules/workspaces/routes/workspaces.ts": 929,
 	"src/server/modules/runs/run-scheduler.test.ts": 826,
-	"src/server/modules/workspaces/server-workspace.ts": 994,
+	"src/server/modules/workspaces/server-workspace.ts": 943,
 	"src/server/store.test.ts": 2244,
 	"src/server/store.ts": 855,
 	"src/server/modules/workspaces/workspaces.test.ts": 2395,
