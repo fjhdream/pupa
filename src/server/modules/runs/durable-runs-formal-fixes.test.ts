@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,10 +12,6 @@ import {
 	newId,
 	type RunId,
 } from "../../../../packages/contract/src/ids.ts";
-import type {
-	MachineEvent,
-	MachineJob,
-} from "../../../../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import {
@@ -26,140 +21,28 @@ import {
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { createLogger } from "../../../runtime/log.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
+import {
+	createGate,
+	createLegacyStreamSpy,
+	flushAsync,
+	gateScope,
+	type PauseGate,
+	wrapRooms,
+	wrapStore,
+} from "../../gateway-testing.ts";
 import { defaultOrgId, type Store } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
 import { createDirectoryObjectStore } from "../images/object-store.ts";
-import { openRooms, type Rooms } from "../rooms/rooms.ts";
+import { openRooms } from "../rooms/rooms.ts";
 import {
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
 } from "./durable-runs.ts";
-import type { MachineConnection } from "./machines.ts";
 
 const silentLog = createLogger(() => {});
 const pullContract = String(contractVersion.machine);
 const legacyContract = version("1.9.0");
-
-const flushAsync = async (turns = 16) => {
-	for (let i = 0; i < turns; i += 1) {
-		await new Promise<void>((resolve) => setImmediate(resolve));
-	}
-};
-
-type PauseGate = {
-	readonly reached: Promise<void>;
-	readonly hook: () => Promise<void>;
-	release(): void;
-};
-
-const createGate = (mode: "once" | "persistent" = "once"): PauseGate => {
-	const entered = Promise.withResolvers<void>();
-	const released = Promise.withResolvers<void>();
-	let fired = false;
-	return {
-		reached: entered.promise,
-		hook: async () => {
-			if (mode === "once" && fired) return;
-			fired = true;
-			entered.resolve();
-			await released.promise;
-		},
-		release: () => {
-			released.resolve();
-		},
-	};
-};
-
-type GateHooks = {
-	beforeStore?: Partial<Record<keyof Store, () => Promise<void>>>;
-	afterStore?: Partial<Record<keyof Store, () => Promise<void>>>;
-	beforeWithRoom?: () => Promise<void>;
-	afterWithRoom?: () => Promise<void>;
-};
-
-const gateScope = new AsyncLocalStorage<GateHooks>();
-
-const wrapStore = (rawStore: Store): Store =>
-	new Proxy(rawStore, {
-		get(target, prop, receiver) {
-			const value = Reflect.get(target, prop, receiver);
-			if (typeof value !== "function" || typeof prop !== "string") {
-				return value;
-			}
-			const key = prop as keyof Store;
-			return (...args: unknown[]) => {
-				const hooks = gateScope.getStore();
-				const before = hooks?.beforeStore?.[key];
-				const after = hooks?.afterStore?.[key];
-				if (before === undefined && after === undefined) {
-					return (value as (...a: unknown[]) => unknown).apply(target, args);
-				}
-				return (async () => {
-					if (before !== undefined) await before();
-					const result = await (value as (...a: unknown[]) => unknown).apply(
-						target,
-						args,
-					);
-					if (after !== undefined) await after();
-					return result;
-				})();
-			};
-		},
-	});
-
-const wrapRooms = (rawRooms: Rooms): Rooms =>
-	new Proxy(rawRooms, {
-		get(target, prop, receiver) {
-			if (prop === "withRoom") {
-				return (...args: unknown[]) => {
-					const hooks = gateScope.getStore();
-					const before = hooks?.beforeWithRoom;
-					const after = hooks?.afterWithRoom;
-					if (before === undefined && after === undefined) {
-						return (target.withRoom as (...a: unknown[]) => unknown)(...args);
-					}
-					return (async () => {
-						if (before !== undefined) await before();
-						const result = await (
-							target.withRoom as (...a: unknown[]) => Promise<unknown>
-						)(...args);
-						if (after !== undefined) await after();
-						return result;
-					})();
-				};
-			}
-			const value = Reflect.get(target, prop, receiver);
-			return typeof value === "function" ? value.bind(target) : value;
-		},
-	});
-
-type LegacyStreamSpy = {
-	connection: MachineConnection;
-	events: MachineEvent[];
-	nextJob: Promise<MachineJob>;
-};
-
-const createLegacyStreamSpy = (): LegacyStreamSpy => {
-	const events: MachineEvent[] = [];
-	const jobDeferred = Promise.withResolvers<MachineJob>();
-	let gotJob = false;
-	return {
-		events,
-		nextJob: jobDeferred.promise,
-		connection: {
-			send: (event) => {
-				events.push(event);
-				if (event.kind === "job" && !gotJob) {
-					gotJob = true;
-					jobDeferred.resolve(event.job);
-				}
-			},
-			close: () => {},
-			abort: () => {},
-		},
-	};
-};
 
 type Harness = {
 	rawStore: Store;

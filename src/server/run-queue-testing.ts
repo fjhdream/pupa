@@ -25,7 +25,7 @@ type DurableRun = Awaited<ReturnType<Store["unfinishedDurableRuns"]>>[number];
 const roomHolder = "room-holder";
 
 export function at(seconds: number) {
-	return new Date(Date.UTC(2026, 11, 22, 9, 0, seconds)).toISOString();
+	return new Date(Date.UTC(2026, 11, 22, 9) + seconds * 1000).toISOString();
 }
 
 // Times are seconds from now, which is at(0).
@@ -38,6 +38,7 @@ export interface RunState {
 	grace: number | null;
 	lease: number | null;
 	restarted?: boolean;
+	sentAt?: number;
 }
 
 // "server, was mine" is a server run that still names my machine.
@@ -229,7 +230,7 @@ export async function bringTo(
 		leaseHolder: holder,
 		status: state.status === "finished" ? "leased" : state.status,
 		leaseExpiresAt: state.lease === null ? null : at(state.lease),
-		dispatchedAt: state.dispatched ? at(-52) : null,
+		dispatchedAt: state.dispatched ? at(state.sentAt ?? -52) : null,
 		reranPending: state.rerun,
 		fullRestarts: state.restarted ? 1 : 0,
 		graceSince: state.grace === null ? null : at(-51),
