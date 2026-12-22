@@ -28,8 +28,8 @@ export interface OwnerTool {
 // What each agent reads next to its task. The programs differ in how they
 // show a tool's name, so the text names the tool and the server.
 export const ownerToolGuidance = [
-	`Your shell is sandboxed. When a command fails because it needs the network, a login, or a file outside this directory, such as git push or gh pr create, call the ${ownerToolName} tool of the ${ownerToolServer} server. It asks the owner of this computer to run that one command for you, waits for the answer, and returns the output.`,
-	"Try the command yourself first. Ask for one plain command at a time, written the way the owner should read it, with a one-sentence reason in the language of the request. Do not chain commands, and do not wrap one in a script. Only say the owner has to do something by hand when this tool has already refused.",
+	`Your shell is sandboxed. When a command fails because it needs the network, a login, or a file you may not write, such as git push, gh pr create, or a git commit that cannot write to .git, call the ${ownerToolName} tool of the ${ownerToolServer} server. It asks the owner of this computer to run that one command for you, waits for the answer, and returns the output.`,
+	"Try the command yourself first. Ask for one plain command at a time, written the way the owner should read it, with a one-sentence reason in the language of the request. Do not chain commands with && or ;, and do not wrap one in a script. Only say the owner has to do something by hand when this tool has already refused.",
 	"Work on a branch, commit, and push that branch. When the task changes code in a repository, the result the room wants is a pull request.",
 	"When the owner refuses, or has not answered yet, do not look for another way to do the same thing. Finish what you can, and name the missing command in your reply.",
 ].join("\n");
