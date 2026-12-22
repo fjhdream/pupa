@@ -53,6 +53,8 @@ interface Caller {
 
 interface Operation {
 	name: string;
+	// Otherwise it only says whether it changed the run.
+	returnsRun?: boolean;
 	base?: Partial<Scene>;
 	call(store: Store, caller: Caller): Promise<boolean | DurableRunRecord>;
 	accepts: Array<[Partial<Scene>, Partial<DurableRunRecord>]>;
@@ -202,6 +204,7 @@ const operations: Operation[] = [
 	},
 	{
 		name: "a session renews its lease",
+		returnsRun: true,
 		call: (store, { runId, epoch, connectionId }) =>
 			renew(store, {
 				runId,
@@ -225,6 +228,7 @@ const operations: Operation[] = [
 	},
 	{
 		name: "an overdue lease becomes a wait",
+		returnsRun: true,
 		base: { lease: -1 },
 		call: (store, { runId, epoch }) =>
 			renew(store, {
@@ -254,6 +258,7 @@ const operations: Operation[] = [
 	},
 	{
 		name: "an unsent wait goes back to the queue",
+		returnsRun: true,
 		base: { status: "waiting", grace: 5 },
 		call: (store, { runId, epoch }) =>
 			renew(store, {
@@ -312,6 +317,7 @@ const operations: Operation[] = [
 	},
 	{
 		name: "a person cancels a run",
+		returnsRun: true,
 		call: async (store, { runId }) =>
 			(await store.requestDurableRunCancel(runId, now)) ?? false,
 		accepts: anyStatusBut("finished").map((scene) => [
@@ -322,6 +328,7 @@ const operations: Operation[] = [
 	},
 	{
 		name: "a run settles with its result",
+		returnsRun: true,
 		call: (store, { runId, epoch }) =>
 			settle(store, {
 				runId,
@@ -339,6 +346,7 @@ const operations: Operation[] = [
 	},
 	{
 		name: "a sent run settles when its machine no longer names it",
+		returnsRun: true,
 		base: { dispatched: true },
 		call: (store, { runId, epoch, connectionId }) =>
 			settle(store, {
@@ -359,6 +367,7 @@ const operations: Operation[] = [
 	},
 	{
 		name: "a run settles once its lease is overdue",
+		returnsRun: true,
 		base: { lease: -1 },
 		call: (store, { runId, epoch }) =>
 			settle(store, { runId, epoch, ifExpired: { kind: "lease", at: now } }),
@@ -375,6 +384,7 @@ const operations: Operation[] = [
 	},
 	{
 		name: "a run that waits settles once its grace is over",
+		returnsRun: true,
 		base: { status: "waiting", grace: -1 },
 		call: (store, { runId, epoch }) =>
 			settle(store, { runId, epoch, ifExpired: { kind: "grace", at: now } }),
@@ -392,6 +402,7 @@ const operations: Operation[] = [
 	},
 	{
 		name: "a settling run settles once its grace or its lease is over",
+		returnsRun: true,
 		base: { status: "settling", grace: -1 },
 		call: (store, { runId, epoch }) =>
 			settle(store, { runId, epoch, ifExpired: { kind: "settling", at: now } }),
@@ -496,7 +507,7 @@ test("a run changes only for a caller whose lease, session and moment are right"
 	const { store } = world;
 
 	async function check(
-		{ base, call }: Operation,
+		{ base, call, returnsRun = false }: Operation,
 		differs: Partial<Scene>,
 		changes?: Partial<DurableRunRecord>,
 	) {
@@ -516,7 +527,7 @@ test("a run changes only for a caller whose lease, session and moment are right"
 			},
 			{
 				differs,
-				result: changes !== undefined && (result === true || after),
+				result: changes !== undefined && (returnsRun ? after : true),
 				run: after,
 				twin,
 			},

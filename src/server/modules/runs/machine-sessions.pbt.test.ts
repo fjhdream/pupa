@@ -248,8 +248,10 @@ test("PBT: a machine's session, grace and requests change only for that machine 
 				const [ana, bo] = [await insertOwner(store), await insertOwner(store)];
 				const machines = await insertMachines([ana, ana, bo]);
 				const sessions = [newId.machineConnection(), newId.machineConnection()];
-				function visible() {
-					return machines.filter(({ revoked }) => !revoked);
+				function visibleTo(owner: UserId) {
+					return machines.filter(
+						({ revoked, ownerId }) => !revoked && ownerId === owner,
+					);
 				}
 				for (const [second, step] of steps.entries()) {
 					const box = machines[step.machine];
@@ -264,20 +266,17 @@ test("PBT: a machine's session, grace and requests change only for that machine 
 						second,
 					);
 					assert.deepEqual(answer, expected, step.kind);
-					assert.deepEqual(
-						[
-							...(await store.machineStatesOf(ana)),
-							...(await store.machineStatesOf(bo)),
-						],
-						visible().map(({ revoked, ...state }) => state),
-					);
+					for (const owner of [ana, bo]) {
+						assert.deepEqual(
+							await store.machineStatesOf(owner),
+							visibleTo(owner).map(({ revoked, ...state }) => state),
+						);
+					}
 				}
 				for (const owner of [ana, bo]) {
 					assert.deepEqual(
 						(await store.machinesOf(owner)).map(({ id }) => id),
-						visible()
-							.filter(({ ownerId }) => ownerId === owner)
-							.map(({ id }) => id),
+						visibleTo(owner).map(({ id }) => id),
 					);
 				}
 				const seen = await store.machineLastSeen();

@@ -282,6 +282,7 @@ const starts: AgentPlan[][] = [
 		agent({ status: "leased", lease: 0 }),
 		agent({ status: "leased", lease: -1 }),
 	],
+	[agent({ status: "leased", lease: 0 }, { agents: 2 })],
 	[
 		agent({ status: "waiting", started: true, grace: 0 }),
 		agent({ status: "waiting", started: true, grace: -1 }),
@@ -312,13 +313,10 @@ async function checkLists({ store, mine }: World, queue: Queue, limit: number) {
 		({ status, lease }) => status === "leased" && lease !== null && lease <= 0,
 	);
 	const listedLeases = await store.expiredLeasedRuns(at(0), limit);
-	checkOverdue(idsOf(listedLeases), idsOf(lateLeases));
-	assert.deepEqual(
-		listedLeases.map(({ leaseExpiresAt }) => leaseExpiresAt),
-		earliest(
-			lateLeases.map(({ lease }) => lease ?? 0),
-			limit,
-		),
+	checkOverdue(
+		listedLeases.map(({ id, leaseExpiresAt }) => [id, leaseExpiresAt]),
+		new Map(lateLeases.map(({ id, lease }) => [id, at(lease ?? 0)])),
+		limit,
 	);
 	const lateWaits = open.filter(
 		({ status, grace }) =>
@@ -327,26 +325,28 @@ async function checkLists({ store, mine }: World, queue: Queue, limit: number) {
 			grace <= 0,
 	);
 	const listedWaits = await store.expiredWaitingRuns(at(0), limit);
-	checkOverdue(idsOf(listedWaits), idsOf(lateWaits));
-	assert.deepEqual(
-		listedWaits.map(({ graceDeadline }) => graceDeadline),
-		earliest(
-			lateWaits.map(({ grace }) => grace ?? 0),
-			limit,
-		),
+	checkOverdue(
+		listedWaits.map(({ id, graceDeadline }) => [id, graceDeadline]),
+		new Map(lateWaits.map(({ id, grace }) => [id, at(grace ?? 0)])),
+		limit,
 	);
 }
 
-function earliest(seconds: number[], limit: number) {
-	return seconds
-		.sort((a, b) => a - b)
-		.slice(0, limit)
-		.map(at);
-}
-
 // Runs that were due at the same moment may come in any order.
-function checkOverdue(listed: RunId[], overdue: RunId[]) {
-	assert.ok(new Set(listed).isSubsetOf(new Set(overdue)));
+function checkOverdue(
+	listed: Array<[RunId, string | null]>,
+	due: Map<RunId, string>,
+	limit: number,
+) {
+	assert.equal(new Map(listed).size, listed.length, "A run is listed twice.");
+	assert.deepEqual(
+		listed,
+		listed.map(([id]) => [id, due.get(id)]),
+	);
+	assert.deepEqual(
+		listed.map(([, moment]) => moment),
+		[...due.values()].sort().slice(0, limit),
+	);
 }
 
 test("PBT: the run lists and claims follow each agent's queue, oldest first", async (t) => {
