@@ -2211,7 +2211,7 @@ test("P18: long text stays within its limit, keeps its start and says what it lo
 
 test("sensitive names are recognized in every spelling, and similar names are not", () => {
 	const names =
-		"authorization|proxy authorization|cookie|set cookie|x api key|password|passwd|pwd|secret|client secret|access token|refresh token|id token|api key|setup code|entry key|database url|aws secret access key|private key|connection string|credentials|db password";
+		"authorization|proxy authorization|cookie|set cookie|x api key|password|passwd|pwd|secret|client secret|access token|refresh token|id token|api key|setup code|entry key|database url|aws secret access key|private key|connection string|credentials|db password|alphas token|session state token|max tokens api key";
 	const spellings = names
 		.split("|")
 		.flatMap((name) => [
@@ -2221,7 +2221,7 @@ test("sensitive names are recognized in every spelling, and similar names are no
 			name.replace(/ (.)/g, (_, letter: string) => letter.toUpperCase()),
 		]);
 	const similar =
-		"tokenCount maxTokens hasToken sessionState secretary passport keyboard cookies author idea";
+		"tokenCount maxTokens hasToken has_token sessionState session-expired secretsCount tokenRejected secretary passport keyboard cookies author idea";
 	for (const [keys, shown] of [
 		[spellings, "[REDACTED]"],
 		[similar.split(" "), "kept"],
@@ -2666,5 +2666,193 @@ test("P22: an encoded secret goes whole, and encoded harmless text stays", () =>
 			},
 		),
 		pbtOptions("diagnostics/redact/p22-encoded-secrets", { runs: 1000 }),
+	);
+});
+
+const labelArb = fc.oneof(
+	fc.constantFrom("a", "7", "mac-mini", "x".repeat(63)),
+	joined(runArb("az09-", 0), fc.constantFrom("a", "9")).map((text) =>
+		text.replace(/^-+(?=.)/, "z"),
+	),
+);
+const groupArb = runArb("09af", 1, 4);
+const mappedArb = fc.constantFrom(
+	"::ffff:",
+	"::FFFF:",
+	"0:0:0:0:0:ffff:",
+	"0000:0000:0000:0000:0000:ffff:",
+);
+const addressArb = fc.oneof(
+	// 100.64.0.0/10, alone or mapped to IPv6.
+	fc
+		.record({
+			prefix: fc.oneof(fc.constant(""), mappedArb),
+			first: fc.constantFrom(100, 100, 100, 10, 101),
+			second: fc.oneof(
+				fc.constantFrom(63, 64, 127, 128),
+				fc.integer({ min: 64, max: 127 }),
+				fc.nat({ max: 255 }),
+			),
+			rest: fc.tuple(
+				fc.oneof(fc.constantFrom(255, 256), fc.nat({ max: 280 })),
+				fc.oneof(fc.constantFrom(255, 256), fc.nat({ max: 280 })),
+			),
+		})
+		.map(({ prefix, first, second, rest }) => ({
+			text: `${prefix}${first}.${second}.${rest.join(".")}`,
+			isTailnet:
+				first === 100 &&
+				second >= 64 &&
+				second <= 127 &&
+				rest.every((octet) => octet <= 255),
+		})),
+	// The same range in hexadecimal is 6440 to 647f.
+	fc
+		.record({
+			prefix: mappedArb,
+			high: fc.oneof(
+				fc.constantFrom(0x643f, 0x6440, 0x647f, 0x6480, 0xc0a8),
+				fc.integer({ min: 0x6440, max: 0x647f }),
+			),
+			low: groupArb,
+		})
+		.map(({ prefix, high, low }) => ({
+			text: `${prefix}${high.toString(16)}:${low}`,
+			isTailnet: high >= 0x6440 && high <= 0x647f,
+		})),
+	fc
+		.record({
+			prefix: fc.constantFrom("fd7a:115c:a1e0:", "FD7A:115C:A1E0:"),
+			groups: fc.array(groupArb, { minLength: 5, maxLength: 5 }),
+			skipped: fc.integer({ min: 0, max: 5 }),
+		})
+		.map(({ prefix, groups, skipped }) => ({
+			text: prefix + (skipped > 0 ? ":" : "") + groups.slice(skipped).join(":"),
+			isTailnet: true,
+		})),
+	fc
+		.tuple(
+			fc.array(labelArb, { minLength: 1, maxLength: 3 }),
+			fc.constantFrom(".ts.net", ".TS.NET", ".ts.net."),
+		)
+		.map(([labels, end]) => ({
+			text: labels.join(".") + end,
+			isTailnet: true,
+		})),
+	fc
+		.constantFrom(
+			"fd7b:115c:a1e0::1",
+			"fd7a:115c:a1e1::1",
+			"fe80::ffff:1",
+			// "::" can stand in an address only once.
+			"fd7a:115c:a1e0::1::2",
+			"ts.net",
+			"a.ts.network",
+			"a.ts.net-kept",
+			"a.hosts.net",
+			"100.64.1",
+			"100.64.1.1.5",
+			"1100.64.1.1",
+		)
+		.map((text) => ({ text, isTailnet: false })),
+);
+
+// An IPv4 address before a full stop still shows, and so does a whole IPv6
+// address before a colon. Those are known leaks, so no line here ends that way.
+test("P23: strict mode hides every tailnet address and no other", () => {
+	fc.assert(
+		fc.property(
+			addressArb,
+			fc.constantFrom("", "to ", "[", "https://", "id="),
+			fc.constantFrom("", " kept", "]:443", "/kept", ", kept"),
+			fc.boolean(),
+			({ text, isTailnet }, before, after, isPercentEncoded) => {
+				const address = isPercentEncoded ? text.replaceAll(":", "%3A") : text;
+				const line = before + address + after;
+				assert.equal(
+					scrubText(line),
+					isTailnet ? `${before}<tailnet-redacted>${after}` : line,
+				);
+				assert.equal(scrubText(line, { identityMode: "internal-team" }), line);
+			},
+		),
+		pbtOptions("diagnostics/redact/p23-tailnet-addresses", { runs: 3000 }),
+	);
+});
+
+test("identity names are recognized in every spelling, and similar names are not", () => {
+	const tailnet =
+		"stableId tailscaleStableId tailscale_stable_id tailnetDomain tailnet-name customDerpName peerDnsName peer_host_name derpHost";
+	const people = "username userName user_name displayName";
+	const similar =
+		"unstableId stableIds tailnet derpHosts derpRegion peerName myDerpHost name userId userNames";
+	const shown = "[REDACTED_IDENTITY]";
+	const internal = { identityMode: "internal-team" } as const;
+	for (const key of `${tailnet} ${people}`.split(" ")) {
+		assert.deepEqual(redactValue({ [key]: "ada" }), { [key]: shown });
+		assert.deepEqual(redactValue({ [key]: "ada" }, internal), { [key]: "ada" });
+	}
+	for (const key of similar.split(" ")) {
+		assert.deepEqual(redactValue({ [key]: "ada" }), { [key]: "ada" });
+	}
+	for (const [names, value] of [
+		[tailnet, "[REDACTED]"],
+		[similar, "ada"],
+	] as const) {
+		for (const key of names.split(" ")) {
+			const text = `{"${key}":"ada"}`;
+			assert.equal(scrubText(text), `{"${key}":"${value}"}`);
+			assert.equal(scrubText(text, internal), text);
+		}
+	}
+});
+
+test("P25: home folders and mail addresses lose the name and nothing else", () => {
+	const homeArb = fc
+		.tuple(
+			fc.constantFrom("/Users/", "/home/", "C:\\Users\\", "d:\\\\Users\\\\"),
+			runArb("aZ09.-_", 1),
+			fc.constantFrom(
+				"",
+				...Array.from("/\\ \"'<>:,;)", (end) => `${end}kept`),
+			),
+		)
+		.filter(([root, , end]) => !end.startsWith(root[0] === "/" ? "\\" : "/"))
+		.map(([root, user, end]) => [root + user + end, `${root}<redacted>${end}`]);
+	const mailArb = fc
+		.tuple(
+			runArb("aZ09.-_+", 1),
+			fc.constantFrom("@corp.example", "@a-b.example.org"),
+			fc.constantFrom("", " kept", ">", ",kept", ":22", "."),
+		)
+		.map(([user, domain, end]) => [
+			user + domain + end,
+			`<email-redacted>${domain}${end}`,
+		]);
+	const harmlessArb = fc
+		.constantFrom(
+			"/users/ada",
+			"/homes/ada",
+			"/Users/",
+			"C:\\Windows\\ada",
+			"@types/node",
+			"react@18.3.1",
+			"ada@host",
+			"a@b.c",
+		)
+		.map((text) => [text, text]);
+	fc.assert(
+		fc.property(
+			fc.oneof(homeArb, mailArb, harmlessArb),
+			fc.constantFrom("", "at ", "(", "file="),
+			fc.constantFrom("strict" as const, "internal-team" as const),
+			([text, shown], before, identityMode) => {
+				assert.equal(
+					scrubText(before + text, { identityMode }),
+					before + shown,
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p25-homes-and-mail", { runs: 1500 }),
 	);
 });
