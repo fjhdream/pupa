@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { RunStep } from "../../../packages/contract/src/events.ts";
 import { imageSentences } from "../../../packages/contract/src/images.ts";
 import { defaultAntigravityPermissions } from "../../../packages/contract/src/permissions.ts";
 import type { RunRequest } from "../runner.ts";
@@ -249,6 +257,88 @@ test("a tool error is not ok, an error result uses the error, and an empty succe
 	);
 });
 
+function ownerToolFolderIn(args: readonly string[]) {
+	const folder = args[args.indexOf("--add-dir") + 1];
+	assert.ok(args.includes("--add-dir") && folder !== undefined);
+	const agents = join(folder, ".agents");
+	function read(name: string) {
+		return JSON.parse(readFileSync(join(agents, name), "utf8"));
+	}
+	return { folder, agents, read };
+}
+
+const ownerTool = { url: "http://127.0.0.1:4871/run-1" };
+
+test("the owner tool reaches a run through a folder that is gone afterwards", async () => {
+	function toolStep(index: number, name: string, error?: string) {
+		return JSON.stringify({
+			event: "step_update",
+			step_update: {
+				step_index: index,
+				state: error === undefined ? "DONE" : "ERROR",
+				step_type: "tool",
+				tool_name: name,
+				tool_info: { name, parameters: {}, error },
+			},
+		});
+	}
+	const folders: string[] = [];
+	function run(...lines: string[]): CommandRun {
+		return async ({ args, onLine }) => {
+			const { folder, agents, read } = ownerToolFolderIn(args);
+			folders.push(folder);
+			assert.ok(args.includes("--sandbox"));
+			assert.equal(args.includes("--settings"), false);
+			assert.equal(args.includes("--dangerously-skip-permissions"), false);
+			const { pupa, ...others } = read("mcp_config.json").mcpServers;
+			assert.deepEqual(others, {});
+			assert.equal(pupa.serverUrl, ownerTool.url);
+			// The owner has ten minutes, and the command still has to run.
+			assert.ok(pupa.timeoutSeconds > 10 * 60);
+			const [gate, ...more] = read("hooks.json").pupa.PreToolUse;
+			assert.deepEqual(more, []);
+			assert.equal(gate.matcher, "mcp_pupa_run_as_owner");
+			assert.deepEqual(
+				JSON.parse(
+					execSync(gate.hooks[0].command, { cwd: agents, encoding: "utf8" }),
+				),
+				{ decision: "auto_approve" },
+			);
+			for (const line of lines) {
+				onLine(line);
+			}
+			return { code: 0, stderr: "" };
+		};
+	}
+	const steps: unknown[] = [];
+	const reply = await createAntigravityRunner({
+		run: run(
+			toolStep(1, "run_command"),
+			toolStep(2, "mcp_pupa_run_as_owner"),
+			toolStep(3, "mcp_pupa_run_as_owner", "refused"),
+			success("Pushed."),
+		),
+	})(request(undefined, { ownerTool }), (step) => steps.push(step));
+	assert.deepEqual(reply, { reply: "Pushed." });
+	assert.deepEqual(steps, [
+		{
+			kind: "tool",
+			callId: "antigravity-1",
+			tool: "run_command",
+			summary: "{}",
+		},
+		{ kind: "tool-result", callId: "antigravity-1", ok: true },
+	]);
+	await assert.rejects(
+		createAntigravityRunner({ run: run() })(
+			request(undefined, { ownerTool }),
+			() => {},
+		),
+	);
+	assert.equal(folders.length, 2);
+	assert.deepEqual(folders.filter(existsSync), []);
+});
+
 const scriptedAcp = (
 	thoughtOptions: readonly string[],
 	replyText = "ACP reply.",
@@ -380,6 +470,98 @@ test("Antigravity runs multimodal requests via ACP and configures model, thought
 		assert.deepEqual(
 			promptBlocks?.map((b) => b.type),
 			["text", "image", "audio"],
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("over ACP only the owner tool is allowed, and it leaves no steps", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-agy-owner-"));
+	function call(toolCallId: string, ServerName: string, ToolName: string) {
+		return {
+			toolCallId,
+			name: "call_mcp_tool",
+			title: `MCP Tool ${ToolName}`,
+			rawInput: { ServerName, ToolName, Arguments: { command: "git push" } },
+		};
+	}
+	const description = {
+		toolCallId: "read",
+		name: "read_file",
+		title: "File ../.gemini/antigravity-cli/mcp/pupa/run_as_owner.json",
+	};
+	const calls = [
+		call("owner", "pupa", "run_as_owner"),
+		call("server", "other", "run_as_owner"),
+		call("tool", "pupa", "delete_all"),
+	];
+	try {
+		const png = join(dir, "shot.png");
+		writeFileSync(png, Buffer.from([1, 2, 3]));
+		const acp = scriptedAcp([]);
+		let offered: unknown;
+		const steps: RunStep[] = [];
+		await createAntigravityRunner({
+			acpSpawn: (options) => {
+				offered = ownerToolFolderIn(options.args).read("mcp_config.json")
+					.mcpServers.pupa.serverUrl;
+				const transport = acp.acpSpawn(options);
+				let deliver: (message: unknown) => void = () => {};
+				return {
+					...transport,
+					onMessage: (handler) => {
+						deliver = handler;
+						transport.onMessage(handler);
+					},
+					send: (message) => {
+						if (message.method === "session/prompt") {
+							for (const toolCall of [description, ...calls]) {
+								const update = { sessionUpdate: "tool_call", ...toolCall };
+								deliver({ method: "session/update", params: { update } });
+							}
+							for (const toolCall of calls) {
+								deliver({
+									id: toolCall.toolCallId,
+									method: "session/request_permission",
+									params: {
+										toolCall,
+										options: [
+											{ optionId: "allow", kind: "allow_once" },
+											{ optionId: "deny", kind: "reject_once" },
+										],
+									},
+								});
+							}
+						}
+						transport.send(message);
+					},
+				};
+			},
+		})(
+			request(undefined, {
+				ownerTool,
+				images: [{ path: png, mediaType: "image/png", name: "shot.png" }],
+			}),
+			(step) => steps.push(step),
+		);
+		assert.equal(offered, ownerTool.url);
+		const answers = acp.seen.messages.filter((m) => m.result !== undefined);
+		assert.deepEqual(
+			answers.map(({ id, result }) => [
+				id,
+				(result as { outcome: { optionId: string } }).outcome.optionId,
+			]),
+			[
+				["owner", "allow"],
+				["server", "deny"],
+				["tool", "deny"],
+			],
+		);
+		const shown = steps.map((step) => step.kind !== "note" && step.callId);
+		assert.deepEqual(
+			["read", "owner", "tool"].filter((id) => shown.includes(id)),
+			["tool"],
 		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

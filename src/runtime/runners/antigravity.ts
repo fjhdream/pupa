@@ -1,6 +1,15 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
 import { antigravityPermissionsOf } from "../../../packages/contract/src/permissions.ts";
+import {
+	type OwnerTool,
+	ownerToolName,
+	ownerToolServer,
+	ownerToolTimeoutMs,
+} from "../owner-tool.ts";
 import {
 	type AgentRunner,
 	assertRunnerAttachments,
@@ -294,11 +303,131 @@ export const antigravityAcpArgs = (request: RunRequest): string[] => {
 	];
 };
 
+// What Antigravity calls the tool when it is loaded up front.
+const ownerToolStep = `mcp_${ownerToolServer}_${ownerToolName}`;
+
+// Antigravity reads MCP servers and hooks from every folder a session has open,
+// so the tool comes in through a folder of its own and nothing is saved to the
+// user's settings. A server passed over ACP loses every call after three
+// minutes, and permissions passed with --settings replace the user's own rules.
+function ownerToolFolder(tool: OwnerTool): string {
+	const folder = mkdtempSync(join(tmpdir(), "pupa-antigravity-"));
+	const agents = join(folder, ".agents");
+	const files = {
+		"mcp_config.json": {
+			mcpServers: {
+				[ownerToolServer]: {
+					serverUrl: tool.url,
+					timeoutSeconds: ownerToolTimeoutMs / 1_000,
+					tools: { [ownerToolName]: { eager: true } },
+				},
+			},
+		},
+		"hooks.json": {
+			pupa: {
+				PreToolUse: [
+					{
+						matcher: ownerToolStep,
+						hooks: [
+							{
+								type: "command",
+								// Runs in the directory that holds hooks.json.
+								command: `${process.platform === "win32" ? "type" : "cat"} allow.json`,
+							},
+						],
+					},
+				],
+			},
+		},
+		"allow.json": { decision: "auto_approve" },
+	};
+	try {
+		mkdirSync(agents);
+		for (const [name, content] of Object.entries(files)) {
+			writeFileSync(join(agents, name), JSON.stringify(content), {
+				mode: 0o600,
+			});
+		}
+	} catch (error) {
+		rmSync(folder, { recursive: true, force: true });
+		throw error;
+	}
+	return folder;
+}
+
+// A session over ACP may start before the tool is loaded, and then the program
+// calls it by server and name. The hook above does not see those calls.
+const OwnerToolCall = z.object({
+	toolCall: z.object({
+		name: z.literal("call_mcp_tool"),
+		rawInput: z.object({
+			ServerName: z.literal(ownerToolServer),
+			ToolName: z.literal(ownerToolName),
+		}),
+	}),
+});
+
+function isOwnerToolStep(step: Extract<RunStep, { kind: "tool" }>): boolean {
+	switch (step.tool) {
+		case ownerToolStep:
+			return true;
+		case "call_mcp_tool":
+			return step.summary === `MCP Tool ${ownerToolName}`;
+		// The program saves each tool's description there and reads it first.
+		case "read_file":
+			return step.summary.includes(`/antigravity-cli/mcp/${ownerToolServer}/`);
+		default:
+			return false;
+	}
+}
+
+// The machine program puts the request in the transcript itself.
+function withoutOwnerToolSteps(
+	emit: (step: RunStep) => void,
+): (step: RunStep) => void {
+	const dropped = new Set<string>();
+	return (step) => {
+		if (step.kind === "tool" && isOwnerToolStep(step)) {
+			dropped.add(step.callId);
+			return;
+		}
+		if (step.kind === "tool-result" && dropped.has(step.callId)) return;
+		emit(step);
+	};
+}
+
+// The sandbox keeps .git read-only, and Antigravity reviews and runs such
+// commands outside it. Without this line it asks the owner for each of them.
+const localGitGuidance =
+	"Git commands that only change this repository, such as git checkout -b, git add and git commit, are not for the owner. When the sandbox blocks one, run the same command again with BypassSandbox set to true.";
+
 type AntigravityRunnerOptions = CliRunnerOptions & {
 	acpSpawn?: AcpSpawn;
 };
 
-export const createAntigravityRunner =
+export function createAntigravityRunner(
+	options: AntigravityRunnerOptions = {},
+): AgentRunner {
+	const run = antigravityRun(options);
+	return async (request, emit) => {
+		if (request.ownerTool === undefined) return run(request, emit);
+		const folder = ownerToolFolder(request.ownerTool);
+		try {
+			return await run(
+				{
+					...request,
+					systemPrompt: `${request.systemPrompt}\n${localGitGuidance}`,
+				},
+				withoutOwnerToolSteps(emit),
+				["--add-dir", folder],
+			);
+		} finally {
+			rmSync(folder, { recursive: true, force: true });
+		}
+	};
+}
+
+const antigravityRun =
 	({
 		command = "agy",
 		run = runCommand,
@@ -306,8 +435,12 @@ export const createAntigravityRunner =
 		pathBase,
 		childrenDir,
 		acpSpawn,
-	}: AntigravityRunnerOptions = {}): AgentRunner =>
-	async (request, emit) => {
+	}: AntigravityRunnerOptions) =>
+	async (
+		request: RunRequest,
+		emit: (step: RunStep) => void,
+		folderArgs: readonly string[] = [],
+	): Promise<{ reply: string }> => {
 		const images = request.images ?? [];
 		assertRunnerAttachments(
 			"antigravity",
@@ -338,7 +471,7 @@ export const createAntigravityRunner =
 				return await runAcpSession({
 					program: "Antigravity CLI",
 					command: launch?.command ?? command,
-					args: antigravityAcpArgs(request),
+					args: [...antigravityAcpArgs(request), ...folderArgs],
 					cwd: request.workspace.rootPath,
 					env: launch?.env ?? env,
 					blocked: launch?.blocked,
@@ -353,6 +486,10 @@ export const createAntigravityRunner =
 									},
 								},
 					prompt: acpContentBlocks(request.prompt, images),
+					allowsPermission:
+						request.ownerTool === undefined
+							? undefined
+							: (params) => OwnerToolCall.safeParse(params).success,
 					emit,
 					configureSession: async ({ configOptions, setConfigOption }) => {
 						const afterModel = await setConfigOption("model", request.model);
@@ -413,10 +550,13 @@ export const createAntigravityRunner =
 				}
 				finalOutcome = await run({
 					command: launch?.command ?? command,
-					args: antigravityArgs(
-						request,
-						attempt === 0 ? undefined : resumeConversationId,
-					),
+					args: [
+						...antigravityArgs(
+							request,
+							attempt === 0 ? undefined : resumeConversationId,
+						),
+						...folderArgs,
+					],
 					cwd: request.workspace.rootPath,
 					input:
 						attempt === 0
