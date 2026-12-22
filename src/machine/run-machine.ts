@@ -78,6 +78,7 @@ import {
 	type MachineTransport,
 	MachineTransportNetworkError,
 } from "./transport.ts";
+import { unpushedWork } from "./unpushed-work.ts";
 import {
 	classifyMachineSyncError,
 	type DeclaredMount,
@@ -1121,6 +1122,13 @@ export const runMachine = async ({
 								});
 								runResult = { ...runResult, syncError: detail.slice(0, 400) };
 							}
+						}
+						const unpushed = await unpushedWork(
+							executionWs.rootPath,
+							jobSignal,
+						);
+						if (unpushed !== undefined) {
+							runResult = { ...runResult, unpushed };
 						}
 					}
 					return runResult;
