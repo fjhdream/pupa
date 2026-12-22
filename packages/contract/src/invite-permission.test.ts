@@ -55,6 +55,8 @@ test("keeps a plain member from inviting", () => {
 	const carol = person(false);
 	const state = room(seat(person(false), "owner"), seat(carol, "member"));
 	assert.deepEqual(invitePermission(state, carol), { kind: "owner-only" });
+	const stranger = person(false);
+	assert.deepEqual(invitePermission(state, stranger), { kind: "owner-only" });
 });
 
 test("leaves inviting to those who may run server agents once an agent runs on the server", () => {

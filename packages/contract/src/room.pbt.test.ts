@@ -773,12 +773,12 @@ test("Property: nextBatch is monotonic within a job, resets to 0 on reran=true, 
 	);
 });
 
-test("Property: once a run reaches finished, subsequent progress/waiting/recovering/resumed/finished events do not corrupt its terminal outcome", () => {
+test("Property: once a run reaches finished, subsequent started/progress/waiting/recovering/resumed/finished events do not corrupt its terminal outcome", () => {
 	fc.assert(
 		fc.property(
 			fc.boolean(),
 			outcomeArb,
-			fc.array(runStepEventsFor(fc.constant(targetRun), false, true), {
+			fc.array(runStepEventsFor(fc.constant(targetRun), true, true), {
 				minLength: 1,
 				maxLength: 10,
 			}),

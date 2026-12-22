@@ -13,6 +13,7 @@ import {
 	reduceRoom,
 	runsReadBy,
 } from "./room.ts";
+import { workspaceSyncFailurePrefix } from "./workspaces.ts";
 
 const deliveryId = newId.delivery();
 const owner = {
@@ -273,6 +274,201 @@ test("a run reads other agents that were still going when it started", () => {
 	const late = doneBefore.runs.get(asker);
 	assert.ok(late);
 	assert.deepEqual(runsReadBy(doneBefore, late), []);
+});
+
+test("a run reads only other agents' runs that had started and had not ended", () => {
+	const before = "2026-11-24T11:59:59.000Z";
+	const noon = "2026-11-24T12:00:00.000Z";
+	const after = "2026-11-24T12:00:01.000Z";
+	const asker = newId.run();
+	const runId = newId.run();
+	const other = { ...agent, id: newId.member(), handle: Handle.parse("alice") };
+
+	interface Step {
+		at: string;
+		body: EventBody;
+	}
+	function startedAt(at: string): Step {
+		return { at, body: { kind: "run.started", runId } };
+	}
+	function endedAt(at: string): Step {
+		return {
+			at,
+			body: { kind: "run.finished", runId, outcome: { kind: "cancelled" } },
+		};
+	}
+	const waiting: Step = {
+		at: noon,
+		body: { kind: "run.waiting", runId, since: noon, deadline: after },
+	};
+	const recovering: Step = {
+		at: noon,
+		body: { kind: "run.recovering", runId },
+	};
+	const askerStarts: Step = {
+		at: noon,
+		body: { kind: "run.started", runId: asker },
+	};
+	// What the asker reads when the other run goes through these steps.
+	function read(agentId: typeof agent.id, steps: Step[]) {
+		const queued = [
+			{ id: asker, agentId: agent.id, triggerMessageId: triggerId },
+			{ id: runId, agentId, triggerMessageId: triggerId },
+		].map((run): Step => ({ at: before, body: { kind: "run.queued", run } }));
+		const state = fold(
+			[...queued, ...steps].map(({ at, body }, index) => ({
+				deliveryId,
+				seq: index + 1,
+				at,
+				...body,
+			})),
+		);
+		const run = state.runs.get(asker);
+		assert.ok(run);
+		return runsReadBy(state, run).map(({ id }) => id);
+	}
+
+	const begun = startedAt(before);
+	for (const [seen, steps] of Object.entries({
+		"started earlier": [begun, askerStarts],
+		"started at the same instant": [startedAt(noon), askerStarts],
+		"ended later": [begun, askerStarts, endedAt(after)],
+		"waiting for its machine": [begun, waiting, askerStarts],
+		recovering: [begun, recovering, askerStarts],
+	})) {
+		assert.deepEqual(read(other.id, steps), [runId], seen);
+	}
+	for (const [unseen, steps] of Object.entries({
+		"still queued": [askerStarts],
+		"started later": [askerStarts, startedAt(after)],
+		"ended at the same instant": [begun, endedAt(noon), askerStarts],
+		"waiting, but never ran": [waiting, askerStarts],
+		"recovering, but never ran": [recovering, askerStarts],
+		"the asker has not started": [begun],
+	})) {
+		assert.deepEqual(read(other.id, steps), [], unseen);
+	}
+	assert.deepEqual(read(agent.id, [begun, askerStarts]), [], "its own agent");
+});
+
+test("a resumed run says how long it was away and keeps its first start time", () => {
+	function resumed(interruptedMs: number, reran: boolean, hadStarted = true) {
+		return fold(
+			timeline([
+				{ kind: "member.joined", member: agent },
+				{
+					kind: "run.queued",
+					run: { id: runId, agentId: agent.id, triggerMessageId: triggerId },
+				},
+				hadStarted
+					? { kind: "run.started", runId }
+					: { kind: "run.recovering", runId },
+				{ kind: "run.recovering", runId },
+				{ kind: "run.resumed", runId, interruptedMs, reran },
+			]),
+		).runs.get(runId);
+	}
+	function noteOf(interruptedMs: number, reran: boolean) {
+		const step = resumed(interruptedMs, reran)?.steps.at(-1);
+		assert.ok(step?.kind === "note");
+		return step.text;
+	}
+	function at(second: number) {
+		return new Date(Date.UTC(2026, 10, 24, 0, 0, second)).toISOString();
+	}
+	assert.match(noteOf(12_400, false), /(?<!\d)12 秒.*已恢复/);
+	assert.match(noteOf(12_400, true), /(?<!\d)12 秒.*从头重新运行/);
+	assert.match(noteOf(20, false), /(?<!\d)1 秒/);
+	assert.deepEqual(resumed(1000, false)?.status, {
+		kind: "running",
+		startedAt: at(2),
+		resumedAt: at(4),
+	});
+	assert.deepEqual(resumed(1000, false, false)?.status, {
+		kind: "running",
+		startedAt: at(4),
+		resumedAt: at(4),
+	});
+});
+
+test("news about a check or a workspace the room does not know adds nothing", () => {
+	const state = fold(conversation);
+	function next(body: EventBody, from = state) {
+		return reduceRoom(from, {
+			deliveryId,
+			seq: from.lastSeq + 1,
+			at: "2026-11-24T00:01:00.000Z",
+			...body,
+		});
+	}
+	const ran = next({
+		kind: "check.ran",
+		checkId: newId.check(),
+		runId,
+		outcome: { status: "passed", exitCode: 0, excerpt: "", durationMs: 1 },
+	});
+	assert.equal(ran.checks.size, 0);
+
+	const workspaceId = newId.workspace();
+	const update = {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agent.id,
+		syncMode: "auto",
+	} as const;
+	assert.equal(next(update).workspaces.size, 0);
+	const known = next({ ...update, backing: { kind: "remote-desk" } });
+	assert.deepEqual(known.workspaces.get(workspaceId), {
+		id: workspaceId,
+		memberId: agent.id,
+		backing: { kind: "remote-desk" },
+		syncMode: "auto",
+		remoteRevision: 0,
+		lastSyncedAt: null,
+		lastSyncError: null,
+	});
+	const failed = next({ ...update, lastSyncError: "磁盘已满" }, known);
+	const unsynced = next({ ...update, lastSyncedAt: null }, failed);
+	assert.equal(unsynced.workspaces.get(workspaceId)?.lastSyncError, "磁盘已满");
+});
+
+test("a failed workspace sync marks the agent's workspace, if it has one", () => {
+	function finish(from: RoomState) {
+		return reduceRoom(from, {
+			deliveryId,
+			seq: from.lastSeq + 1,
+			at: "2026-11-24T00:01:00.000Z",
+			kind: "run.finished",
+			runId,
+			outcome: {
+				kind: "failed",
+				failure: {
+					reason: "agent",
+					detail: `${workspaceSyncFailurePrefix}磁盘已满\n`,
+				},
+			},
+		});
+	}
+	const running = fold(conversation.slice(0, 5));
+	const without = finish(running);
+	assert.equal(without.runs.get(runId)?.status.kind, "finished");
+	assert.equal(without.workspaces.size, 0);
+
+	const workspaceId = newId.workspace();
+	const having = reduceRoom(running, {
+		deliveryId,
+		seq: running.lastSeq + 1,
+		at: "2026-11-24T00:00:30.000Z",
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agent.id,
+		backing: { kind: "remote-desk" },
+		syncMode: "auto",
+	});
+	assert.equal(
+		finish(having).workspaces.get(workspaceId)?.lastSyncError,
+		`${workspaceSyncFailurePrefix}磁盘已满`,
+	);
 });
 
 test("edition lifecycle supports zero-file review, direct finalization, post-final chat, reopening, and versioned editions", () => {
@@ -834,4 +1030,61 @@ test("editionContributors derives strictly factual attribution across all versio
 	);
 	assert.equal(editionContributors(withEd2).finalizedBy, owner.id);
 	assert.equal(editionContributors(withEd2, ed1.seq).finalizedBy, reviewer.id);
+});
+
+test("an edition credits an agent run only once its reply is in", () => {
+	const late = newId.run();
+	const replyId = newId.message();
+	const events = timeline([
+		{ kind: "member.joined", member: agent },
+		{
+			kind: "member.joined",
+			member: {
+				...owner,
+				id: newId.member(),
+				userId: newId.user(),
+				handle: Handle.parse("bo"),
+				role: "member",
+			},
+		},
+		{ kind: "member.joined", member: owner },
+		{
+			kind: "run.queued",
+			run: { id: runId, agentId: agent.id, triggerMessageId: triggerId },
+		},
+		{ kind: "run.started", runId },
+		{
+			kind: "message.posted",
+			message: { id: replyId, authorId: agent.id, body: "Done", mentions: [] },
+		},
+		{
+			kind: "run.finished",
+			runId,
+			outcome: { kind: "succeeded", replyMessageId: replyId },
+		},
+		{
+			kind: "run.queued",
+			run: { id: late, agentId: agent.id, triggerMessageId: triggerId },
+		},
+		{
+			kind: "run.finished",
+			runId: late,
+			// Its reply is not in the timeline, so only the queue time counts.
+			outcome: { kind: "succeeded", replyMessageId: newId.message() },
+		},
+	]);
+	const state = fold(events);
+	const queuedAt = 4;
+	const repliedAt = 6;
+	const lateQueuedAt = 8;
+	function runsCredited(upToSeq: number) {
+		return editionContributors(state, upToSeq).agentRunBy[0]?.count ?? 0;
+	}
+	assert.equal(runsCredited(queuedAt), 0);
+	assert.equal(runsCredited(repliedAt), 1);
+	assert.equal(runsCredited(lateQueuedAt - 1), 1);
+	assert.equal(runsCredited(lateQueuedAt), 2);
+
+	assert.equal(editionContributors(state).ownerId, owner.id);
+	assert.equal(editionContributors(fold(events.slice(0, 2))).ownerId, null);
 });
