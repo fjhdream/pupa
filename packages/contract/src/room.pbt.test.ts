@@ -28,6 +28,7 @@ import {
 	editionContributors,
 	effectiveReviewStatus,
 	emptyRoom,
+	latestArtifactSeq,
 	latestArtifacts,
 	latestEdition,
 	orderedEditions,
@@ -841,9 +842,11 @@ test("Property: latestArtifacts, context.patched, workspaceOfMember, and runsRea
 			fc.array(eventBodyArb, { minLength: 1, maxLength: 35, size: "max" }),
 			(raw) => {
 				let state = emptyRoom;
+				let publishedSeq = 0;
 				for (const event of buildValidTimeline(raw)) {
 					const before = state;
 					state = reduceRoom(state, event);
+					if (event.kind === "artifact.published") publishedSeq = event.seq;
 					assert.deepEqual(
 						state.items.slice(0, before.items.length),
 						before.items,
@@ -912,6 +915,8 @@ test("Property: latestArtifacts, context.patched, workspaceOfMember, and runsRea
 					artifacts: new Map([...state.artifacts].reverse()),
 					editions: new Map([...state.editions].reverse()),
 				};
+				assert.equal(latestArtifactSeq(state), publishedSeq);
+				assert.equal(latestArtifactSeq(reversed), publishedSeq);
 				assert.deepEqual(latestArtifacts(reversed), latest);
 				assert.deepEqual(orderedEditions(reversed), editions);
 				for (const { seq } of [...editions, { seq: state.lastSeq }]) {
