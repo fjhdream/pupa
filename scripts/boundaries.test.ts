@@ -223,6 +223,7 @@ const tablesOf: Record<string, readonly string[]> = {
 		"room_leases",
 		"invites",
 		"client_message_ids",
+		"owed_command_runs",
 	],
 	"src/server/modules/runs": ["durable_runs", "machines"],
 	"src/server/modules/sandboxes": ["machine_sandboxes"],
@@ -241,6 +242,7 @@ const foreignTables: Record<string, readonly string[]> = {
 	"src/server/modules/rooms": [
 		"durable_runs",
 		"image_claims",
+		"machines",
 		"org_members",
 		"room_image_refs",
 		"users",

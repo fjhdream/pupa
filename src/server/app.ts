@@ -21,6 +21,7 @@ import {
 	deliveryInviteSignupJoinsOrg,
 	deliveryInvitesAdmitGuests,
 } from "../../packages/contract/src/orgs.ts";
+import { ownerCommandHoldMs } from "../../packages/contract/src/owner-commands.ts";
 import {
 	type ContractClient,
 	type ContractWindows,
@@ -70,6 +71,7 @@ import {
 } from "./modules/images/index.ts";
 import { orgInviteRoutes, orgRoutes } from "./modules/orgs/index.ts";
 import {
+	commandRoutes,
 	deliveryRoutes,
 	inviteRoutes,
 	openRooms,
@@ -111,6 +113,7 @@ export type Limits = {
 	signInDelayMs: { first: number; max: number };
 	heartbeatMs: number;
 	disconnectGraceMs: number;
+	ownerCommandHoldMs: number;
 	roomSnapshotEveryEvents: number;
 	roomIdleEvictMs: number;
 	stagingTtlMs: number;
@@ -124,6 +127,7 @@ const defaultLimits: Limits = {
 	signInDelayMs: { first: 1000, max: 8000 },
 	heartbeatMs: 25_000,
 	disconnectGraceMs: 120_000,
+	ownerCommandHoldMs,
 	roomSnapshotEveryEvents: 50,
 	roomIdleEvictMs: 60_000,
 	stagingTtlMs: 24 * 60 * 60 * 1000,
@@ -303,6 +307,7 @@ const build = async (
 		dataDir: options.dataDir,
 		role,
 		graceMs: limits.disconnectGraceMs,
+		ownerCommandHoldMs: limits.ownerCommandHoldMs,
 		heartbeatMs: limits.heartbeatMs,
 		reconcileIntervalMs: options.reconcileIntervalMs,
 		...(sandboxDriver === undefined
@@ -679,6 +684,7 @@ const build = async (
 	inviteRoutes(app, services);
 	orgInviteRoutes(app, services);
 	deliveryRoutes(app, { ...services, dataDir: options.dataDir, sandboxes });
+	commandRoutes(app, services);
 	workspaceRoutes(app, {
 		...services,
 		dataDir: options.dataDir,

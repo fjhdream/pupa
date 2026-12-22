@@ -57,6 +57,7 @@ import {
 	type MessageSyncOverride,
 	type MountName,
 	type SyncMode,
+	type UnpushedWork,
 	type WorkspaceBacking,
 } from "../../../../packages/contract/src/workspaces.ts";
 import type { Invite, MachineRecord, OrgInvite } from "../../store.ts";
@@ -644,6 +645,8 @@ export type RunEnd =
 			checks?: readonly CheckRunOutcome[];
 			// Why the workspace did not sync after this reply.
 			syncError?: string | undefined;
+			// Commits the run left on the member's computer.
+			unpushed?: UnpushedWork | undefined;
 	  }
 	| { kind: "failed"; failure: RunFailure }
 	| { kind: "aborted" };
@@ -704,7 +707,11 @@ export const finishRun = (
 				deliverables,
 				proposedChecks: checks.length,
 			});
-			if (body === "") return [failed(run, { reason: "no-reply" })];
+			const unpushed =
+				end.unpushed === undefined ? {} : { unpushed: end.unpushed };
+			if (body === "") {
+				return [{ ...failed(run, { reason: "no-reply" }), ...unpushed }];
+			}
 			const id = newId.message();
 			return [
 				{
@@ -723,6 +730,7 @@ export const finishRun = (
 					kind: "run.finished",
 					runId: run.id,
 					outcome: { kind: "succeeded", replyMessageId: id },
+					...unpushed,
 				},
 				...handedOver(state, run, controls.handoff, id),
 				...checkRunEvents(state, run, end.checks ?? [], id),
