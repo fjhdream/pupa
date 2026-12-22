@@ -29,7 +29,7 @@
 		"scripts/pupa-ctl/daemon.ts": 2,
 		"scripts/pupa-ctl/sanitize.test.ts": 1,
 		"src/desktop/identity.test.ts": 1,
-		"src/desktop/updater.test.ts": 3,
+		"src/desktop/updater.test.ts": 2,
 		"src/machine/machine-test-helpers.ts": 1,
 		"src/machine/main.test.ts": 1,
 		"src/machine/workspace-sync.test.ts": 2,

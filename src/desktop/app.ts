@@ -48,6 +48,7 @@ import {
 	parseSpawnEpoch,
 	type StartupPerf,
 } from "./startup-perf.ts";
+import { systemFetch } from "./system-fetch.ts";
 import { createDesktopUpdater, type DesktopUpdateOptions } from "./updater.ts";
 
 const safeAppVersion = () => {
@@ -413,7 +414,8 @@ const startDesktop = async (
 					env: update?.env ?? process.env,
 					ghCommand: update?.ghCommand,
 					ghTimeoutMs: update?.ghTimeoutMs,
-					fetch: update?.fetch,
+					fetch: update?.fetch ?? systemFetch,
+					downloadDir: join(userData, "updates"),
 					initialDelayMs: update?.initialDelayMs,
 					intervalMs: update?.intervalMs,
 					parentPid: update?.parentPid,

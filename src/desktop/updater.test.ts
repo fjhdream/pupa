@@ -193,6 +193,7 @@ test("public release check prefers browser_download_url, skips manifest fetch wh
 }, async () => {
 	const dir = makeTempDir("pupa-public-update-");
 	const targetApp = join(dir, "Pupa.app");
+	const downloadDir = join(dir, "updates");
 	createSignedAppBundle(targetApp, "0.1.5");
 
 	let latestHits = 0;
@@ -261,6 +262,7 @@ test("public release check prefers browser_download_url, skips manifest fetch wh
 				isPackaged: true,
 				bundlePath: targetApp,
 				updateUrl: `${origin}/releases/latest`,
+				downloadDir,
 				env: {},
 				log: createLogger(() => {}),
 			});
@@ -275,7 +277,7 @@ test("public release check prefers browser_download_url, skips manifest fetch wh
 			upToDateUpdater.stop();
 
 			latestHits = 0;
-			const seenStates: UpdaterState["kind"][] = [];
+			const seenStates: UpdaterState[] = [];
 			const fakeParent = spawn(
 				process.execPath,
 				["-e", "setTimeout(() => {}, 250)"],
@@ -291,11 +293,12 @@ test("public release check prefers browser_download_url, skips manifest fetch wh
 				isPackaged: true,
 				bundlePath: targetApp,
 				updateUrl: `${origin}/releases/latest`,
+				downloadDir,
 				env: { PATH: process.env.PATH },
 				parentPid: fakeParent.pid,
 				log: createLogger(() => {}),
 				onChange: (state) => {
-					seenStates.push(state.kind);
+					seenStates.push(state);
 				},
 			});
 
@@ -310,7 +313,16 @@ test("public release check prefers browser_download_url, skips manifest fetch wh
 			assert.deepEqual(one, { kind: "ready", version: "0.2.0" });
 			assert.deepEqual(two, one);
 			assert.deepEqual(three, one);
-			assert.deepEqual(seenStates, ["checking", "downloading", "ready"]);
+			assert.deepEqual(
+				[...new Set(seenStates.map((state) => state.kind))],
+				["checking", "downloading", "ready"],
+			);
+			const percents = seenStates.flatMap((state) =>
+				state.kind === "downloading" ? [state.percent] : [],
+			);
+			assert.equal(percents[0], 0);
+			assert.equal(percents.at(-1), 100);
+			assert.equal(existsSync(downloadDir), false);
 			assert.equal(updater.state().kind, "ready");
 
 			updater.stop();
@@ -438,6 +450,7 @@ test("private repository 404 retries with gh auth token, uses API asset.url, str
 				platform: "darwin",
 				isPackaged: true,
 				bundlePath: targetApp,
+				downloadDir: join(dir, "updates"),
 				env: {
 					PUPA_UPDATE_URL: `${origin}/repos/fjhdream/pupa/releases/latest`,
 					PATH: process.env.PATH,
@@ -489,3 +502,198 @@ test("private repository 404 retries with gh auth token, uses API asset.url, str
 		},
 	);
 });
+
+type ZipReply = "whole" | "half-then-cut" | "half-then-silence" | "unavailable";
+
+function withReleaseServer(
+	run: (release: {
+		updater(): ReturnType<typeof createDesktopUpdater>;
+		states: UpdaterState[];
+		ranges: Array<string | undefined>;
+		downloadDir: string;
+		reply(...next: ZipReply[]): void;
+		ignoreRanges(): void;
+	}) => Promise<void>,
+) {
+	const dir = makeTempDir("pupa-resumed-update-");
+	const targetApp = join(dir, "Pupa.app");
+	const downloadDir = join(dir, "updates");
+	createSignedAppBundle(targetApp, "0.1.5");
+	const states: UpdaterState[] = [];
+	const ranges: Array<string | undefined> = [];
+	let replies: ZipReply[] = [];
+	let honorsRanges = true;
+
+	return withHttpServer(
+		(req, res, origin) => {
+			if (req.url === "/latest") {
+				res.end(
+					JSON.stringify({
+						tag_name: "v0.2.0",
+						assets: [
+							{
+								name: releaseManifestName,
+								url: `${origin}/manifest`,
+								size: fixtureManifestBytes.length,
+							},
+							{
+								name: archiveName,
+								url: `${origin}/zip`,
+								size: fixtureZipBytes.length,
+							},
+						],
+					}),
+				);
+				return;
+			}
+			if (req.url === "/manifest") {
+				res.end(fixtureManifestBytes);
+				return;
+			}
+			ranges.push(req.headers.range);
+			const reply = replies.shift() ?? "whole";
+			if (reply === "unavailable") {
+				res.writeHead(503).end();
+				return;
+			}
+			const start = honorsRanges
+				? Number(/^bytes=(\d+)-$/.exec(req.headers.range ?? "")?.[1] ?? 0)
+				: 0;
+			const rest = fixtureZipBytes.subarray(start);
+			res.writeHead(start === 0 ? 200 : 206, {
+				"content-length": rest.length,
+			});
+			if (reply === "whole") {
+				res.end(rest);
+				return;
+			}
+			res.write(rest.subarray(0, Math.ceil(rest.length / 2)), () => {
+				if (reply === "half-then-cut") setTimeout(() => res.destroy(), 50);
+			});
+		},
+		(origin) =>
+			run({
+				updater: () =>
+					createDesktopUpdater({
+						currentVersion: "0.1.5",
+						arch: "arm64",
+						platform: "darwin",
+						isPackaged: true,
+						bundlePath: targetApp,
+						updateUrl: `${origin}/latest`,
+						downloadDir,
+						stallMs: 400,
+						retryMs: 10,
+						env: {},
+						log: createLogger(() => {}),
+						onChange: (state) => states.push(state),
+					}),
+				states,
+				ranges,
+				downloadDir,
+				reply: (...next) => {
+					replies = next;
+				},
+				ignoreRanges: () => {
+					honorsRanges = false;
+				},
+			}),
+	);
+}
+
+function half() {
+	return Math.ceil(fixtureZipBytes.length / 2);
+}
+
+for (const interruption of ["half-then-cut", "half-then-silence"] as const) {
+	test(
+		`a download continues where it stopped: ${interruption}`,
+		{
+			skip: process.platform !== "darwin",
+		},
+		() =>
+			withReleaseServer(async ({ updater, states, ranges, reply }) => {
+				reply(interruption);
+				assert.deepEqual(await updater().check(), {
+					kind: "ready",
+					version: "0.2.0",
+				});
+				assert.deepEqual(ranges, [undefined, `bytes=${half()}-`]);
+				const percents = states.flatMap((state) =>
+					state.kind === "downloading" ? [state.percent] : [],
+				);
+				assert.ok(percents.includes(50));
+				assert.deepEqual(
+					percents,
+					percents.toSorted((left, right) => left - right),
+				);
+			}),
+	);
+}
+
+test(
+	"a download that failed is continued after Pupa restarts",
+	{
+		skip: process.platform !== "darwin",
+	},
+	() =>
+		withReleaseServer(async ({ updater, ranges, downloadDir, reply }) => {
+			reply("half-then-cut", "unavailable", "unavailable", "unavailable");
+			const failed = await updater().check();
+			assert.equal(failed.kind, "error");
+			assert.equal(ranges.length, 4);
+
+			writeFileSync(join(downloadDir, "older-release.zip"), "old");
+			ranges.length = 0;
+			assert.deepEqual(await updater().check(), {
+				kind: "ready",
+				version: "0.2.0",
+			});
+			assert.deepEqual(ranges, [`bytes=${half()}-`]);
+			assert.equal(existsSync(downloadDir), false);
+		}),
+);
+
+test(
+	"a server that ignores ranges sends the whole archive again",
+	{
+		skip: process.platform !== "darwin",
+	},
+	() =>
+		withReleaseServer(async ({ updater, ranges, reply, ignoreRanges }) => {
+			ignoreRanges();
+			reply("half-then-cut");
+			assert.deepEqual(await updater().check(), {
+				kind: "ready",
+				version: "0.2.0",
+			});
+			assert.equal(ranges.length, 2);
+		}),
+);
+
+test(
+	"a damaged partial download is thrown away",
+	{
+		skip: process.platform !== "darwin",
+	},
+	() =>
+		withReleaseServer(async ({ updater, ranges, downloadDir, reply }) => {
+			reply("half-then-cut", "unavailable", "unavailable", "unavailable");
+			await updater().check();
+			const [partial] = readdirSync(downloadDir);
+			assert.ok(partial !== undefined);
+			writeFileSync(join(downloadDir, partial), Buffer.alloc(half()));
+
+			const damaged = await updater().check();
+			assert.equal(damaged.kind, "error");
+			if (damaged.kind === "error") assert.match(damaged.message, /SHA-256/);
+			assert.deepEqual(readdirSync(downloadDir), []);
+
+			ranges.length = 0;
+			assert.deepEqual(await updater().check(), {
+				kind: "ready",
+				version: "0.2.0",
+			});
+			assert.deepEqual(ranges, [undefined]);
+		}),
+);

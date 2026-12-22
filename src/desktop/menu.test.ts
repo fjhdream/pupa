@@ -50,10 +50,10 @@ test("renders update menu item across idle, checking, downloading, ready, and er
 	assert.equal(checking.enabled, false);
 
 	const downloading = updateMenuItem({
-		state: { kind: "downloading", version: "0.2.0" },
+		state: { kind: "downloading", version: "0.2.0", percent: 42 },
 		...callbacks,
 	});
-	assert.equal(downloading.label, "正在下载更新 v0.2.0");
+	assert.equal(downloading.label, "正在下载更新 v0.2.0（42%）");
 	assert.equal(downloading.enabled, false);
 
 	const ready = updateMenuItem({
@@ -91,7 +91,7 @@ test("places update item under Pupa submenu while preserving data menu items", (
 		},
 		reconnect: () => {},
 		update: {
-			state: { kind: "downloading", version: "0.3.1" },
+			state: { kind: "downloading", version: "0.3.1", percent: 0 },
 			checkForUpdates: () => {},
 			installUpdate: () => {},
 		},
@@ -100,7 +100,7 @@ test("places update item under Pupa submenu while preserving data menu items", (
 	const pupaMenu = findSubmenu(template, "Pupa");
 	assert.equal(pupaMenu[0]?.label, "关于 Pupa");
 	assert.equal(pupaMenu[1]?.id, updateMenuId);
-	assert.equal(pupaMenu[1]?.label, "正在下载更新 v0.3.1");
+	assert.equal(pupaMenu[1]?.label, "正在下载更新 v0.3.1（0%）");
 	assert.equal(pupaMenu[1]?.enabled, false);
 	assert.equal(pupaMenu.at(-1)?.label, "退出 Pupa");
 
