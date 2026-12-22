@@ -12,7 +12,11 @@ import {
 	redactValue,
 	scrubText,
 } from "./redact.ts";
-import type { DiagnosticBundle, DiagnosticEventRecord } from "./types.ts";
+import type {
+	DiagnosticBundle,
+	DiagnosticEventRecord,
+	RedactionPolicy,
+} from "./types.ts";
 
 const utf8Encoder = new TextEncoder();
 
@@ -1452,8 +1456,8 @@ function nest(node: JsonNode, levels: number): JsonNode {
 // A secret cut right after its opening quote, inside a value that is hidden
 // whole, gets a second marker: ["cookie",{"cookie":" shows
 // ["cookie","[REDACTED]"[REDACTED]. That is a known flaw and leaks nothing.
-function scrubJsonText(text: string): string {
-	return scrubText(text, jsonPolicy).replace(
+function scrubJsonText(text: string, policy: RedactionPolicy = jsonPolicy) {
+	return scrubText(text, policy).replace(
 		/(\[REDACTED\]\\?"\]?)\[REDACTED\]/g,
 		"$1",
 	);
@@ -1489,7 +1493,9 @@ const atomArb = fc
 		fc
 			.array(stringPieceArb, { maxLength: 5 })
 			.map((pieces) => `"${pieces.join("")}"`),
-		fc.constantFrom("0", "-12", "3.5e+20", "7E-1", "409"),
+		fc.stringMatching(
+			/^-?(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,2})?(?:[eE][+-]?[0-9]{1,2})?$/,
+		),
 		fc.constantFrom("true", "false", "null"),
 	)
 	.map(atom);
@@ -1558,9 +1564,11 @@ test("P9: JSON in a log hides exactly the sensitive values", () => {
 		fc.property(
 			jsonArb({ headers: true, items: 4, embeds: true }),
 			gapArb,
-			(doc, gap) => {
+			fc.constantFrom("strict" as const, "internal-team" as const),
+			(doc, gap, identityMode) => {
 				const spans = layOut(doc, { gap, encode: asIs });
-				const scrubbed = scrubJsonText(textOf(spans));
+				const policy = { identityMode, maxStringChars: endless };
+				const scrubbed = scrubJsonText(textOf(spans), policy);
 				assert.equal(scrubbed, shownOf(spans));
 				JSON.parse(scrubbed);
 			},
@@ -1736,6 +1744,15 @@ test("malformed JSON near a header fails closed and hides nothing else", () => {
 		['["cookie",{"a":1],"b":"SECRET"}]', '["cookie","[REDACTED]"]'],
 		['["cookie","SECRET","kept', '["cookie","[REDACTED]","kept'],
 		['\u001b[33m"value":"kept"', '\u001b[33m"value":"kept"'],
+		// Paths without quotes, in JSON that is itself a JSON string.
+		[
+			String.raw`{\"cookie\":\\srv,\"cookie\":\"SECRET\"}`,
+			String.raw`{\"cookie\":\\srv,\"cookie\":\"[REDACTED]\"}`,
+		],
+		[
+			JSON.stringify({ a: '{"cookie":[C:\\', b: "kept" }),
+			JSON.stringify({ a: '{"cookie":["[REDACTED]"]', b: "kept" }),
+		],
 	];
 	for (const [text, shown] of cases) {
 		assert.equal(scrubText(text), shown);
