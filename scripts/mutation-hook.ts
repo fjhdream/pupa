@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
 
 // Applied while Node loads the module, so the file on disk stays as it is.
 export interface Splice {
@@ -71,6 +72,12 @@ export interface Profile {
 }
 
 const profileDir = process.env.PUPA_MUTATION_PROFILE;
+// Coverage does not count a call that V8 has inlined, so a test that runs after
+// a busy one would seem to miss the code.
+if (profileDir) {
+	setFlagsFromString("--no-opt");
+	setFlagsFromString("--no-maglev");
+}
 const underRunner = process.env.NODE_TEST_CONTEXT !== undefined;
 if (profileDir && underRunner && testFile?.endsWith(".test.ts")) {
 	const { Session } = await import("node:inspector");
