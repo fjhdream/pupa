@@ -5,7 +5,7 @@ import { emptyRoom, reduceRoom } from "@pupa/contract/room.ts";
 import { FinalizeEditionRequest } from "@pupa/contract/web-api.ts";
 import { ArtifactName } from "@pupa/contract/workspaces.ts";
 import { applyLanguage } from "../../i18n.ts";
-import { feedEntries } from "../rooms/run-group.ts";
+import { feedEntries } from "../runs/index.ts";
 import { loadProof } from "./artifact-proof.ts";
 import {
 	artifactMetaLine,

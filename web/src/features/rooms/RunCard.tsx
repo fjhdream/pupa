@@ -30,18 +30,12 @@ import {
 	retryWarning,
 } from "../../labels.ts";
 import { pollWhileVisible } from "../../visibility.ts";
-import { MessageRow } from "./MessageRow.tsx";
-import { OwnerAsk } from "./OwnerAsk.tsx";
 import {
 	type AnsweredAsk,
-	noAsks,
-	type RunAsks,
-	unpushedLabel,
-} from "./owner-asks.ts";
-import { StepList, StopButton } from "./RunParts.tsx";
-import {
 	conclusionPlacement,
+	elapsedMs,
 	failedStepCount,
+	failedToolCount,
 	followUpRun,
 	type GroupedRun,
 	groupAppearance,
@@ -52,16 +46,22 @@ import {
 	headline,
 	latestStepCount,
 	moreStepsLabel,
+	noAsks,
+	pairSteps,
+	type RunAsks,
 	type RunConclusion,
 	type RunState,
 	runConclusion,
 	runState,
 	stepCount,
 	stepsToShow,
+	unpushedLabel,
 	type WatchLine,
 	watchCopy,
-} from "./run-group.ts";
-import { elapsedMs, failedToolCount, pairSteps } from "./run-view.ts";
+} from "../runs/index.ts";
+import { MessageRow } from "./MessageRow.tsx";
+import { OwnerAsk } from "./OwnerAsk.tsx";
+import { StepList, StopButton } from "./RunParts.tsx";
 
 const useNow = (ticking: boolean) => {
 	const [now, setNow] = useState(() => Date.now());

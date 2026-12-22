@@ -82,14 +82,14 @@ Claude Code 可以选固定版本，也可以选标有「跟随 CLI」的系列�
 
 ## Agent 怎么运行
 
-- Claude Code 是一次 `claude --print`。Codex 是一次 `codex exec`。Grok CLI 是一次 `grok --print`。Antigravity CLI 是一次新的 `agy` 进程，任务从标准输入读入。四个都用那台电脑 PATH 上已经登录的命令。Codex、Grok CLI 和 Antigravity CLI 只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
+- Claude Code 是一次 `claude --print`。Codex 是一次 `codex exec`。Grok CLI 是一次 `grok --print`，在成员的电脑上能请主人代跑命令时改用 `grok agent stdio`。Antigravity CLI 是一次新的 `agy` 进程，任务从标准输入读入。四个都用那台电脑 PATH 上已经登录的命令。Codex、Grok CLI 和 Antigravity CLI 只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
 - 个人机器上的程序在连上时就检查过，见[连接门禁](#连接门禁)。还不能用的程序不会先派任务再失败。
 - Agent 的当前目录是它自己独立的工作区。未发布的草稿文件只留在这个工作区里，不直接与其他 Agent 共享。房间里已发布的产物以只读快照放在 `inbox/` 下。Agent 写进 `outbox/` 的文件会发布为带版本号的房间产物。在默认的自动同步模式下，Pupa 在每次运行前拉取工作区和 `inbox/` 产物，运行后发布 `outbox/` 并推送工作区改动。推送途中断线时，机器从还没传完的文件接着传。最后仍没同步成功时，这次运行的回复照常保留，错误显示在这个 Agent 的「工作区与同步」里，点「推送」只补传缺少的文件。手动模式下只在人工点击拉取或推送，或 Agent 回复末尾附带 `pupa-sync` 围栏时同步。
 - Git 仓库不随工作区同步。Agent 克隆或新建的仓库，连同里面的所有文件，只留在它运行的那台电脑上。仓库旁边的文件照常同步。代码靠推送分支和拉取请求交给别人。拉取工作区不会改动或删除这台电脑上的仓库。另一台电脑要自己克隆一份。
 - 运行结束后，机器程序查看工作区里的仓库，把没推送的提交数和回复一起交给服务。它只看当前分支，最多看 10 个仓库。
 - Pupa 只把该工作区根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作区里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个工作区里之后每一次 Claude Code 运行。每台机器可以跑多个交付里的多个 Agent，每次运行用的是对应 Agent 自己的工作区目录。
 - Claude Code 不加载 `.claude/` 里的项目设置。那里的钩子、权限规则、技能和子代理都不生效。
-- 添加 Agent 时，展开 **高级设置** 可调整该程序的 **运行权限**。这个 Agent 之后每次启动都沿用该设置。不改的话仍是下面这一组。Claude Code 以 `auto` 权限模式运行，`--permission-prompts` 是 `none`。它的 shell 命令都在沙箱里运行，不需要批准。程序自己的批准请求在群里没有入口，所以需要人工批准的操作一律被拒绝，`--permission-prompts host` 和 Codex 的 `--ask-for-approval on-request` 现在不能选。Codex 默认是 `--ask-for-approval never` 和 `--sandbox workspace-write`。Grok CLI 默认是 `--sandbox enabled`，不传 `--force`。Antigravity CLI 默认是 `--mode auto` 并带 `--sandbox`，不传 `--dangerously-skip-permissions`，也还没选 `--effort` 时不传它。Codex、Grok CLI 和 Antigravity CLI 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
+- 添加 Agent 时，展开 **高级设置** 可调整该程序的 **运行权限**。这个 Agent 之后每次启动都沿用该设置。不改的话仍是下面这一组。Claude Code 以 `auto` 权限模式运行，`--permission-prompts` 是 `none`。它的 shell 命令都在沙箱里运行，不需要批准。程序自己的批准请求一律被拒绝，`--permission-prompts` 和 Codex 的 `--ask-for-approval` 不能改。在成员的电脑上，Agent 需要登录或联网的命令时，会在群里[请电脑的主人代跑](#请电脑的主人代跑命令)。Codex 默认是 `--ask-for-approval never` 和 `--sandbox workspace-write`。Grok CLI 默认是 `--sandbox enabled`，不传 `--force`。Antigravity CLI 默认是 `--mode auto` 并带 `--sandbox`，不传 `--dangerously-skip-permissions`，也还没选 `--effort` 时不传它。Codex、Grok CLI 和 Antigravity CLI 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
 - 每次运行都是新会话。启动时，同一个房间里的 Agent 读到同一份约定：目标、约束、已定事项、未决问题、当前焦点。这些字段是唯一真相。另外还有群里最近 40 条消息，以及自己工作区和 `inbox/` 里的文件。别的 agent 这时还在跑的话，提示里还有它已经写入房间的最近 30 步。单条说明超过 500 字会截断。这不是最终回复，也不用等它跑完。还没交回房间的步骤不在里面。要改约定，回复末尾用 `pupa-context` 围栏写字段补丁。散文里的建议不会改约定。当前步骤完成或转到下一步时用 `advance-focus`，旧焦点留在已定事项里。摘要只用于展示，和字段冲突时以字段为准。
 - 提问方的运行卡片在标题下写「在看 @对方」。聚焦这行时能读到「读取 @对方 进行中的步骤，不打断它」。对方结束后，这行改成「@对方 的这次运行已经结束，读到的是结束前记下的步骤。」刷新之后还在。
 - 同一个 agent 的任务按顺序执行。不同 agent 的任务同时执行。一台机器同时最多跑 8 个任务。多出来的直接失败，运行卡片上写着这台机器已经在跑 8 个任务。
@@ -136,11 +136,11 @@ pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /o
 
 沙箱启动不了时，这次运行失败。运行卡片说明原因。Agent 不会在沙箱外运行。运行它的电脑是 Linux 时，要先装好 bubblewrap。
 
-添加 Agent 时，对话框按所选程序列出它自己的参数。选定的值存在这个 Agent 上，每次启动都用。没改过的，就是下面原来写死的那一组。`--permission-prompts` 的 `host` 和 Codex `--ask-for-approval` 的 `on-request` 现在不能选，因为这两项要等人在群里回答批准，群里还没有审批入口。
+添加 Agent 时，对话框按所选程序列出它自己的参数。选定的值存在这个 Agent 上，每次启动都用。没改过的，就是下面原来写死的那一组。`--permission-prompts` 和 Codex 的 `--ask-for-approval` 不在里面，因为程序自己的批准请求不经过群聊。要用你的登录才能做的事，Agent 会[请电脑的主人代跑命令](#请电脑的主人代跑命令)。
 
 ### Claude Code
 
-Claude Code 默认用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。添加时改过的 `--permission-mode` 和 `--permission-prompts` 会换成当时选的值。思考强度用 `--effort`，取值是 `low`、`medium`、`high`、`xhigh`、`max`。四个固定版本没单独改过时按官方默认传 `medium`。「跟随 CLI」选项没单独改过时不传 `--effort`。`ultracode` 是另一项设置，打开时写进这次运行的 `--settings`，不改 `--effort`。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
+Claude Code 默认用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。添加时改过的 `--permission-mode` 会换成当时选的值。思考强度用 `--effort`，取值是 `low`、`medium`、`high`、`xhigh`、`max`。四个固定版本没单独改过时按官方默认传 `medium`。「跟随 CLI」选项没单独改过时不传 `--effort`。`ultracode` 是另一项设置，打开时写进这次运行的 `--settings`，不改 `--effort`。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
 
 `bypassPermissions` 存在这个 Agent 上，它之后的每次运行都关掉沙箱。文件工具可以使用工作目录以外的路径，但仍然不能改检查文件工具的程序，也不能改工作目录里的 `.git`、`.claude`、`.vscode`、`.idea` 以及 shell 和 git 的配置文件。没有沙箱的 shell 不受这些限制：它能读、能写运行它的操作系统用户能碰到的路径，命令能读到剩下的环境变量，网络也不再限制。没有沙箱的 shell 也能改 Pupa 自己和 Pupa 运行的程序，所以只要这个 Agent 还在，这台电脑或这台服务器上其他 Agent 的限制就不能保证，包括其他 Claude 权限模式、Codex 和 Grok CLI。放在服务器上时，这能碰到整个 Pupa 数据库和这台服务器上的每一个交付。这个交付里的所有人，包括以后加入的人，都能 @ 它。`--permission-mode` 仍是 `bypassPermissions`，`--setting-sources=` 仍是空的。添加时仍要勾选风险确认。Claude 的子进程不继承 `DATABASE_URL`。
 
@@ -150,13 +150,19 @@ Claude Code 默认用 `claude --print --output-format stream-json --verbose --pe
 
 Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。添加时改过的 `--sandbox` 会换成当时选的值。`danger-full-access` 会去掉 Codex 自己的沙箱边界。Claude Code 的 `bypassPermissions` 关掉的是 Pupa 写给 Claude 的沙箱和文件工具的工作目录限制，不改变 Codex。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
 
-它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来，思考强度和 `service_tier` 也不会从用户配置补上。需要批准才能跑的命令不会停下来问人，而是被拒绝。选定的 `model_reasoning_effort` 用 `-c model_reasoning_effort=<值>` 传。`service_tier` 可以是 `fast` 或 `ultrafast`，选定后用 `-c service_tier=<值>` 传。没选就不传。每个 Codex 模型都提供这两项。GPT-6.1 Sol 的思考强度没改过时传官方默认 `medium`。没有核对到官方默认的模型不传思考强度。`service_tier` 没有核对到官方默认，所以不预选。
+它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来，思考强度和 `service_tier` 也不会从用户配置补上。需要批准才能跑的命令不会停下来问人，而是被拒绝。能请主人代跑命令时，Pupa 用 `-c` 加上自己的工具服务器和 `approval_policy="never"`，并用 `features.apps=false` 关掉你 ChatGPT 账号上的连接器，不然 Agent 会绕过群聊直接用它们。仓库就是工作目录本身时，Codex 的沙箱不让写 `.git`，所以建分支和提交也要请主人代跑。仓库在工作目录的子目录里时没有这个限制。选定的 `model_reasoning_effort` 用 `-c model_reasoning_effort=<值>` 传。`service_tier` 可以是 `fast` 或 `ultrafast`，选定后用 `-c service_tier=<值>` 传。没选就不传。每个 Codex 模型都提供这两项。GPT-6.1 Sol 的思考强度没改过时传官方默认 `medium`。没有核对到官方默认的模型不传思考强度。`service_tier` 没有核对到官方默认，所以不预选。
 
 它没有 Claude Code 那套按路径拦截文件工具的钩子，也没有同一份域名白名单。沙箱挡住工作目录以外的写入。读工作目录以外的文件，以及联网，比 Claude Code 宽。这次运行不把会话写进 Codex 的历史。
 
 ### Grok CLI
 
 Grok CLI 默认用 `grok --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。添加时改过的 `--sandbox` 和 `--force` 会按当时的选择传。`--model` 原样传入选中的模型编号，例如 `grok-4.7` 或 `grok-4.7-build-fast`。Pupa 不另设思考强度或 Fast 开关。`--sandbox disabled` 关掉 Grok CLI 的沙箱。`--force` 不关沙箱，只跳过本来要批准的操作。任务从标准输入读入，不放进命令行参数。
+
+能请主人代跑命令时，Pupa 改用 `grok --trust agent stdio`，因为 `--print` 没有传入工具服务器的参数。沙箱和 `--force` 的取值不变。
+
+不传 `--force` 时，Grok CLI 改文件和跑命令都要批准，而 Pupa 只批准 `run_as_owner` 这一个工具，所以它只能读文件和回答问题。要让它写代码，添加时打开「跳过确认」。
+
+Grok CLI 的沙箱只限制写入。里面的命令能联网，也能读你主目录里的文件，包括 `gh` 的登录。所以打开「跳过确认」后，它可能不问你就推送。
 
 打印模式下，工作目录以外的写入和需要批准的操作会被拒绝。shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。
 

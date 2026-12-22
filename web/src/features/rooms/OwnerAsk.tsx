@@ -9,9 +9,8 @@ import { api, type ClientError, errorText } from "../../api.ts";
 import { t } from "../../i18n.ts";
 import { ChevronIcon } from "../../icons.tsx";
 import { FormError } from "../accounts/index.ts";
+import { pairSteps, stepCount } from "../runs/index.ts";
 import { StepList, StopButton } from "./RunParts.tsx";
-import { stepCount } from "./run-group.ts";
-import { pairSteps } from "./run-view.ts";
 
 function Toggle({
 	label,

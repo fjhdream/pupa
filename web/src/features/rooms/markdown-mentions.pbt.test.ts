@@ -17,6 +17,18 @@ import fc from "fast-check";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
+import {
+	elapsedMs,
+	failedToolCount,
+	feedEntries,
+	groupAppearance,
+	groupIsActive,
+	groupSummary,
+	latestStepCount,
+	pairSteps,
+	runState,
+	stepsToShow,
+} from "../runs/index.ts";
 import { markdownOptions } from "./markdown.ts";
 import {
 	insertMention,
@@ -25,16 +37,6 @@ import {
 	stillDismissed,
 	suggestMembers,
 } from "./mention-query.ts";
-import {
-	feedEntries,
-	groupAppearance,
-	groupIsActive,
-	groupSummary,
-	latestStepCount,
-	runState,
-	stepsToShow,
-} from "./run-group.ts";
-import { elapsedMs, failedToolCount, pairSteps } from "./run-view.ts";
 
 const eq: typeof assert.equal = assert.equal;
 const deq: typeof assert.deepEqual = assert.deepEqual;

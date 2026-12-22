@@ -5,10 +5,10 @@ import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { t } from "../../i18n.ts";
 import { CheckIcon, CrossIcon, DotIcon, StopIcon } from "../../icons.tsx";
+import type { StepView, ToolState } from "../runs/index.ts";
+import { stopLabel } from "../runs/index.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { useStepPage } from "./message-pages.ts";
-import { stopLabel } from "./run-group.ts";
-import type { StepView, ToolState } from "./run-view.ts";
 
 const toolStateLabel = {
 	get running() {

@@ -37,12 +37,8 @@ import { Time } from "../../Time.tsx";
 import { FormError } from "../accounts/index.ts";
 import { CheckProposalRow } from "../checks/index.tsx";
 import { ArtifactTimelineCard } from "../deliverables/index.ts";
-import { MessageBody } from "./MessageBody.tsx";
-import { MessageRow } from "./MessageRow.tsx";
-import { useMessage } from "./message-pages.ts";
-import { asksByRun } from "./owner-asks.ts";
-import { RunGroup } from "./RunCard.tsx";
 import {
+	asksByRun,
 	type FeedEntry,
 	feedEntries,
 	headline,
@@ -51,7 +47,11 @@ import {
 	runClockKey,
 	runState,
 	watchLinesByAsker,
-} from "./run-group.ts";
+} from "../runs/index.ts";
+import { MessageBody } from "./MessageBody.tsx";
+import { MessageRow } from "./MessageRow.tsx";
+import { useMessage } from "./message-pages.ts";
+import { RunGroup } from "./RunCard.tsx";
 import {
 	overscan,
 	type TimelineView,
