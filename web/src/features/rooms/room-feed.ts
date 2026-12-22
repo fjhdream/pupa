@@ -1,7 +1,7 @@
 import type { TimelineEvent } from "@pupa/contract/events.ts";
 import {
 	type DeliveryId,
-	newId,
+	newTraceId,
 	type TraceId,
 	type UserId,
 } from "@pupa/contract/ids.ts";
@@ -268,7 +268,7 @@ const connect = (id: DeliveryId): (() => void) => {
 
 	const open = () => {
 		if (born !== generation) return;
-		const sseTraceId = newId.trace();
+		const sseTraceId = newTraceId();
 		currentTraceId = sseTraceId;
 		update((feed) => ({ ...feed, lastTraceId: sseTraceId }));
 		const current = new EventSource(

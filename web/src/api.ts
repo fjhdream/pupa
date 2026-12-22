@@ -6,7 +6,7 @@ import {
 	type DeliveryId,
 	type ImageId,
 	type MachineId,
-	newId,
+	newTraceId,
 	type OrgId,
 	type OwnerCommandId,
 	RequestId,
@@ -261,7 +261,7 @@ const request = async <T>(
 	signal?: AbortSignal,
 ): Promise<Result<T>> => {
 	const method = write?.method ?? "GET";
-	const traceId = newId.trace();
+	const traceId = newTraceId();
 	const epoch = getDiagnosticAccountEpoch();
 	let response: Response;
 	try {
@@ -325,7 +325,7 @@ const legacyUploadImage = async (
 	file: File,
 	mediaType: AttachmentMediaType,
 	signal?: AbortSignal,
-	traceId: TraceId = newId.trace(),
+	traceId: TraceId = newTraceId(),
 	epoch: number = getDiagnosticAccountEpoch(),
 ): Promise<Result<ReplyOf<typeof webApi.uploadImage>>> => {
 	const route = fillPattern(webApi.uploadImage.pattern, { id });
@@ -393,7 +393,7 @@ const uploadImage = async (
 		};
 	}
 
-	const traceId = newId.trace();
+	const traceId = newTraceId();
 	const epoch = getDiagnosticAccountEpoch();
 	const createRoute = fillPattern(webApi.createImageUpload.pattern, { id });
 	let createResponse: Response;

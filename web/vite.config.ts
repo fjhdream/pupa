@@ -82,6 +82,7 @@ const unusedZodMethods = [
 	"exactPartial",
 	"required",
 	"unwrap",
+	"with",
 ] as const;
 
 function stripProtoMethods(source: string, names: readonly string[]): string {
@@ -141,6 +142,15 @@ const zodParseOnly = (): Plugin => ({
 			);
 			return trimmed !== code ? trimmed : null;
 		}
+		// The page never hands a schema to another library, so the Standard Schema
+		// interface has no reader.
+		if (norm.endsWith("/zod/v4/core/schemas.js")) {
+			const trimmed = stripProtoMethods(code, [
+				'get "~standard"',
+				'set "~standard"',
+			]);
+			return trimmed !== code ? trimmed : null;
+		}
 		if (!norm.endsWith("/zod/v4/classic/schemas.js")) {
 			return null;
 		}
@@ -187,7 +197,18 @@ const zodParseOnly = (): Plugin => ({
 			.replace(
 				"core.$ZodObjectJIT.init(inst, def);",
 				"core.$ZodObject.init(inst, def);",
-			);
+			)
+			// No browser caller derives an enum from another one or reads the
+			// `value` of a literal.
+			.replace(
+				/^ {4}const keys = new Set\(Object\.keys\(def\.entries\)\);\n {4}inst\.extract = [\s\S]*?^ {4}\};\n {4}inst\.exclude = [\s\S]*?^ {4}\};\n/m,
+				"",
+			)
+			.replace(
+				/^ {4}Object\.defineProperty\(inst, "value", \{\n {8}get\(\) \{\n {12}if \(def\.values\.length[\s\S]*?^ {4}\}\);\n/m,
+				"",
+			)
+			.replace(/^ {4}inst\.(?:unwrap|removeDefault|removeCatch) = .*\n/gm, "");
 		// Contracts use z.email() and z.iso.datetime(). The deprecated string
 		// methods such as z.string().email() pull in all formats, even unused ones.
 		return withoutImport !== code &&
@@ -467,9 +488,9 @@ const stripDeclaration = (source: string, name: string): string => {
 };
 
 // The browser only parses server replies with webApi.<route>.reply and builds
-// URLs from webApi.<route>.pattern; it never calls server-side request body or
-// path-param schemas, nor the test/script-only `paths` table. Stripping those
-// server/test-only definitions lets Rolldown tree-shake them out of dist/web.
+// URLs from webApi.<route>.pattern. It never uses the request body and path-param
+// schemas, the note of who may call a route, or the test/script-only `paths`
+// table. Stripping them lets Rolldown tree-shake their schemas out of dist/web.
 const webApiReplyOnly = (): Plugin => ({
 	name: "pupa-web-api-reply-only",
 	enforce: "pre",
@@ -511,7 +532,7 @@ const webApiReplyOnly = (): Plugin => ({
 		);
 		const block = code
 			.slice(start, end)
-			.replace(/^\t\t(?:body|params):\s*[^\n]+\n/gm, "");
+			.replace(/^\t\t(?:access|body|params):\s*[^\n]+\n/gm, "");
 		const rest = code
 			.slice(end)
 			.replace(/\nexport const paths = \{[\s\S]*?\n\} as const;/, "");
@@ -535,6 +556,11 @@ export default defineConfig({
 		webApiReplyOnly(),
 	],
 	build: {
+		// Building a schema has no side effects, so one that the page never reads
+		// can be left out.
+		rolldownOptions: {
+			treeshake: { manualPureFunctions: ["z", "prefixed"] },
+		},
 		// Single JS entry with no modulepreload links: no fallback fetch observer needed.
 		modulePreload: { polyfill: false },
 		outDir: fileURLToPath(new URL("../dist/web", import.meta.url)),
