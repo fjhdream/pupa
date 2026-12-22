@@ -6,8 +6,10 @@ import {
 	checkRows,
 	createLegacyStreamSpy,
 	type Gateway,
+	gateScope,
 	machineName,
 	type Outcome,
+	once,
 	openGateway,
 	pullContract,
 	running,
@@ -39,6 +41,11 @@ const claimed = {
 	dispatchedAt: 0,
 };
 
+const notInstalled = {
+	...readyReport(),
+	"claude-code": { installed: false, loggedIn: false, hint: "Install it." },
+};
+
 function outcomeOf(pulled: Pulled) {
 	if (pulled === undefined) return "unknown machine";
 	if (pulled.replaced) return "replaced";
@@ -47,6 +54,29 @@ function outcomeOf(pulled: Pulled) {
 		...pulled.abortRunIds.map(() => "abort"),
 	];
 	return parts.join(", ") || "nothing";
+}
+
+async function openStream(
+	{ coordinator }: Pick<Gateway, "coordinator">,
+	{ machineId, sessions }: Staged,
+	session: Session = "first",
+) {
+	const spy = createLegacyStreamSpy();
+	const close = await coordinator.connectLegacyStream(
+		machineId,
+		machineName,
+		sessions[session],
+		spy.connection,
+		version(streamContract),
+	);
+	function report() {
+		return coordinator.reportLegacyPrograms(
+			machineId,
+			sessions[session],
+			readyReport(),
+		);
+	}
+	return { ...spy, close, report };
 }
 
 test("a pull answers with the jobs and stops of its own session", async (t) => {
@@ -94,10 +124,7 @@ test("a pull answers with the jobs and stops of its own session", async (t) => {
 	await gateway.store.recordMachinePrograms({
 		id: unready.machineId,
 		connectionId: unready.sessions.first,
-		programs: {
-			...readyReport(),
-			"claude-code": { installed: false, loggedIn: false, hint: "Install it." },
-		},
+		programs: notInstalled,
 		at: at(0),
 	});
 	assert.equal(await pull(1)(unready), "nothing");
@@ -151,31 +178,12 @@ test("a waiting pull hears at once what concerns its machine", async (t) => {
 test("an open stream gets its jobs, and nothing once it is closed", async (t) => {
 	const gateway = await openGateway(t);
 	const { coordinator, store, deliveryId, ownerId } = gateway;
-	async function open(
-		{ machineId, sessions }: Staged,
-		session: Session = "first",
-	) {
-		const spy = createLegacyStreamSpy();
-		const close = await coordinator.connectLegacyStream(
-			machineId,
-			machineName,
-			sessions[session],
-			spy.connection,
-			version(streamContract),
-		);
-		return { ...spy, close };
-	}
-
 	for (const isDelivered of [true, false]) {
 		const staged = await gateway.stage(idle);
-		const { machineId, sessions } = staged;
+		const { machineId } = staged;
 		const runId = await gateway.queueRun(machineId, { isDelivered });
-		const stream = await open(staged);
-		await coordinator.reportLegacyPrograms(
-			machineId,
-			sessions.first,
-			readyReport(),
-		);
+		const stream = await openStream(gateway, staged);
+		await stream.report();
 		assert.equal((await stream.nextJob).runId, runId);
 		await stream.close();
 		await coordinator.cancelRun(deliveryId, runId);
@@ -184,11 +192,72 @@ test("an open stream gets its jobs, and nothing once it is closed", async (t) =>
 			["job"],
 		);
 
-		const next = await open(staged, "second");
+		const next = await openStream(gateway, staged, "second");
 		await store.revokeMachine(machineId, ownerId, at(0));
 		await coordinator.revokeMachine(machineId);
 		assert.deepEqual([stream.ends, next.ends], [[], ["aborted"]]);
 	}
+});
+
+test("an open stream hears of new jobs, and of a session that replaced it elsewhere", async (t) => {
+	const gateway = await openGateway(t);
+	const { queueRun, quiet } = gateway;
+	const [staged, neighbour] = [
+		await gateway.stage(idle),
+		await gateway.stage(idle),
+	];
+	const { machineId } = staged;
+	const stream = await openStream(gateway, staged);
+	const beside = await openStream(gateway, neighbour);
+	await stream.report();
+	await beside.report();
+	await queueRun("server");
+	const first = await queueRun(machineId);
+	assert.equal((await stream.nextJob).runId, first);
+
+	const other = await gateway.startAnother();
+	const next = await openStream(other, staged, "second");
+	const second = await queueRun(machineId);
+	await quiet();
+	assert.deepEqual(
+		stream.events.map(({ kind }) => kind),
+		["job", "replaced"],
+	);
+	assert.deepEqual(stream.ends, ["closed"]);
+	await next.report();
+	assert.equal((await next.nextJob).runId, second);
+	assert.deepEqual([beside.events, beside.ends, next.ends], [[], [], []]);
+});
+
+test("a stream that closes leaves the queue to the next session, which may have the program", async (t) => {
+	const gateway = await openGateway(t);
+	const { store, queueRun, quiet, storyOf } = gateway;
+	const staged = await gateway.stage(idle);
+	const { machineId, sessions } = staged;
+	const leaving = await openStream(gateway, staged);
+	await store.recordMachinePrograms({
+		id: machineId,
+		connectionId: sessions.first,
+		programs: notInstalled,
+		at: at(0),
+	});
+	const close = once(leaving.close);
+	let isTold = false;
+	const left = await gateScope.run(
+		{
+			afterStore: {
+				completeOutbox: async () => {
+					isTold = true;
+				},
+				machineState: async () => {
+					if (isTold) await close();
+				},
+			},
+		},
+		() => queueRun(machineId),
+	);
+	await quiet();
+	assert.deepEqual(await storyOf(left), []);
 });
 
 test("a heartbeat tells a session that it is no longer the current one", async (t) => {

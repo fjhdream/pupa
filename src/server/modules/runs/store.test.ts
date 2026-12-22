@@ -7,8 +7,10 @@ import {
 	newId,
 	type WorkspaceId,
 } from "../../../../packages/contract/src/ids.ts";
+import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import { contractVersion } from "../../../../packages/contract/src/version.ts";
 import { Email } from "../../../../packages/contract/src/web-api.ts";
+import { MountName } from "../../../../packages/contract/src/workspaces.ts";
 import {
 	connectMachine,
 	openWorld,
@@ -274,7 +276,15 @@ async function openMachine(t: TestContext) {
 	function runOn(machineId: MachineId) {
 		return run({ hostKind: "machine", machineId });
 	}
-	return { ...opened, addMachine, connect, reconnectedMachine, graceOf, runOn };
+	return {
+		...opened,
+		ownerId,
+		addMachine,
+		connect,
+		reconnectedMachine,
+		graceOf,
+		runOn,
+	};
 }
 
 test("sending a job ends its machine's grace unless another run there still waits out the drop", async (t) => {
@@ -374,6 +384,104 @@ test("only the current session of a machine can end its grace, and ends no other
 	assert.deepEqual(
 		[await graceOf(third.id), await graceOf(other.id)],
 		[null, at(50)],
+	);
+});
+
+test("a heartbeat speaks for the current session, and for a new one that registers", async (t) => {
+	const { store, ownerId, addMachine, connect } = await openMachine(t);
+	const programs = readyReport();
+	const fewer = {
+		...programs,
+		codex: { installed: false, loggedIn: false, hint: "Install it." },
+	};
+	const mounts = [{ name: MountName.parse("docs"), label: "Docs" }];
+	const others = [{ name: MountName.parse("site"), label: "Site" }];
+	const before = { contractVersion: "2.0.0", programs, mounts };
+	const news = { contractVersion: "2.4.0", programs: fewer, mounts: others };
+	const refused = { previousConnectionId: null, hurry: false };
+
+	for (const current of ["none", "own", "another"] as const) {
+		for (const register of [undefined, false, true]) {
+			for (const body of [{}, news]) {
+				for (const hurry of [false, true]) {
+					const id = await addMachine();
+					const own = await connect(id);
+					const another = newId.machineConnection();
+					const connectionId = current === "another" ? another : own;
+					await store.heartbeatMachine({
+						id,
+						connectionId,
+						register: true,
+						at: at(3),
+						...before,
+					});
+					if (current === "none") {
+						await store.disconnectMachineSession({
+							id,
+							connectionId,
+							at: at(3),
+							graceMs: 0,
+						});
+					}
+					if (hurry) await store.requestMachineReconnect(id);
+					const old = await store.machineState(id);
+					const answer = await store.heartbeatMachine({
+						id,
+						connectionId: own,
+						register,
+						at: at(4),
+						...body,
+					});
+					const now = await store.machineState(id);
+					const scene = { current, register, hurry, body };
+					if (register !== true && current !== "own") {
+						const gone = { replaced: false, expired: true, ...refused };
+						assert.deepEqual(
+							{ scene, answer, now },
+							{
+								scene,
+								answer:
+									current === "none" ? gone : { replaced: true, ...refused },
+								now: old,
+							},
+						);
+						continue;
+					}
+					assert.deepEqual(
+						{ scene, answer, now },
+						{
+							scene,
+							answer: {
+								replaced: false,
+								previousConnectionId: current === "another" ? another : null,
+								hurry,
+							},
+							now: {
+								...old,
+								connectionId: own,
+								lastSeenAt: at(4),
+								// A session that registers has yet to look for its programs.
+								...(register === true ? { programs: null } : {}),
+								...body,
+							},
+						},
+					);
+				}
+			}
+		}
+	}
+
+	const revoked = await addMachine();
+	const connectionId = await connect(revoked);
+	await store.revokeMachine(revoked, ownerId, at(3));
+	assert.equal(
+		await store.heartbeatMachine({
+			id: revoked,
+			connectionId,
+			register: true,
+			at: at(4),
+		}),
+		null,
 	);
 });
 

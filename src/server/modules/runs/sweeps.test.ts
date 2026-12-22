@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { newId } from "../../../../packages/contract/src/ids.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import {
 	checkRows,
@@ -216,6 +217,66 @@ test("a sweep ends or parks every run whose time is over, and no other", async (
 		client.abort();
 		await pull.answer;
 	});
+});
+
+test("a run that a machine took and never started waits on as the room already said", async (t) => {
+	const gateway = await openGateway(t);
+	const { store, coordinator } = gateway;
+	const { runId, machineId, sessions, changes } = await gateway.stage({
+		...running,
+		...waiting,
+		started: false,
+		dispatched: false,
+		seen: -1,
+	});
+	const [taken] = await store.claimMachineRuns({
+		machineId,
+		connectionId: sessions.first,
+		readyRunners: ["claude-code"],
+		limit: 1,
+		onlyRunId: runId,
+		nowIso: at(-4),
+		leaseExpiresAtIso: at(0),
+	});
+	assert.equal(taken?.status, "leased");
+	await coordinator.reconcileOnce();
+	const { run, story } = await changes();
+	assert.deepEqual(story, []);
+	assert.deepEqual(
+		{ status: run.status ?? "waiting", rerun: run.reranPending },
+		{ status: "waiting", rerun: true },
+	);
+	assert.equal((await store.durableRun(runId))?.graceDeadline, at(5));
+});
+
+test("an upload that nobody sent goes with the next sweep, or within a minute", async (t) => {
+	const { store, deliveryId, coordinator, pass } = await openGateway(t);
+	async function abandon() {
+		const id = newId.image();
+		await store.insertImageClaim({
+			id,
+			deliveryId,
+			uploaderId: newId.member(),
+			name: "chart.png",
+			mediaType: "image/png",
+			bytes: 5,
+			objectKey: `staging/${id}`,
+			status: "pending",
+			createdAt: at(-60),
+			expiresAt: at(0),
+		});
+		return async () => (await store.imageClaim(deliveryId, id)) === undefined;
+	}
+	for (let sweep = 0; sweep < 2; sweep += 1) {
+		const isGone = await abandon();
+		await coordinator.reconcileOnce();
+		assert.equal(await isGone(), true);
+	}
+	const isGone = await abandon();
+	await pass(58);
+	assert.equal(await isGone(), false);
+	await pass(2);
+	assert.equal(await isGone(), true);
 });
 
 test("a sweep loses to a stop or a machine that comes first", async (t) => {
