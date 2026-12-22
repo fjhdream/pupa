@@ -356,7 +356,7 @@ test("a run whose trigger is gone fails and says so", async (t) => {
 		...running,
 		status: "finished",
 	});
-	const runId = await gateway.queueRun("machine", machineId, {
+	const runId = await gateway.queueRun(machineId, {
 		hasTrigger: false,
 	});
 	const pulled = await gateway.coordinator.pullMachineJobs(

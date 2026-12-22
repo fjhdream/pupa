@@ -311,7 +311,7 @@ test("a mention of a machine agent queues, waits or fails by where the machine i
 		],
 	];
 	await checkRows(gateway, idle, rows, async ({ machineId }) => {
-		const runId = await gateway.queueRun("machine", machineId);
+		const runId = await gateway.queueRun(machineId);
 		const run = await gateway.store.durableRun(runId);
 		const story = await gateway.storyOf(runId);
 		return [run?.status, ...story].join(", ");

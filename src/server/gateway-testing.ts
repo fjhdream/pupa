@@ -5,11 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import { Handle } from "../../packages/contract/src/events.ts";
+import {
+	type AgentMember,
+	type EventBody,
+	Handle,
+	type Message,
+} from "../../packages/contract/src/events.ts";
 import {
 	type DeliveryId,
 	type MachineConnectionId,
 	type MachineId,
+	type MemberId,
 	newId,
 	type RunId,
 	type UserId,
@@ -25,9 +31,13 @@ import { Email } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createLocalEventStream } from "./event-stream.ts";
-import { createDirectoryObjectStore } from "./modules/images/index.ts";
+import {
+	createDirectoryObjectStore,
+	type ObjectStore,
+} from "./modules/images/index.ts";
 import { openRooms, type Rooms } from "./modules/rooms/index.ts";
 import {
+	type CoordinatorRole,
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
 } from "./modules/runs/index.ts";
@@ -74,6 +84,15 @@ export interface GateHooks {
 }
 
 export const gateScope = new AsyncLocalStorage<GateHooks>();
+
+export function once(action: () => Promise<unknown>) {
+	let isFirst = true;
+	return async () => {
+		if (!isFirst) return;
+		isFirst = false;
+		await action();
+	};
+}
 
 export function wrapStore(rawStore: Store): Store {
 	return new Proxy(rawStore, {
@@ -127,6 +146,30 @@ export function wrapRooms(rawRooms: Rooms): Rooms {
 			}
 			const value = Reflect.get(target, prop, receiver);
 			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+}
+
+function following<T extends object>(
+	target: T,
+	calls: Set<Promise<unknown>>,
+): T {
+	return new Proxy(target, {
+		get(of, prop, receiver) {
+			const value = Reflect.get(of, prop, receiver);
+			if (typeof value !== "function") return value;
+			return (...args: unknown[]) => {
+				const result = Reflect.apply(value, of, args);
+				if (result instanceof Promise) {
+					calls.add(result);
+					result
+						.catch(() => {})
+						.finally(() => {
+							calls.delete(result);
+						});
+				}
+				return result;
+			};
 		},
 	});
 }
@@ -213,20 +256,60 @@ export interface Staged {
 	changes: Changes;
 }
 
-export interface Gateway {
-	store: Store;
+export interface ServerOptions {
+	// With a runner the server runs agents, too.
+	serverRunner?: AgentRunner;
+	role?: CoordinatorRole;
+	maxServerConcurrency?: number;
+	// Look for runs that no durable row tracks, as a starting server does.
+	adoptsRuns?: boolean;
+}
+
+export interface GatewayOptions extends ServerOptions {
+	// Then only `pass` ends a timeout of the server, too.
+	mocksTimeouts?: boolean;
+}
+
+export interface Server {
 	rooms: Rooms;
 	coordinator: DurableRunCoordinator;
+	nodeId: string;
+}
+
+type RunQueued = Extract<EventBody, { kind: "run.queued" }>["run"];
+
+export interface Mention {
+	hasTrigger?: boolean;
+	// Without it only the room knows of the run.
+	isDelivered?: boolean;
+	// A member that is not in the room yet joins it first.
+	agentId?: MemberId;
+	agent?: Partial<AgentMember["agent"]>;
+	run?: Pick<RunQueued, "thinking" | "sync">;
+	message?: Partial<Message>;
+}
+
+export interface Gateway extends Server {
+	store: Store;
+	objectStore: ObjectStore;
+	dataDir: string;
 	ownerId: UserId;
 	deliveryId: DeliveryId;
+	// The names of the errors that every server of this gateway logged.
+	errors: string[];
 	stage(scene: Scene): Promise<Staged>;
-	// Without `isDelivered` only the room knows of the run.
-	queueRun(
-		host: Scene["host"],
-		machineId: MachineId,
-		options?: { hasTrigger?: boolean; isDelivered?: boolean },
-	): Promise<RunId>;
+	queueRun(host: "server" | MachineId, mention?: Mention): Promise<RunId>;
 	storyOf(runId: RunId, since?: number): Promise<string[]>;
+	// Waits for the run to finish.
+	ending(runId: RunId): Promise<string[]>;
+	// A second server with the same database, which hears no signal of the first.
+	startAnother(options?: ServerOptions): Promise<Server>;
+	until(isTrue: () => Promise<boolean> | boolean): Promise<void>;
+	// Settles once no server has a store call under way, except for those that
+	// the test itself holds.
+	quiet(held?: number): Promise<void>;
+	// Moves the clock and lets the timers of every server run.
+	pass(seconds: number, held?: number): Promise<void>;
 	// `waits` settles once the pull has nothing to return and listens for a wakeup.
 	startPull(
 		machineId: MachineId,
@@ -260,69 +343,121 @@ function secondsFromNow(iso: string) {
 
 export async function openGateway(
 	t: TestContext,
-	serverRunner?: AgentRunner,
+	{ mocksTimeouts = false, ...options }: GatewayOptions = {},
 ): Promise<Gateway> {
 	// A promise that never settles would let the process end with code 0, and
 	// the test would be gone without a word.
+	let isOverdue = false;
 	const overdue = setTimeout(() => {
+		isOverdue = true;
 		throw new Error("The test waits for something that does not come.");
 	}, 30_000);
-	t.after(() => clearTimeout(overdue));
-	t.mock.timers.enable({ apis: ["setInterval"] });
+	// Taken here, because the timers of a test may be mocked by then.
+	const stopWaiting = clearTimeout.bind(undefined, overdue);
+	t.mock.timers.enable({
+		apis: mocksTimeouts ? ["setInterval", "setTimeout"] : ["setInterval"],
+	});
 	const dir = mkdtempSync(join(tmpdir(), "pupa-gateway-"));
-	const log = createLogger(() => {});
-	const store = await openPostgresStore(await createTestDatabase());
-	const local = createLocalEventStream({ store });
-	const listening = new Map<AbortSignal, () => void>();
-	const eventStream: typeof local = {
-		...local,
-		waitForSignal: (matches, timeoutMs, signal) => {
-			const woke = local.waitForSignal(matches, timeoutMs, signal);
-			if (signal !== undefined) listening.get(signal)?.();
-			return woke;
+	const errors: string[] = [];
+	const quietLog = createLogger(() => {});
+	const log = {
+		...quietLog,
+		error: (event: string) => {
+			errors.push(event);
 		},
 	};
+	const store = await openPostgresStore(await createTestDatabase());
+	const listening = new Map<AbortSignal, () => void>();
 	const objectStore = createDirectoryObjectStore({
 		dataDir: dir,
 		sweepIntervalMs: 0,
 	});
+	let clock = 0;
 	function now() {
-		return Date.parse(at(0));
+		return Date.parse(at(clock));
 	}
 	const graceMs = graceSeconds * 1000;
-	const rooms = await openRooms({
-		dataDir: dir,
-		store,
-		log,
-		eventStream,
-		graceMs,
-		idleEvictMs: 0,
-		evictSweepMs: 0,
-		reconcileStartup: false,
-		now,
-	});
-	const coordinator = createDurableRunCoordinator({
-		store: wrapStore(store),
-		rooms: wrapRooms(rooms),
-		eventStream,
-		objectStore,
-		runners: { "claude-code": serverRunner ?? (async () => ({ reply: "" })) },
-		log,
-		dataDir: dir,
-		role: serverRunner === undefined ? "control" : "all",
-		graceMs,
-		now,
-	});
-	await coordinator.ready();
+	const calls = new Set<Promise<unknown>>();
+	const closing: Array<() => Promise<void>> = [];
+
+	async function startAnother({
+		serverRunner,
+		role = serverRunner === undefined ? "control" : "all",
+		maxServerConcurrency,
+		adoptsRuns = false,
+	}: ServerOptions = {}): Promise<Server> {
+		const local = createLocalEventStream({ store: following(store, calls) });
+		const eventStream: typeof local = {
+			...local,
+			waitForSignal: (matches, timeoutMs, signal) => {
+				const woke = local.waitForSignal(matches, timeoutMs, signal);
+				if (signal !== undefined) listening.get(signal)?.();
+				return woke;
+			},
+		};
+		const rooms = await openRooms({
+			dataDir: dir,
+			store: following(store, calls),
+			log,
+			eventStream,
+			graceMs,
+			idleEvictMs: 0,
+			evictSweepMs: 0,
+			reconcileStartup: adoptsRuns ? "untracked" : false,
+			now,
+		});
+		const coordinator = createDurableRunCoordinator({
+			store: following(wrapStore(store), calls),
+			rooms: following(wrapRooms(rooms), calls),
+			eventStream,
+			objectStore,
+			runners: { "claude-code": serverRunner ?? (async () => ({ reply: "" })) },
+			log,
+			dataDir: dir,
+			role,
+			graceMs,
+			maxServerConcurrency,
+			now,
+		});
+		closing.push(async () => {
+			await coordinator.shutdown();
+			await rooms.close();
+			await eventStream.close();
+		});
+		await coordinator.ready();
+		return { rooms, coordinator, nodeId: eventStream.nodeId };
+	}
+
+	const { rooms, coordinator, nodeId } = await startAnother(options);
 	t.after(async () => {
-		await coordinator.shutdown();
-		await rooms.close();
-		await eventStream.close();
+		await Promise.all(closing.map((close) => close()));
 		await objectStore.close();
 		await store.close();
 		t.mock.timers.reset();
 		rmSync(dir, { recursive: true, force: true });
+		stopWaiting();
 	});
+
+	async function until(isTrue: () => Promise<boolean> | boolean) {
+		while (!(await isTrue())) {
+			assert.ok(!isOverdue);
+			await flushAsync();
+		}
+	}
+
+	async function quiet(held = 0) {
+		let turns = 0;
+		await until(() => {
+			turns = calls.size <= held ? turns + 1 : 0;
+			return turns > 1;
+		});
+	}
+
+	async function pass(seconds: number, held = 0) {
+		clock += seconds;
+		t.mock.timers.tick(seconds * 1000);
+		await quiet(held);
+	}
 
 	const ownerId = newId.user();
 	const owner = {
@@ -340,34 +475,43 @@ export async function openGateway(
 	const deliveryId = created.delivery.id;
 
 	async function queueRun(
-		host: Scene["host"],
-		machineId: MachineId,
-		{ hasTrigger = true, isDelivered = true } = {},
+		host: "server" | MachineId,
+		{
+			hasTrigger = true,
+			isDelivered = true,
+			agentId = newId.member(),
+			agent,
+			run,
+			message,
+		}: Mention = {},
 	) {
-		const [agentId, runId] = [newId.member(), newId.run()];
+		const runId = newId.run();
 		const triggerMessageId = newId.message();
 		await rooms.withRoom(deliveryId, async (room) => {
-			const author = room.state().members.find(({ kind }) => kind === "human");
+			const { members } = room.state();
+			const author = members.find(({ kind }) => kind === "human");
 			assert.ok(author);
-			await room.append([
-				{
-					kind: "member.joined",
-					member: {
-						id: agentId,
-						kind: "agent",
-						handle: Handle.parse(`agent-${room.state().members.length}`),
-						displayName: "Claude",
-						agent: {
-							runner: "claude-code",
-							model: "claude-sonnet-5-5",
-							permissions: defaultClaudePermissions,
-							host:
-								host === "server"
-									? { kind: "server" }
-									: { kind: "machine", machineId, machineName },
-						},
-					},
+			const joins: EventBody = {
+				kind: "member.joined",
+				member: {
+					id: agentId,
+					kind: "agent",
+					handle: Handle.parse(`agent-${members.length}`),
+					displayName: "Claude",
+					agent: {
+						runner: "claude-code",
+						model: "claude-sonnet-5-5",
+						permissions: defaultClaudePermissions,
+						host:
+							host === "server"
+								? { kind: "server" }
+								: { kind: "machine", machineId: host, machineName },
+						...agent,
+					} as AgentMember["agent"],
 				},
+			};
+			await room.append([
+				...(members.some(({ id }) => id === agentId) ? [] : [joins]),
 				{
 					kind: "message.posted",
 					message: {
@@ -375,9 +519,13 @@ export async function openGateway(
 						authorId: author.id,
 						body: "Please look",
 						mentions: [agentId],
+						...message,
 					},
 				},
-				{ kind: "run.queued", run: { id: runId, agentId, triggerMessageId } },
+				{
+					kind: "run.queued",
+					run: { id: runId, agentId, triggerMessageId, ...run },
+				},
 			]);
 		});
 		if (isDelivered) await coordinator.drainOutboxOnce();
@@ -453,6 +601,13 @@ export async function openGateway(
 		return events.slice(since).flatMap((event) => tell(event, runId));
 	}
 
+	async function ending(runId: RunId) {
+		await until(
+			async () => (await store.durableRun(runId))?.status === "finished",
+		);
+		return storyOf(runId);
+	}
+
 	async function follow(runId: RunId, sessions: Sessions): Promise<Changes> {
 		const before = new Map(
 			Object.entries((await store.durableRun(runId)) ?? {}),
@@ -491,7 +646,9 @@ export async function openGateway(
 			`hash_${machineId}`,
 		);
 		await connect(machineId, sessions.first, { ...scene, reported: true });
-		const runId = await queueRun(scene.host, machineId);
+		const runId = await queueRun(
+			scene.host === "server" ? "server" : machineId,
+		);
 		assert.equal((await store.durableRun(runId))?.status, "queued");
 		const isServerRun = scene.host === "server";
 		if (scene.epoch === 1) {
@@ -543,15 +700,26 @@ export async function openGateway(
 		return { waits: waits.promise, answer };
 	}
 
+	// Work left from the start would take a run before the hooks of a test apply.
+	await quiet();
 	return {
 		store,
+		objectStore,
+		dataDir: dir,
 		rooms,
 		coordinator,
+		nodeId,
 		ownerId,
 		deliveryId,
+		errors,
 		stage,
 		queueRun,
 		storyOf,
+		ending,
+		startAnother,
+		until,
+		quiet,
+		pass,
 		startPull,
 	};
 }
@@ -600,12 +768,7 @@ export function interrupted<T>(
 	meanwhile: () => Promise<unknown>,
 	call: () => Promise<T>,
 ) {
-	let isFirst = true;
-	async function hook() {
-		if (!isFirst) return;
-		isFirst = false;
-		await meanwhile();
-	}
+	const hook = once(meanwhile);
 	return gateScope.run(
 		where === "in the room"
 			? { beforeWithRoom: hook }

@@ -124,7 +124,7 @@ test("a waiting pull hears at once what concerns its machine", async (t) => {
 		});
 	}
 	const news: Array<[string, Scene, (staged: Staged) => Promise<unknown>]> = [
-		["job", idle, ({ machineId }) => gateway.queueRun("machine", machineId)],
+		["job", idle, ({ machineId }) => gateway.queueRun(machineId)],
 		["job", { ...queued, reported: false }, reports],
 		["abort", running, ({ runId }) => coordinator.cancelRun(deliveryId, runId)],
 		["replaced", idle, registers],
@@ -169,7 +169,7 @@ test("an open stream gets its jobs, and nothing once it is closed", async (t) =>
 	for (const isDelivered of [true, false]) {
 		const staged = await gateway.stage(idle);
 		const { machineId, sessions } = staged;
-		const runId = await gateway.queueRun("machine", machineId, { isDelivered });
+		const runId = await gateway.queueRun(machineId, { isDelivered });
 		const stream = await open(staged);
 		await coordinator.reportLegacyPrograms(
 			machineId,

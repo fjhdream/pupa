@@ -63,7 +63,7 @@ test("a stop holds for a run that has not reached the queue yet", async (t) => {
 		...running,
 		status: "finished",
 	});
-	const runId = await gateway.queueRun("machine", machineId, {
+	const runId = await gateway.queueRun(machineId, {
 		isDelivered: false,
 	});
 	await coordinator.cancelRun(deliveryId, runId);
@@ -98,15 +98,16 @@ test("an agent on the server works until it is done or stopped, however long it 
 			}),
 	];
 	const stoppable = Promise.withResolvers<RunRequest>();
-	const gateway = await openGateway(t, async (request) => {
-		const answer = answers.shift();
-		assert.ok(answer);
-		return answer(request);
+	const gateway = await openGateway(t, {
+		serverRunner: async (request) => {
+			const answer = answers.shift();
+			assert.ok(answer);
+			return answer(request);
+		},
 	});
 	const { store, coordinator, deliveryId } = gateway;
-	const { machineId } = await gateway.stage({ ...running, status: "finished" });
 
-	const lasting = await gateway.queueRun("server", machineId);
+	const lasting = await gateway.queueRun("server");
 	await working.promise;
 	const claimed = await store.durableRun(lasting);
 	assert.equal(claimed?.status, "leased");
@@ -125,7 +126,7 @@ test("an agent on the server works until it is done or stopped, however long it 
 		"succeeded",
 	]);
 
-	const stopped = await gateway.queueRun("server", machineId);
+	const stopped = await gateway.queueRun("server");
 	await stoppable.promise;
 	await coordinator.cancelRun(deliveryId, stopped);
 	assert.deepEqual(await ending(gateway, stopped), [
