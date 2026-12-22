@@ -37,18 +37,14 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	const command = dialog
 		.getByRole("figure", { name: "启动命令" })
 		.locator("pre");
-	await expect(command).toHaveText(
-		`pnpm -C <Pupa 的代码目录> machine --server ${baseURL}`,
-	);
+	await expect(command).toHaveText(`curl -fsSL ${baseURL}/connect.sh | sh`);
 	await expect(command).not.toContainText(token);
 	await expect(dialog).toContainText(
-		"在目标电脑的 Pupa 目录先运行 pnpm install，再替换命令中的目录。",
+		"在目标电脑的终端运行，需要 Node.js 24 或更高版本。",
 	);
 	await expect(dialog).toContainText(
-		"看到 Machine token 时粘贴令牌并回车，输入不会显示。",
+		"终端询问时粘贴，连上后会存在那台电脑上。令牌只在这里显示一次",
 	);
-	await expect(dialog).toContainText("--mount 名称=路径");
-	await expect(dialog).toContainText("令牌只显示这一次");
 	const row = dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" });
 	await expect(row).toContainText("离线");
 	await shot(ben.page, "machines-01-created");

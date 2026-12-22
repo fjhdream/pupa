@@ -82,7 +82,9 @@ test("a machine that returns during the grace period resumes without a failure c
 	await machine.stop();
 	await send(ben.page, "@ben-codex 等机器回来");
 	await expectWaiting(ben.page);
-	const returned = await machines.start(command, token);
+	const returned = await machines.start(command, token, {
+		useSavedToken: true,
+	});
 	await expect(runGroup(ben.page)).toHaveAttribute("data-state", "succeeded", {
 		timeout: 25_000,
 	});

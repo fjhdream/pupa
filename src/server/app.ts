@@ -45,6 +45,7 @@ import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import { type Callers, callersOver } from "./callers.ts";
 import type { ServerConfig } from "./config.ts";
+import { connectRoutes } from "./connect-script.ts";
 import { createPostgresEventStream, type EventStream } from "./event-stream.ts";
 import { createGuard, isMachinePath } from "./guard.ts";
 import { fail, notFound } from "./http.ts";
@@ -572,6 +573,8 @@ const build = async (
 		}
 		await next();
 	});
+
+	connectRoutes(app, options.publicUrl);
 
 	const contract = { ...defaultWindows, ...options.contract };
 	app.use("/api/*", async (c, next) => {

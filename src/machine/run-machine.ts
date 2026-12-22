@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { connectCommand } from "../../packages/contract/src/connect.ts";
 import {
 	blockedDeliverySentence,
 	chatAssetsSubdir,
@@ -128,6 +129,7 @@ export type MachineOptions = {
 	childrenDir?: string;
 	diagnostics?: MachineDiagnostics;
 	transport?: MachineTransport;
+	onConnected?: () => void;
 };
 
 export class MachineTokenRejectedError extends Error {
@@ -145,7 +147,7 @@ export class MachineOutdatedError extends Error {
 
 	constructor(serverUrl: string) {
 		super(
-			`${serverUrl} no longer serves this version of the machine program. Update Pupa's code on this computer (git pull, then pnpm install) and start the machine again.`,
+			`${serverUrl} no longer serves this version of the machine program. Start the current one with: ${connectCommand(serverUrl)}`,
 		);
 	}
 }
@@ -330,6 +332,7 @@ export const runMachine = async ({
 	childrenDir,
 	diagnostics,
 	transport,
+	onConnected,
 }: MachineOptions): Promise<void> => {
 	const idle = new AbortController();
 	const signal = AbortSignal.any([stopSignal, idle.signal]);
@@ -1521,6 +1524,7 @@ export const runMachine = async ({
 			workspacesRoot,
 			mounts: wireMounts.map((mount) => mount.name),
 		});
+		onConnected?.();
 
 		let outcome: SessionOutcome = "opened";
 		const currentOutcome = (): SessionOutcome => outcome;
@@ -1877,7 +1881,7 @@ export const runMachine = async ({
 					log.error("machine.outdated", {
 						serverUrl,
 						contract: contractVersion.machine,
-						hint: "Update Pupa's code on this computer and start the machine again.",
+						hint: `Start the current version with: ${connectCommand(serverUrl)}. In a checkout, run git pull and pnpm install first.`,
 					});
 					throw new MachineOutdatedError(serverUrl);
 				case "replaced":

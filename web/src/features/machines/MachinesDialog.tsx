@@ -1,3 +1,4 @@
+import { connectCommand } from "@pupa/contract/connect.ts";
 import { runnerOrder } from "@pupa/contract/events.ts";
 import type { MachineId } from "@pupa/contract/ids.ts";
 import type {
@@ -10,7 +11,7 @@ import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyBlock, CopyField } from "../../CopyField.tsx";
 import { Dialog } from "../../Dialog.tsx";
 import { listDate } from "../../format.ts";
-import { locale, t } from "../../i18n.ts";
+import { t } from "../../i18n.ts";
 import {
 	AlertIcon,
 	CheckIcon,
@@ -33,12 +34,6 @@ import {
 } from "../../labels.ts";
 import { machineLabel } from "./agent-host.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
-
-const machineCommand = (origin: string) =>
-	t(
-		`pnpm -C <Pupa 的代码目录> machine --server ${origin}`,
-		`pnpm -C <path-to-Pupa> machine --server ${origin}`,
-	);
 
 export const Presence = ({ online }: { online: boolean }) => (
 	<span className="presence" data-online={online}>
@@ -359,47 +354,16 @@ const NewMachine = ({
 			)}
 		</h3>
 		<p className="field-hint">
-			{locale() === "zh-CN" ? (
-				<>
-					在目标电脑的 Pupa 目录先运行 <code>pnpm install</code>
-					，再替换命令中的目录。
-				</>
-			) : (
-				<>
-					Run <code>pnpm install</code> in Pupa, then replace the path.
-				</>
+			{t(
+				"在目标电脑的终端运行，需要 Node.js 24 或更高版本。",
+				"Run on that computer with Node.js 24+.",
 			)}
 		</p>
 		<CopyBlock
 			label={t("启动命令", "Start command")}
-			value={machineCommand(window.location.origin)}
+			value={connectCommand(window.location.origin)}
 			copyLabel={t("复制命令", "Copy command")}
 		/>
-		<p className="field-hint" data-copy="permission">
-			{locale() === "zh-CN" ? (
-				<>
-					默认使用远程工作桌，附加 <code>--mount 名称=路径</code>{" "}
-					可授权本机目录。
-				</>
-			) : (
-				<>
-					Pupa uses a remote desk by default. Add <code>--mount name=path</code>{" "}
-					to share a local folder.
-				</>
-			)}
-		</p>
-		<p className="field-hint" data-copy="permission">
-			{locale() === "zh-CN" ? (
-				<>
-					看到 <code>Machine token</code> 时粘贴令牌并回车，输入不会显示。
-				</>
-			) : (
-				<>
-					At <code>Machine token</code>, paste your token and press Enter. What
-					you type stays hidden.
-				</>
-			)}
-		</p>
 		<CopyField
 			label={t("令牌", "Token")}
 			value={created.token}
@@ -407,8 +371,8 @@ const NewMachine = ({
 		/>
 		<p className="new-machine-warning">
 			{t(
-				"令牌只显示这一次，丢失后需撤销并重新添加机器。",
-				"Pupa shows this token only once. If you lose it, revoke the machine and add it again.",
+				"终端询问时粘贴，连上后会存在那台电脑上。令牌只在这里显示一次，丢失后需撤销并重新添加机器。",
+				"Paste it when the terminal asks. That computer saves it once connected. Pupa shows it only once. If you lose it before then, revoke the machine and add it again.",
 			)}
 		</p>
 		<button type="button" className="link-button" onClick={onDone}>

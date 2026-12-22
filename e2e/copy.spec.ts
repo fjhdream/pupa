@@ -31,7 +31,5 @@ test("a denied clipboard write still copies the machine token and the start comm
 	await expect(copyCommand).toHaveText("已复制");
 	await expect
 		.poll(() => page.evaluate("navigator.clipboard.readText()"))
-		.toBe(
-			`pnpm -C <Pupa 的代码目录> machine --server ${new URL(page.url()).origin}`,
-		);
+		.toBe(`curl -fsSL ${new URL(page.url()).origin}/connect.sh | sh`);
 });
