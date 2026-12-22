@@ -1,0 +1,282 @@
+import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import pg from "pg";
+import { emptyContext } from "../../packages/contract/src/context.ts";
+import {
+	type DeliveryId,
+	type MachineConnectionId,
+	type MachineId,
+	type MemberId,
+	newId,
+	type RunId,
+	type WorkspaceId,
+} from "../../packages/contract/src/ids.ts";
+import { contractVersion } from "../../packages/contract/src/version.ts";
+import { Email } from "../../packages/contract/src/web-api.ts";
+import { defaultOrgId, type OutboxTopic, type Store } from "./store.ts";
+import { openPostgresStore } from "./store-postgres.ts";
+import { createTestDatabase } from "./test-postgres.ts";
+
+type DurableRun = Awaited<ReturnType<Store["unfinishedDurableRuns"]>>[number];
+
+const roomHolder = "room-holder";
+
+export function at(seconds: number) {
+	return new Date(Date.UTC(2026, 11, 22, 9, 0, seconds)).toISOString();
+}
+
+// Times are seconds from now, which is at(0).
+export interface RunState {
+	status: DurableRun["status"];
+	cancelled: boolean;
+	dispatched: boolean;
+	rerun: boolean;
+	started: boolean;
+	grace: number | null;
+	lease: number | null;
+}
+
+// "server, was mine" is a server run that still names my machine.
+export type Host = "server" | "server, was mine" | "mine" | "theirs";
+
+export interface RunPlan extends RunState {
+	seq: number;
+	host: Host;
+	runner: "claude-code" | "codex";
+}
+
+export interface EntryPlan {
+	seq: number | null;
+	topic: OutboxTopic;
+	handled: boolean;
+	names: "no run" | "a run still to insert" | "an inserted run";
+}
+
+export interface QueuedRun extends RunPlan {
+	id: RunId;
+	agentId: MemberId;
+}
+
+export interface World {
+	store: Store;
+	url: string;
+	db: pg.Client;
+	room: DeliveryId;
+	otherRoom: DeliveryId;
+	roomEpoch: number;
+	mine: MachineId;
+	theirs: MachineId;
+	connection: MachineConnectionId;
+	theirConnection: MachineConnectionId;
+}
+
+export async function openWorld(t: TestContext): Promise<World> {
+	const url = await createTestDatabase();
+	const store = await openPostgresStore(url);
+	t.after(() => store.close());
+	const db = new pg.Client({ connectionString: url });
+	await db.connect();
+	t.after(() => db.end());
+
+	const ownerId = newId.user();
+	await store.insertUser(
+		{
+			user: {
+				id: ownerId,
+				email: Email.parse("queue@example.com"),
+				displayName: "Queue",
+			},
+			passwordHash: "unused",
+		},
+		at(-60),
+	);
+	const [mine, theirs] = [newId.machine(), newId.machine()];
+	const connection = newId.machineConnection();
+	const theirConnection = newId.machineConnection();
+	for (const [id, connectionId] of [
+		[mine, connection],
+		[theirs, theirConnection],
+	] as const) {
+		await store.insertMachine(
+			{ id, ownerId, name: id, createdAt: at(-60) },
+			`hash_${id}`,
+		);
+		await store.connectMachineSession({
+			id,
+			connectionId,
+			contractVersion: String(contractVersion.machine),
+			at: at(-60),
+		});
+	}
+	const [room, otherRoom] = [newId.delivery(), newId.delivery()];
+	for (const id of [room, otherRoom]) {
+		await store.insertDelivery({
+			id,
+			title: "Queue",
+			brief: "",
+			ownerId: newId.member(),
+			createdAt: at(-60),
+			orgId: defaultOrgId,
+		});
+	}
+	const lease = await store.acquireRoomLease(
+		room,
+		roomHolder,
+		at(-60),
+		at(3_600),
+	);
+	assert.ok(lease);
+	return {
+		store,
+		url,
+		db,
+		room,
+		otherRoom,
+		roomEpoch: lease.epoch,
+		mine,
+		theirs,
+		connection,
+		theirConnection,
+	};
+}
+
+export async function emptyWorld({ db }: World) {
+	await db.query("DELETE FROM durable_runs");
+	await db.query("DELETE FROM outbox");
+	await db.query("DELETE FROM workspaces");
+}
+
+export async function insertRun(store: Store, world: World, run: QueuedRun) {
+	const onMachine = run.host === "mine" || run.host === "theirs";
+	const machineId = run.host === "theirs" ? world.theirs : world.mine;
+	const inserted = await store.insertDurableRun({
+		id: run.id,
+		deliveryId: world.room,
+		agentId: run.agentId,
+		triggerMessageId: newId.message(),
+		queuedSeq: run.seq,
+		hostKind: onMachine ? "machine" : "server",
+		machineId: run.host === "server" ? null : machineId,
+		machineName: null,
+		runner: run.runner,
+		createdAt: at(-60),
+	});
+	assert.equal(inserted, true);
+}
+
+export async function bringTo(store: Store, runId: RunId, state: RunState) {
+	const updatedAt = at(-50);
+	if (state.started) {
+		await store.updateDurableRunStart({
+			runId,
+			epoch: 0,
+			startedAt: at(-55),
+			seenContext: emptyContext,
+			preserveGrace: true,
+			updatedAt,
+		});
+	}
+	await store.renewDurableRunLease({
+		runId,
+		epoch: 0,
+		status: state.status === "finished" ? "leased" : state.status,
+		leaseExpiresAt: state.lease === null ? null : at(state.lease),
+		dispatchedAt: state.dispatched ? at(-52) : null,
+		reranPending: state.rerun,
+		graceDeadline: state.grace === null ? null : at(state.grace),
+		updatedAt,
+	});
+	if (state.cancelled) await store.requestDurableRunCancel(runId, updatedAt);
+	if (state.status === "finished") {
+		await store.settleDurableRun({ runId, updatedAt });
+	}
+}
+
+export async function announce(
+	store: Store,
+	{ room, roomEpoch }: World,
+	agentId: MemberId,
+	entries: EntryPlan[],
+	insertedRun: RunId,
+) {
+	const items = entries.map(({ seq, topic, names }) => {
+		const named = names === "an inserted run" ? insertedRun : newId.run();
+		return {
+			id: `obx_${newId.run()}`,
+			topic,
+			deliveryId: room,
+			agentId,
+			runId: names === "no run" ? undefined : named,
+			eventSeq: seq ?? undefined,
+			payload: {},
+			createdAt: at(-60),
+		};
+	});
+	await store.appendRoomEvents({
+		deliveryId: room,
+		holderId: roomHolder,
+		epoch: roomEpoch,
+		events: [],
+		outboxItems: items,
+	});
+	for (const [index, { id }] of items.entries()) {
+		if (entries[index]?.handled) await store.completeOutbox(id, at(-50));
+	}
+}
+
+export async function insertWorkspace(
+	{ store }: World,
+	deliveryId: DeliveryId,
+	memberId: MemberId,
+): Promise<WorkspaceId> {
+	const id = newId.workspace();
+	await store.insertWorkspace({
+		id,
+		deliveryId,
+		memberId,
+		hostKind: "server",
+		machineId: null,
+		backing: { kind: "remote-desk" },
+		syncMode: "manual",
+		createdAt: at(-60),
+		updatedAt: at(-60),
+	});
+	return id;
+}
+
+export async function startServerSync(
+	store: Store,
+	deliveryId: DeliveryId,
+	workspaceId: WorkspaceId,
+	claimImmediately = true,
+) {
+	const { kind } = await store.enqueueOrClaimServerWorkspaceSync({
+		id: newId.workspaceSync(),
+		workspaceId,
+		deliveryId,
+		direction: "pull",
+		requestedBy: null,
+		claimOwner: "sync-worker",
+		createdAt: at(-50),
+		claimImmediately,
+	});
+	assert.equal(kind, claimImmediately ? "claimed" : "queued");
+}
+
+export async function startMachineSync(
+	store: Store,
+	{ room, mine }: World,
+	workspaceId: WorkspaceId,
+) {
+	await store.enqueueWorkspaceSync({
+		id: newId.workspaceSync(),
+		workspaceId,
+		deliveryId: room,
+		machineId: mine,
+		direction: "pull",
+		requestedBy: null,
+		createdAt: at(-50),
+	});
+	const started = await store.claimPendingWorkspaceSyncs(mine, at(-50));
+	assert.equal(started.length, 1);
+}
