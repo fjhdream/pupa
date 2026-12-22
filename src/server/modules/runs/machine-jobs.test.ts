@@ -4,6 +4,7 @@ import type { AgentMember } from "../../../../packages/contract/src/events.ts";
 import { newId, type RunId } from "../../../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../../../packages/contract/src/images.ts";
 import type { MachineJob } from "../../../../packages/contract/src/machine-api.ts";
+import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import type { Thinking } from "../../../../packages/contract/src/thinking.ts";
 import { MountName } from "../../../../packages/contract/src/workspaces.ts";
 import {
@@ -296,7 +297,16 @@ test("a pull gets as many jobs as fit in one answer, oldest first", async (t) =>
 test("a pull passes over runs that cannot start and gets the ones behind them", async (t) => {
 	const gateway = await openGateway(t);
 	const { store, rooms, deliveryId, storyOf } = gateway;
-	const staged = await gateway.stage(idle);
+	// It has started over once already, though the room was never told.
+	const staged = await gateway.stage({
+		...running,
+		status: "waiting",
+		lease: null,
+		grace: 5,
+		dispatched: false,
+		rerun: true,
+		restarted: true,
+	});
 	const first = await gateway.queueRun(staged.machineId);
 	const ended = await gateway.queueRun(staged.machineId);
 	const orphan = await gateway.queueRun(staged.machineId, {
@@ -313,9 +323,11 @@ test("a pull passes over runs that cannot start and gets the ones behind them", 
 		jobs.map(({ runId }) => runId),
 		[first, last],
 	);
+	const restarted = await staged.changes();
+	assert.deepEqual(restarted.story, ["failed: machine-disconnected"]);
 	assert.deepEqual(await storyOf(ended), ["cancelled"]);
 	assert.deepEqual(await storyOf(orphan), ["failed: agent"]);
-	for (const runId of [ended, orphan]) {
+	for (const runId of [staged.runId, ended, orphan]) {
 		assert.equal((await store.durableRun(runId))?.status, "finished");
 	}
 });
@@ -346,4 +358,38 @@ test("a run that is being prepared stays with its machine, however long that tak
 		{ status: run?.status, epoch: run?.leaseEpoch, until: run?.leaseExpiresAt },
 		{ status: "leased", epoch: 1, until: at(12 + 4.5) },
 	);
+});
+
+test("a run that is still being prepared goes to the session that came meanwhile", async (t) => {
+	const gateway = await openGateway(t);
+	const { pass } = gateway;
+	const staged = await gateway.stage(idle);
+	const { machineId, sessions } = staged;
+	const { coordinator: other } = await gateway.startAnother();
+	const runId = await gateway.queueRun(machineId);
+	let taken: RunId[] | undefined;
+	const jobs = await interrupted(
+		"in the room",
+		async () => {
+			await other.heartbeatMachine(machineId, {
+				connectionId: sessions.second,
+				register: true,
+				programs: readyReport(),
+				runs: [],
+			});
+			for (let seconds = 0; seconds < 6; seconds += 1.5) {
+				await pass(1.5, 1);
+				await other.reconcileOnce();
+			}
+			const pulled = await other.pullMachineJobs(machineId, machineName, {
+				connectionId: sessions.second,
+				freeSlots: 1,
+				waitMs: 0,
+			});
+			taken = pulled?.jobs.map((job) => job.runId);
+		},
+		() => pull(gateway, staged),
+	);
+	assert.deepEqual(taken, [runId]);
+	assert.deepEqual(jobs, []);
 });

@@ -42,7 +42,17 @@ test("a server that starts takes over the runs that only a room knows", async (t
 		const deadline = at(second);
 		return [{ kind: "run.waiting", runId, since: at(-3), deadline }];
 	}
-	const parked = { status: "waiting", holder: "adopted", epoch: 0, steps: 0 };
+	const parked = {
+		status: "waiting",
+		holder: "adopted",
+		epoch: 0,
+		steps: 0,
+		restarts: 0,
+	};
+	function startsOver(runId: RunId): EventBody[] {
+		const again = { interruptedMs: 1_000, reran: true };
+		return [...starts(runId), { kind: "run.resumed", runId, ...again }];
+	}
 	const rows = [
 		{
 			machine: away,
@@ -60,6 +70,23 @@ test("a server that starts takes over the runs that only a room knows", async (t
 				until: at(8),
 				startedAt: at(0),
 				steps: 1,
+			},
+		},
+		{
+			machine: away,
+			events: startsOver,
+			story: [
+				"run.started",
+				"resumes after 1, from the start",
+				"waits from -2 to 8",
+			],
+			run: {
+				...parked,
+				since: at(-2),
+				until: at(8),
+				startedAt: at(0),
+				steps: 1,
+				restarts: 1,
 			},
 		},
 		{
@@ -135,6 +162,7 @@ test("a server that starts takes over the runs that only a room knows", async (t
 					since: run.graceSince,
 					until: run.graceDeadline,
 					startedAt: run.startedAt,
+					restarts: run.fullRestarts,
 				},
 			},
 			{ index, story: rows[index]?.story, run: rows[index]?.run },

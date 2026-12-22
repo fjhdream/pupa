@@ -297,18 +297,30 @@ test("a run claimed for a pull that cannot take it is given back or ended", asyn
 		gateway,
 		queued,
 		[
-			[{}, { answer: 0, run: backInQueue }],
-			[cutOff, { answer: 0, run: waitsAgain }],
+			[{}, { answer: 0 }],
+			[cutOff, { answer: 0 }],
 		],
+		pull("peekClaimableMachineRuns", async (_, client) => client.abort()),
+	);
+	const givenBack: Array<[Partial<Scene>, Outcome<number | undefined>]> = [
+		[{}, { answer: 0, run: backInQueue }],
+		[cutOff, { answer: 0, run: waitsAgain }],
+		// Without a deadline it would wait forever.
+		[
+			{ ...cutOff, grace: null },
+			{ answer: 0, run: { ...waitsAgain, graceSince: 0, graceDeadline: 10 } },
+		],
+	];
+	await checkRows(
+		gateway,
+		queued,
+		givenBack,
 		pull("claimMachineRuns", async (_, client) => client.abort()),
 	);
 	await checkRows(
 		gateway,
 		queued,
-		[
-			[{}, { answer: 0, run: backInQueue }],
-			[cutOff, { answer: 0, run: waitsAgain }],
-		],
+		givenBack,
 		pull("in the room", ({ machineId, sessions }) =>
 			store.connectMachineSession({
 				id: machineId,
@@ -340,6 +352,14 @@ test("a run claimed for a pull that cannot take it is given back or ended", asyn
 			store.requestDurableRunCancel(runId, at(0)),
 		),
 	);
+	const prepared = await gateway.stage({ ...queued, ...cutOff });
+	const hangUp = pull("updateDurableRunStart", async (_, client) =>
+		client.abort(),
+	);
+	assert.equal(await hangUp(prepared), 0);
+	const { run, story } = await prepared.changes();
+	const { job: _job, seenContext: _seenContext, ...lease } = run;
+	assert.deepEqual({ run: lease, story }, { run: waitsAgain, story: [] });
 	await checkRows(
 		gateway,
 		queued,
