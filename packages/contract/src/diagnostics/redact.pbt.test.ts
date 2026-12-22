@@ -2182,31 +2182,64 @@ test("P17: private keys go whole and the text around them stays", () => {
 	assert.deepEqual(findLeakedSecrets(start), ["pem_private_key_…"]);
 });
 
-test("P18: long text stays within its limit, keeps its start and says what it lost", () => {
+test("P18: long text keeps its start and end within the limit and says what it lost", () => {
+	const lengthArb = fc.oneof(
+		fc.record({ times: fc.constant(0), more: fc.nat({ max: 8192 }) }),
+		fc.record({
+			times: fc.constantFrom(1, 4),
+			more: fc.integer({ min: -1, max: 1 }),
+		}),
+	);
+	const words = Array.from({ length: 2000 }, (_, n) => `${n}, `).join("");
 	fc.assert(
 		fc.property(
-			fc.integer({ min: 128, max: 1024 }),
-			fc.integer({ min: 0, max: 8192 }),
-			(maxStringChars, length) => {
-				const text = "a b, ".repeat(length).slice(0, length);
+			fc.oneof(
+				fc.integer({ min: 2, max: 127 }),
+				fc.integer({ min: 128, max: 1024 }),
+			),
+			lengthArb,
+			(maxStringChars, { times, more }) => {
+				const text = words.slice(0, times * maxStringChars + more);
 				const shown = scrubText(text, {
 					identityMode: "strict",
 					maxStringChars,
 				});
-				if (length <= maxStringChars) {
+				if (text.length <= maxStringChars) {
 					assert.equal(shown, text);
 					return;
 				}
-				assert.ok(shown.length <= maxStringChars);
-				const [start = "", lost] = shown.split("...[TRUNCATED");
+				const isRead = text.length <= 4 * maxStringChars;
+				const [, start = "", lost, end = ""] =
+					(isRead
+						? /^(.*)\.{3}\[TRUNCATED (\d+) chars\]\.{3}(.*)$/
+						: /^(.*)\.{3}\[TRUNCATED_OVERSIZE (\d+) chars\]$/
+					).exec(shown) ?? [];
+				assert.equal(
+					Number(lost),
+					isRead ? text.length - maxStringChars : text.length,
+				);
 				assert.ok(text.startsWith(start));
+				assert.ok(text.endsWith(end));
+				assert.ok(start.length + end.length <= maxStringChars);
+				// A smaller limit has no room for the note.
+				if (maxStringChars < 128) return;
+				assert.ok(shown.length <= maxStringChars);
+				assert.ok(shown.length > maxStringChars - 32);
 				assert.ok(start.length >= maxStringChars / 2);
-				const count = Number(/\d+/.exec(lost ?? "")?.[0]);
-				assert.ok(count === length || count === length - maxStringChars);
+				assert.equal(end !== "", isRead);
 			},
 		),
-		pbtOptions("diagnostics/redact/p18-long-text", { runs: 300 }),
+		pbtOptions("diagnostics/redact/p18-long-text", { runs: 1000 }),
 	);
+	// Text past twice the limit is never shown, however short the start becomes.
+	assert.equal(
+		scrubText(`Bearer ${"a".repeat(40_000)} late`),
+		"Bearer [REDACTED]...[TRUNCATED_OVERSIZE 40012 chars]",
+	);
+	for (const maxStringChars of [endless, Number.NaN]) {
+		const policy = { identityMode: "strict", maxStringChars } as const;
+		assert.equal(scrubText(words, policy), words);
+	}
 });
 
 test("sensitive names are recognized in every spelling, and similar names are not", () => {
@@ -2805,6 +2838,41 @@ test("identity names are recognized in every spelling, and similar names are not
 			assert.equal(scrubText(text, internal), text);
 		}
 	}
+});
+
+test("literal secrets of four characters or more go wherever they occur", () => {
+	assert.equal(
+		scrubText("p.s$&, abcd and xabcdx, but abc and p1s$&", {
+			identityMode: "strict",
+			extraLiteralSecrets: ["p.s$&", "abcd", "abc", ""],
+		}),
+		"[REDACTED_SECRET], [REDACTED_SECRET] and x[REDACTED_SECRET]x, but abc and p1s$&",
+	);
+});
+
+test("P24: a path loses the longest workspace root it starts with", () => {
+	const roots = ["/srv/ws", "/srv/ws/team", "/srv/ws/team/app"];
+	fc.assert(
+		fc.property(fc.shuffledSubarray(["", "/", ...roots]), (workspaceRoots) => {
+			const paths = [...roots, "/srv"].map((root) => {
+				const path = `${root}/a.ts`;
+				const known = workspaceRoots
+					.filter((other) => roots.includes(other) && path.startsWith(other))
+					.reduce((a, b) => (a.length > b.length ? a : b), "");
+				return known === ""
+					? [path, path]
+					: [path, `<workspace>${path.slice(known.length)}`];
+			});
+			assert.equal(
+				scrubText(paths.map(([path]) => path).join(" "), {
+					identityMode: "strict",
+					workspaceRoots,
+				}),
+				paths.map(([, shown]) => shown).join(" "),
+			);
+		}),
+		pbtOptions("diagnostics/redact/p24-workspace-roots", { runs: 300 }),
+	);
 });
 
 test("P25: home folders and mail addresses lose the name and nothing else", () => {
