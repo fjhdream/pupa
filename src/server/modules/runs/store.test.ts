@@ -318,14 +318,19 @@ test("sending a job ends its machine's grace unless another run there still wait
 			nowIso: at(4),
 			leaseExpiresAtIso: at(30),
 		});
+		assert.ok(lease);
+		async function send(epoch: number) {
+			const sent = await store.markMachineRunsDispatched({
+				runs: [{ runId: job.id, epoch }],
+				connectionId,
+				dispatchedAt: at(5),
+				leaseExpiresAt: at(30),
+			});
+			return [...sent];
+		}
+		assert.deepEqual(await send(lease.leaseEpoch - 1), []);
 		assert.equal(await graceOf(machineId), at(50));
-		const sent = await store.markMachineRunsDispatched({
-			runs: [{ runId: job.id, epoch: lease?.leaseEpoch ?? 0 }],
-			connectionId,
-			dispatchedAt: at(5),
-			leaseExpiresAt: at(30),
-		});
-		assert.deepEqual([...sent], [job.id]);
+		assert.deepEqual(await send(lease.leaseEpoch), [job.id]);
 		assert.equal(await graceOf(machineId), graceAfter, status);
 	}
 	assert.equal(await graceOf(bystander.id), at(50));
