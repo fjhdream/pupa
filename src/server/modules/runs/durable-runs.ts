@@ -3631,29 +3631,13 @@ export const createDurableRunCoordinator = ({
 			await store.clearMachineGrace(machineId);
 			const runs = await store.durableRunsOfMachine(machineId);
 			for (const run of runs) {
-				const settled = await settleRunOutcome(
-					run,
-					{
-						kind: "failed",
-						failure: {
-							reason: "machine-revoked",
-							machineName: run.machineName ?? "这台机器",
-						},
+				await settleFailureOrAbort(run, {
+					kind: "failed",
+					failure: {
+						reason: "machine-revoked",
+						machineName: run.machineName ?? "这台机器",
 					},
-					undefined,
-					undefined,
-					{ requireUncancelled: true },
-				);
-				if (!settled) {
-					const latest = await store.durableRun(run.id);
-					if (
-						latest !== undefined &&
-						latest.status !== "finished" &&
-						latest.cancelRequested
-					) {
-						await settleRunOutcome(latest, { kind: "aborted" });
-					}
-				}
+				});
 			}
 			await eventStream.publishControl({
 				kind: "machine.revoked",
