@@ -572,16 +572,18 @@ export interface Outcome<Answer> {
 }
 
 // Every row has a machine and a run of its own. All are staged before the first
-// call, and the calls run together.
+// call, one by one, because a worker takes whichever server run is oldest. The
+// calls run together.
 export async function checkRows<Answer>(
 	{ stage }: Pick<Gateway, "stage">,
 	base: Scene,
 	rows: Array<[Partial<Scene>, Outcome<Answer>]>,
 	call: (staged: Staged) => Promise<Answer>,
 ) {
-	const scenes = await Promise.all(
-		rows.map(([differs]) => stage({ ...base, ...differs })),
-	);
+	const scenes: Staged[] = [];
+	for (const [differs] of rows) {
+		scenes.push(await stage({ ...base, ...differs }));
+	}
 	const answers = await Promise.all(scenes.map(call));
 	const outcomes = await Promise.all(
 		rows.map(async ([differs], index) => ({
