@@ -89,7 +89,7 @@ Claude Code 可以选固定版本，也可以选标有「跟随 CLI」的系列�
 - 运行结束后，机器程序查看工作区里的仓库，把没推送的提交数和回复一起交给服务。它只看当前分支，最多看 10 个仓库。
 - Pupa 只把该工作区根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作区里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个工作区里之后每一次 Claude Code 运行。每台机器可以跑多个交付里的多个 Agent，每次运行用的是对应 Agent 自己的工作区目录。
 - Claude Code 不加载 `.claude/` 里的项目设置。那里的钩子、权限规则、技能和子代理都不生效。
-- 添加 Agent 时，展开 **高级设置** 可调整该程序的 **运行权限**。这个 Agent 之后每次启动都沿用该设置。不改的话仍是下面这一组。Claude Code 以 `auto` 权限模式运行，`--permission-prompts` 是 `none`。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝，`--permission-prompts host` 和 Codex 的 `--ask-for-approval on-request` 现在不能选。Codex 默认是 `--ask-for-approval never` 和 `--sandbox workspace-write`。Grok CLI 默认是 `--sandbox enabled`，不传 `--force`。Antigravity CLI 默认是 `--mode auto` 并带 `--sandbox`，不传 `--dangerously-skip-permissions`，也还没选 `--effort` 时不传它。Codex、Grok CLI 和 Antigravity CLI 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
+- 添加 Agent 时，展开 **高级设置** 可调整该程序的 **运行权限**。这个 Agent 之后每次启动都沿用该设置。不改的话仍是下面这一组。Claude Code 以 `auto` 权限模式运行，`--permission-prompts` 是 `none`。它的 shell 命令都在沙箱里运行，不需要批准。程序自己的批准请求在群里没有入口，所以需要人工批准的操作一律被拒绝，`--permission-prompts host` 和 Codex 的 `--ask-for-approval on-request` 现在不能选。Codex 默认是 `--ask-for-approval never` 和 `--sandbox workspace-write`。Grok CLI 默认是 `--sandbox enabled`，不传 `--force`。Antigravity CLI 默认是 `--mode auto` 并带 `--sandbox`，不传 `--dangerously-skip-permissions`，也还没选 `--effort` 时不传它。Codex、Grok CLI 和 Antigravity CLI 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
 - 每次运行都是新会话。启动时，同一个房间里的 Agent 读到同一份约定：目标、约束、已定事项、未决问题、当前焦点。这些字段是唯一真相。另外还有群里最近 40 条消息，以及自己工作区和 `inbox/` 里的文件。别的 agent 这时还在跑的话，提示里还有它已经写入房间的最近 30 步。单条说明超过 500 字会截断。这不是最终回复，也不用等它跑完。还没交回房间的步骤不在里面。要改约定，回复末尾用 `pupa-context` 围栏写字段补丁。散文里的建议不会改约定。当前步骤完成或转到下一步时用 `advance-focus`，旧焦点留在已定事项里。摘要只用于展示，和字段冲突时以字段为准。
 - 提问方的运行卡片在标题下写「在看 @对方」。聚焦这行时能读到「读取 @对方 进行中的步骤，不打断它」。对方结束后，这行改成「@对方 的这次运行已经结束，读到的是结束前记下的步骤。」刷新之后还在。
 - 同一个 agent 的任务按顺序执行。不同 agent 的任务同时执行。一台机器同时最多跑 8 个任务。多出来的直接失败，运行卡片上写着这台机器已经在跑 8 个任务。
@@ -115,7 +115,7 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 - 在服务器上，shell 命令也读不到数据目录，所以读不到其他 Agent 的远程工作桌。数据库不在数据目录里。
 - `DATABASE_URL` 不能放行。它是服务自己的数据库地址。添加 Agent 时写上它、在 `--allow-env` 里写上它，或在 `PUPA_AGENT_ALLOW_ENV` 里写上它，都会被拒绝。已经点过风险确认的也不行。已经存进交付的旧名单在读取时会去掉这个名字，shell 命令也读不到它。
 - shell 命令只能连软件包仓库和 GitHub 的一组域名。完整列表是 `src/runtime/runners/confine.ts` 里的 `agentDomains`。
-- 会话只有固定的一组工具：Bash、Read、Edit、Write、NotebookEdit、Glob、Grep、Task、WebSearch 和 Skill。它不加载 MCP 服务器，也不用 claude.ai 的连接器。
+- 会话只有固定的一组工具：Bash、Read、Edit、Write、NotebookEdit、Glob、Grep、Task、WebSearch 和 Skill。它不加载你配置的 MCP 服务器，也不用 claude.ai 的连接器。在成员的电脑上，它另有一个 Pupa 自己的工具，见[请电脑的主人代跑命令](#请电脑的主人代跑命令)。
 - Claude Code 的进程继承服务进程或机器程序的环境变量。它不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式，也不继承 `PUPA_` 开头的变量。
 - shell 命令只读得到其中用来找工具的那些变量，例如 `PATH`、`HOME`、`LANG`、`NVM_DIR`。完整列表是 `src/runtime/runners/confine.ts` 里的 `commandVariables`。其他变量在沙箱里被去掉。所以你 shell 里导出的 API 密钥和令牌，命令读不到，`env` 也列不出来。
 
@@ -171,6 +171,28 @@ Antigravity CLI 每次运行都从新会话开始，在 Agent 的工作目录里
 模型只存基础编号，例如 `gemini-4-hydrogen`。不把思考强度拼进编号。`--model` 传的就是这个基础编号。`--effort` 只在选了强度、且所选模型支持该强度时才传。没选就不传。Gemini 4 Hydrogen 和 Gemini 4 Neon 可选 `low`、`medium`、`high`、`xhigh`。Gemini 4 Carbon 可选 `low`、`medium`、`high`。Claude Sonnet 5.5 和 Claude Opus 5.5 可选 `low`、`medium`、`high`、`max`。Gemini 4 Argon 可选 `medium`、`high`。Orchestrator 的 Neon 和 Carbon 两个版本都没有思考强度这一行，也不会收到 `--effort`。Claude Code 的官方默认 `medium` 不会填进 Antigravity 的 Claude 模型。界面上这两个模型写成「Claude Sonnet 5.5」和「Claude Opus 5.5」，Claude Code 里仍是「Sonnet 5.5」和「Opus 5.5」。
 
 没有附件时走上述 headless `stream-json` 路径；消息里带有附件时，Pupa 通过 `agy acp --stdio` 以原生 ACP 内容块传入（Gemini 模型支持图片、PDF、音频、视频和文本文件；Antigravity 上的 Claude 模型支持图片、PDF、视频和文本文件，不支持音频）。消息里包含当前模型不支持的附件类型时不会发出去，也不会启动 `agy`。
+
+### 请电脑的主人代跑命令
+
+Agent 自己不能推送分支，也不能开 PR，因为它的沙箱里没有你的登录。在成员的电脑上，四个程序都有一个工具 `run_as_owner`，用来请这台电脑的主人代跑一条命令，例如 `git push` 或 `gh pr create`。服务器上和云端沙箱里的 Agent 没有这个工具。
+
+- 房间里显示命令全文、理由和目录。工作区的绝对路径显示成 `.`。只有这台电脑的主人能回答。
+- 同意一次，只跑这一条，只跑一次。一次运行最多请求 20 条命令。
+- 运行最多停下来等 10 分钟。之后 Agent 先做完能做的，请求继续留着。你以后再同意，Pupa 会开始一次新的运行。
+- 拒绝或还没回答时，命令不会跑。
+- 命令由机器程序运行，不在沙箱里。它用你的文件、登录和环境变量，只去掉 `PUPA_` 开头的变量，以及 PATH 里落在工作区或 Agent 临时目录中的条目。
+- 目录必须在工作区里，链接按真实位置算。
+- 命令没有标准输入，不能回答提问。超过 15 分钟会被停掉。停止运行时，命令和它启动的进程一起停。
+- 输出和退出码交给 Agent。输出太长时省略中间。不要同意会打印密钥的命令。
+
+Agent 能改仓库里的 `.git/config` 和 `.git/hooks`。所以代跑时，git 不运行仓库的钩子，也不用仓库自己设的 `core.fsmonitor`、`core.sshCommand`、凭据助手、过滤器、别名和签名程序。仓库设了 `remote.<名字>.receivepack` 或 `uploadpack` 时，命令不跑，Agent 会收到说明。你全局设置里的凭据助手、`core.sshCommand` 和 SSH 密钥照常可用。你全局设置的 `core.hooksPath` 也不生效。Git LFS 靠钩子上传文件，所以 LFS 文件要另外请求 `git lfs push`。推送时不会连带推送子模块。需要 git 2.31 或更高。
+
+下面这些挡不住，同意前请想清楚：
+
+- 仓库设置仍决定推到哪里、推什么。`git push` 里的 `origin` 指向哪个地址，由 `remote.origin.url`、`remote.origin.pushurl` 和 `url.<地址>.insteadOf` 决定。
+- 如果这个地址是本机的一个目录，那个仓库自己的钩子会以你的身份运行。
+- `npm`、`make` 这类命令会运行工作区里的脚本。脚本是 Agent 能改的，你同意的只是命令这一行。
+- 命令读到的文件以运行那一刻为准，可能和你同意时不同。
 
 ## 聊天附件与交付策略
 
