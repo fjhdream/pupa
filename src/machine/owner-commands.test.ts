@@ -665,8 +665,8 @@ test("a push does not go on into submodules, which have settings of their own", 
 	assert.equal(git(source, "rev-parse", "main"), before);
 });
 
-// Each of these made git run a program of the agent, or write outside the
-// workspace, when the owner allowed the command next to it.
+// Each of these made git run a program of the agent, write outside the workspace
+// or show a file of the owner, when the owner allowed the command next to it.
 const planted: Record<
 	string,
 	{ command: string; plant: (root: string, program: string) => void }
@@ -718,6 +718,26 @@ const planted: Record<
 		command: "git fetch origin",
 		plant: (root) =>
 			git(root, "config", "http.cookieFile", join(tempDir(), ".zshrc")),
+	},
+	"sets branch.main.mergeoptions": {
+		command: "git merge topic",
+		plant: (root) =>
+			git(
+				root,
+				"config",
+				"branch.main.mergeOptions",
+				`--no-ff -F ${join(tempDir(), "token")}`,
+			),
+	},
+	"sets core.attributesfile": {
+		command: "git add -A",
+		plant: (root) =>
+			git(root, "config", "core.attributesFile", join(tempDir(), ".netrc")),
+	},
+	"sets blame.ignorerevsfile": {
+		command: "git blame README.md",
+		plant: (root) =>
+			git(root, "config", "blame.ignoreRevsFile", join(tempDir(), "token")),
 	},
 	"is in the middle of a rebase": {
 		command: "git rebase --continue",
@@ -842,7 +862,8 @@ test("repositories the way people set them up are not refused", async (t) => {
 		["mergetool.keepBackup", "false"],
 		["alias.co", "checkout"],
 		["http.proxy", "http://proxy.example:8080"],
-		["blame.ignoreRevsFile", ".git-blame-ignore-revs"],
+		["branch.main.github-pr-owner-number", "ana#pupa#1"],
+		["blame.date", "short"],
 		["filter.lfs.required", "true"],
 		["filter.lfs.clean", "git-lfs clean -- %f"],
 		["lfs.repositoryformatversion", "0"],

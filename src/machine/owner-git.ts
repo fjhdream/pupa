@@ -57,7 +57,7 @@ const namedSettings: readonly NamedGitPair[] = [
 // Not `url.<base>.insteadOf`, which sends a push to another address than the
 // one in the command.
 const ordinarySettings: readonly RegExp[] = [
-	/^core\.(abbrev|autocrlf|bare|checkstat|commentchar|compression|eol|excludesfile|attributesfile|filemode|fscache|ignorecase|logallrefupdates|longpaths|precomposeunicode|protecthfs|protectntfs|quotepath|repositoryformatversion|safecrlf|sharedrepository|sparsecheckout|sparsecheckoutcone|splitindex|symlinks|trustctime|untrackedcache|whitespace)$/,
+	/^core\.(abbrev|autocrlf|bare|checkstat|commentchar|compression|eol|excludesfile|filemode|fscache|ignorecase|logallrefupdates|longpaths|precomposeunicode|protecthfs|protectntfs|quotepath|repositoryformatversion|safecrlf|sharedrepository|sparsecheckout|sparsecheckoutcone|splitindex|symlinks|trustctime|untrackedcache|whitespace)$/,
 	// Checked on its own: it has to be the directory the repository is in.
 	/^core\.worktree$/,
 	// The environment of the command says what these are.
@@ -67,13 +67,19 @@ const ordinarySettings: readonly RegExp[] = [
 	// What such a file sets is listed like the rest.
 	/^include\.path$/,
 	/^(user|author|committer)\.(name|email|signingkey|useconfigonly)$/,
-	// Not commit.template, which can name any file of the owner.
+	// Not commit.template, core.attributesFile or blame.ignoreRevsFile. They can
+	// name any file of the owner. Git puts the first into a commit and shows lines
+	// of the others in its errors.
 	/^(commit|tag)\.(cleanup|forcesignannotated|gpgsign|sort|status|verbose)$/,
 	/^gpg\.(format|mintrustlevel|ssh\.allowedsignersfile)$/,
 	/^remote\.(pushdefault|.+\.(url|pushurl|fetch|push|mirror|prune|prunetags|tagopt|skipdefaultupdate|skipfetchall|proxy|promisor|partialclonefilter|gh-resolved))$/,
-	/^branch\..+$/,
+	/^branch\.(autosetupmerge|autosetuprebase|sort)$/,
+	// Not mergeOptions, which can also give `git merge` a file to read. The names
+	// with a hyphen are notes of other tools.
+	/^branch\..+\.(description|merge|pushremote|rebase|remote|[a-z0-9]+(-[a-z0-9]+)+)$/,
 	/^(checkout|fetch|init|pull|push|rebase|rerere)\.(autosetupremote|autosquash|autostash|autoupdate|default|defaultbranch|defaultremote|enabled|ff|followtags|gpgsign|missingcommitscheck|parallel|prune|prunetags|rebase|recursesubmodules|updaterefs|useforceifincludes|writecommitgraph)$/,
-	/^(advice|blame|color|column|gui|index|log|receive|status)\.[a-z.]+$/,
+	/^(advice|color|column|gui|index|log|receive|status)\.[a-z.]+$/,
+	/^blame\.(blankboundary|coloring|date|markignoredlines|markunblamablelines|showemail|showroot)$/,
 	/^(feature\.(experimental|manyfiles)|format\.pretty|gc\.auto|maintenance\.(auto|strategy)|mergetool\.(keepbackup|prompt)|protocol\.version)$/,
 	/^http\.(.+\.)?(postbuffer|proxy|version)$/,
 	/^submodule\.(active|fetchjobs|.+\.(active|branch|ignore|shallow|url))$/,
