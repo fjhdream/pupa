@@ -250,12 +250,12 @@ test("P2: zero leak of OS home paths, workspace roots, and strict-vs-internal id
 					userId: "usr_0123456789abcdef",
 				};
 
-				const strictOut = JSON.stringify(
-					redactValue(input, {
-						identityMode: "strict",
-						workspaceRoots: [wsRoot],
-					}),
-				);
+				const strict = redactValue(input, {
+					identityMode: "strict",
+					workspaceRoots: [wsRoot],
+				}) as Record<string, unknown>;
+				assert.equal(strict.msg, text.replace(user, "<redacted>"));
+				const strictOut = JSON.stringify(strict);
 				assert.ok(!strictOut.includes(user));
 				assert.ok(!strictOut.includes(wsRoot));
 				assert.ok(strictOut.includes("usr_0123456789abcdef"));
@@ -1743,5 +1743,525 @@ test("malformed JSON near a header fails closed and hides nothing else", () => {
 	];
 	for (const [text, shown] of cases) {
 		assert.equal(scrubText(text), shown);
+	}
+});
+
+// The value redactor against a model: each generated value comes with what a
+// reader may see of it.
+type Redaction = readonly [raw: unknown, shown: unknown];
+
+function pair(raw: unknown, shown: unknown): Redaction {
+	return [raw, shown];
+}
+
+function pairUp(items: readonly Redaction[]): Redaction {
+	return [items.map(([raw]) => raw), items.map(([, shown]) => shown)];
+}
+
+interface RedactedField {
+	readonly key: string;
+	readonly value: Redaction;
+	readonly dropped?: boolean;
+}
+
+function fieldsToObject(fields: readonly RedactedField[]): Redaction {
+	const kept = fields.filter(({ dropped }) => !dropped);
+	return [
+		Object.fromEntries(fields.map(({ key, value: [raw] }) => [key, raw])),
+		Object.fromEntries(kept.map(({ key, value: [, shown] }) => [key, shown])),
+	];
+}
+
+function errorPair(
+	type: ErrorConstructor | TypeErrorConstructor,
+	parts: Readonly<Record<"code" | "cause", Redaction | null>>,
+	fields: readonly RedactedField[],
+): Redaction {
+	const error = new type("kept");
+	error.stack = "kept";
+	const [, shownFields] = fieldsToObject(fields);
+	const shown: Record<string, unknown> = {
+		name: type.name,
+		message: "kept",
+		stack: "kept",
+		...(shownFields as object),
+	};
+	for (const { key, value } of fields) {
+		Object.defineProperty(error, key, { value: value[0], enumerable: true });
+	}
+	for (const [key, value] of Object.entries(parts)) {
+		if (value === null) continue;
+		// Not enumerable, like the cause that the constructor sets.
+		Object.defineProperty(error, key, { value: value[0] });
+		if (value[0] !== undefined) shown[key] = value[1];
+	}
+	return pair(error, shown);
+}
+
+const pupaToken = `pmt_${"F".repeat(43)}`;
+const keptWordArb = fc.constantFrom("kept", "step 4", "a:b", "");
+const keptScalarArb = fc.oneof(keptWordArb, fc.boolean(), fc.integer());
+const keptLeafArb = fc.oneof(
+	keptScalarArb.map((raw) => pair(raw, raw)),
+	keptScalarArb.map((raw) => pair(new Object(raw), raw)),
+	fc
+		.nat({ max: 9 })
+		.chain((size) =>
+			fc.constantFrom(
+				pair(new Uint8Array(size), `[Binary ${size} bytes]`),
+				pair(new ArrayBuffer(size), `[Binary ${size} bytes]`),
+			),
+		),
+	fc.constantFrom(
+		pair(null, null),
+		pair(undefined, null),
+		pair(Number.NaN, "NaN"),
+		pair(12n, "12n"),
+		pair(Symbol("kept"), "Symbol(kept)"),
+		pair(() => "kept", "[Function]"),
+		pair(new Date(0), "1970-01-01T00:00:00.000Z"),
+		pair(new Date(Number.NaN), "[InvalidDate]"),
+		pair(new URL("https://pupa.example/a"), "https://pupa.example/a"),
+		pair(/kept/gi, "/kept/gi"),
+	),
+);
+const secretValueArb = fc.letrec<{ secret: Redaction }>((tie) => ({
+	secret: fc.oneof(
+		{ maxDepth: 2 },
+		fc.constantFrom(
+			pair("SECRET", "[REDACTED]"),
+			pair(pupaToken, "[REDACTED_TOKEN]"),
+			pair("[REDACTED_TOKEN]", "[REDACTED_TOKEN]"),
+			pair(7, "[REDACTED]"),
+			pair(null, "[REDACTED]"),
+			pair({ raw: "SECRET" }, "[REDACTED]"),
+		),
+		fc.array(tie("secret"), { maxLength: 3 }).map(pairUp),
+	),
+})).secret;
+const sensitiveHeaderArb = fc.constantFrom("Cookie", "x-api-key");
+
+const valueArb = fc.letrec<{ value: Redaction; fields: RedactedField[] }>(
+	(tie) => ({
+		fields: fc.uniqueArray(
+			fc.oneof(
+				fc.record({
+					key: fc.constantFrom("id", "value", "detail", "tokenCount"),
+					value: tie("value"),
+				}),
+				fc.record({
+					key: fc.constantFrom("cookie", "authToken", "db_password"),
+					value: secretValueArb,
+				}),
+				fc.record({
+					key: fc.constantFrom("hostname", "displayName"),
+					value: fc.constant(pair("ada", "[REDACTED_IDENTITY]")),
+				}),
+				fc.record({
+					key: fc.constantFrom("__proto__", "constructor", "prototype"),
+					value: fc.constant(pair({ id: "lost" }, "lost")),
+					dropped: fc.constant(true),
+				}),
+			),
+			{ selector: ({ key }) => key, maxLength: 4 },
+		),
+		value: fc.oneof(
+			{ maxDepth: 3, depthSize: "medium" },
+			{ weight: 4, arbitrary: keptLeafArb },
+			{ weight: 2, arbitrary: tie("fields").map(fieldsToObject) },
+			fc.array(tie("value"), { maxLength: 3 }).map(pairUp),
+			tie("fields").map((fields) =>
+				pair(
+					new Map(fields.map(({ key, value: [raw] }) => [key, raw])),
+					fieldsToObject(fields)[1],
+				),
+			),
+			fc
+				.array(tie("value"), { maxLength: 3 })
+				.map((items) => new Map(items))
+				.map((items) => pair(new Set(items.keys()), [...items.values()])),
+			fc
+				.tuple(
+					fc.constantFrom(Error, TypeError),
+					fc.record({
+						code: fc.option(tie("value")),
+						cause: fc.option(tie("value")),
+					}),
+					tie("fields"),
+				)
+				.map((parts) => errorPair(...parts)),
+			fc
+				.tuple(sensitiveHeaderArb, secretValueArb)
+				.map(([name, [value, shown]]) =>
+					pair({ name, value, id: 1 }, { name, value: shown, id: 1 }),
+				),
+			fc
+				.tuple(sensitiveHeaderArb, tie("value"))
+				.map(([name, [raw]]) => pair([name, raw], [name, "[REDACTED]"])),
+			// Neither of these is a header with its value.
+			tie("value").map(([raw, shown]) =>
+				pair(["Cookie", "kept", raw], ["Cookie", "kept", shown]),
+			),
+			tie("value").map(([raw, shown]) =>
+				pair([["Cookie"], raw], [["Cookie"], shown]),
+			),
+		),
+	}),
+).value;
+
+test("P14: a value shows everything but its sensitive parts, wherever it occurs", () => {
+	fc.assert(
+		fc.property(valueArb, secretValueArb, ([raw, shown], [secret, hidden]) => {
+			assert.deepEqual(
+				redactValue(
+					{ first: raw, again: raw, token: [secret, secret] },
+					{ identityMode: "strict", maxDepth: 64 },
+				),
+				{ first: shown, again: shown, token: [hidden, hidden] },
+			);
+		}),
+		pbtOptions("diagnostics/redact/p14-value-model", { runs: 1000 }),
+	);
+});
+
+const wrappers: ReadonlyArray<(raw: unknown, shown: unknown) => Redaction> = [
+	(raw, shown) => [[raw], [shown]],
+	(raw, shown) => [{ id: raw }, { id: shown }],
+	(raw, shown) => [new Map([["id", raw]]), { id: shown }],
+	(raw, shown) => [new Set([raw]), [shown]],
+	(raw, shown) => errorPair(Error, { code: [raw, shown], cause: null }, []),
+	(raw, shown) => errorPair(Error, { code: null, cause: [raw, shown] }, []),
+];
+
+test("P15: containers below maxDepth are cut, whatever they are nested in", () => {
+	fc.assert(
+		fc.property(
+			fc.array(fc.constantFrom(...wrappers), { maxLength: 8 }),
+			fc.integer({ min: 1, max: 8 }),
+			(chain, maxDepth) => {
+				let value = pair("kept", "kept");
+				let secret = pair("SECRET", "[REDACTED]");
+				for (const [depth, wrap] of [...chain.entries()].reverse()) {
+					const [raw, shown] = wrap(...value);
+					value = [raw, depth < maxDepth ? shown : "[TRUNCATED_MAX_DEPTH]"];
+					// The object that holds the token takes the first level.
+					const fits = depth + 1 < maxDepth;
+					secret = [[secret[0]], fits ? [secret[1]] : "[REDACTED]"];
+				}
+				assert.deepEqual(
+					redactValue(value[0], { identityMode: "strict", maxDepth }),
+					value[1],
+				);
+				assert.deepEqual(
+					redactValue(
+						{ token: secret[0] },
+						{ identityMode: "strict", maxDepth },
+					),
+					{ token: secret[1] },
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p15-max-depth", { runs: 300 }),
+	);
+});
+
+test("P16: a redaction reads at most maxNodes values", () => {
+	fc.assert(
+		fc.property(
+			fc.integer({ min: 2, max: 12 }),
+			fc.nat({ max: 12 }),
+			(maxNodes, length) => {
+				function list(item: string): string[] {
+					return Array.from({ length }, () => item);
+				}
+				const policy = { identityMode: "strict", maxNodes } as const;
+				// The list itself is the first value, and the object around it another.
+				assert.deepEqual(
+					redactValue(list("kept"), policy),
+					list("kept").fill("[TRUNCATED_NODE_BUDGET]", maxNodes - 1),
+				);
+				assert.deepEqual(redactValue({ token: list(pupaToken) }, policy), {
+					token: list("[REDACTED_TOKEN]").fill("[REDACTED]", maxNodes - 2),
+				});
+			},
+		),
+		pbtOptions("diagnostics/redact/p16-max-nodes", { runs: 200 }),
+	);
+});
+
+test("large collections keep their first items and say how many they lost", () => {
+	function numbers(length: number): number[] {
+		return Array.from({ length }, (_, n) => n);
+	}
+	function named(length: number): Record<string, number> {
+		return Object.fromEntries(numbers(length).map((n) => [`k${n}`, n]));
+	}
+	for (const lost of [0, 1, 40]) {
+		const some = lost > 0;
+		const items = some ? [`[TRUNCATED ${lost} items]`] : [];
+		const entries = { __truncated__: `[TRUNCATED ${lost} entries]` };
+		const secrets = numbers(64).map(() => "[REDACTED]");
+		const cases: Redaction[] = [
+			[numbers(256 + lost), [...numbers(256), ...items]],
+			[new Set(numbers(128 + lost)), [...numbers(128), ...items]],
+			[
+				new Map(Object.entries(named(128 + lost))),
+				{ ...named(128), ...(some ? entries : {}) },
+			],
+			[
+				named(256 + lost),
+				{ ...named(256), ...(some ? { __truncated_keys__: lost } : {}) },
+			],
+			[
+				{ token: numbers(64 + lost) },
+				{ token: some ? ["[REDACTED]"] : secrets },
+			],
+		];
+		for (const [raw, shown] of cases) {
+			assert.deepEqual(redactValue(raw), shown);
+		}
+	}
+});
+
+test("values that throw or lack their usual parts still redact", () => {
+	function thrower(): never {
+		throw new Error("unreadable");
+	}
+	const secrets = Object.defineProperty(["", "SECRET"], 0, { get: thrower });
+	const nameless = Object.defineProperties(new Error("lost"), {
+		name: { value: undefined },
+		message: { value: undefined },
+		stack: { value: undefined },
+		cause: { value: undefined },
+	});
+	const cases: Redaction[] = [
+		[new Proxy({}, { ownKeys: thrower }), "[UnreadableObject]"],
+		[{ token: secrets }, { token: ["[REDACTED]", "[REDACTED]"] }],
+		[
+			{
+				get name() {
+					return thrower();
+				},
+				value: "kept",
+			},
+			{ name: "[UnreadableProperty]", value: "kept" },
+		],
+		[nameless, { name: "Error", message: "" }],
+	];
+	for (const [raw, shown] of cases) {
+		assert.deepEqual(redactValue(raw), shown);
+	}
+});
+
+test("a bundle keeps odd slices readable and drops unusable flat fields", () => {
+	const odd = {
+		list: [1, 2],
+		text: "kept",
+		none: null,
+		record: { id: 1 },
+	} as unknown as DiagnosticBundle["slices"];
+	const { slices, causal, fault, runtime } = redactDiagnosticBundle({
+		schemaVersion: "1.0",
+		generatedAt: "2026-12-22T00:00:00.000Z",
+		redactionVersion: "pupa.redacted.v1",
+		surface: "web",
+		runtime: Object.assign(
+			{
+				appVersion: "0.1.6",
+				contractWeb: "2.1.0",
+				contractMachine: "2.0.0",
+				serverContract: undefined,
+				os: "macOS",
+				engine: "Chrome",
+			},
+			{ constructor: "lost", packaged: true },
+		),
+		causal: { traceId: newId.trace(), leaseEpoch: Number.NaN, lastSeq: 0 },
+		fault: {
+			kind: "http",
+			visibility: "silent",
+			faultClass: "system",
+			route: "/api",
+			method: "GET",
+			httpStatus: Number.NaN,
+			code: "internal",
+			surfaceMessage: "kept",
+			primarySlice: "http",
+			error: { at: Number.NaN, token: "SECRET" },
+		},
+		slices: odd,
+		ringStats: {
+			alertCapacity: 64,
+			routineCapacity: 192,
+			totalRecorded: 0,
+			droppedByOverflow: 0,
+			collapsedByRateLimit: 0,
+		},
+		events: [],
+	});
+	assert.deepEqual(slices, {
+		list: { value: [1, 2] },
+		text: { value: "kept" },
+		none: { value: null },
+		record: { id: 1 },
+	});
+	assert.deepEqual(Object.keys(causal), ["traceId", "lastSeq"]);
+	assert.deepEqual(runtime, {
+		appVersion: "0.1.6",
+		contractWeb: "2.1.0",
+		contractMachine: "2.0.0",
+		os: "macOS",
+		engine: "Chrome",
+		packaged: true,
+	});
+	assert.equal("httpStatus" in fault, false);
+	assert.deepEqual(fault.error, { at: "NaN", token: "[REDACTED]" });
+});
+
+test("P17: private keys go whole and the text around them stays", () => {
+	const keyArb = fc
+		.record({
+			label: fc.constantFrom("", "RSA ", "ENCRYPTED ", "OPENSSH "),
+			// The header lines of an encrypted key are not base64.
+			body: fc.constantFrom(
+				"",
+				"\nMIIEpAIBAAKCAQEA\n",
+				"\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\nMIIEpA==\n",
+			),
+		})
+		.map(
+			({ label, body }) =>
+				`-----BEGIN ${label}PRIVATE KEY-----${body}-----END ${label}PRIVATE KEY-----`,
+		);
+	const textArb = fc.constantFrom(
+		"",
+		" then ",
+		"\nkept: a, b\n",
+		"a, ".repeat(3000),
+	);
+	fc.assert(
+		fc.property(
+			textArb,
+			fc.array(fc.tuple(keyArb, textArb), { maxLength: 3 }),
+			(before, parts) => {
+				const policy = {
+					identityMode: "strict",
+					maxStringChars: endless,
+				} as const;
+				const shown = parts.map(([, text]) => `[REDACTED_PRIVATE_KEY]${text}`);
+				assert.equal(
+					scrubText(before + parts.flat().join(""), policy),
+					before + shown.join(""),
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p17-private-keys", { runs: 200 }),
+	);
+	// A key that never ends takes only what looks like a key with it.
+	const log = "kept, ".repeat(2000);
+	const start = "-----BEGIN PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n";
+	const whole = `${start}-----END PRIVATE KEY-----`;
+	assert.equal(
+		scrubText(`${start}: ${log}${whole}`, {
+			identityMode: "strict",
+			maxStringChars: endless,
+		}),
+		`[REDACTED_PRIVATE_KEY]: ${log}[REDACTED_PRIVATE_KEY]`,
+	);
+});
+
+test("P18: long text stays within its limit, keeps its start and says what it lost", () => {
+	fc.assert(
+		fc.property(
+			fc.integer({ min: 128, max: 1024 }),
+			fc.integer({ min: 0, max: 8192 }),
+			(maxStringChars, length) => {
+				const text = "a b, ".repeat(length).slice(0, length);
+				const shown = scrubText(text, {
+					identityMode: "strict",
+					maxStringChars,
+				});
+				if (length <= maxStringChars) {
+					assert.equal(shown, text);
+					return;
+				}
+				assert.ok(shown.length <= maxStringChars);
+				const [start = "", lost] = shown.split("...[TRUNCATED");
+				assert.ok(text.startsWith(start));
+				assert.ok(start.length >= maxStringChars / 2);
+				const count = Number(/\d+/.exec(lost ?? "")?.[0]);
+				assert.ok(count === length || count === length - maxStringChars);
+			},
+		),
+		pbtOptions("diagnostics/redact/p18-long-text", { runs: 300 }),
+	);
+});
+
+test("sensitive names are recognized in every spelling, and similar names are not", () => {
+	const names =
+		"authorization|proxy authorization|cookie|set cookie|x api key|password|passwd|pwd|secret|client secret|access token|refresh token|id token|api key|setup code|entry key|database url|aws secret access key|private key|connection string|credentials|db password";
+	const spellings = names
+		.split("|")
+		.flatMap((name) => [
+			name.replaceAll(" ", "_"),
+			name.replaceAll(" ", "-"),
+			name.replaceAll(" ", "_").toUpperCase(),
+			name.replace(/ (.)/g, (_, letter: string) => letter.toUpperCase()),
+		]);
+	const similar =
+		"tokenCount maxTokens hasToken sessionState secretary passport keyboard cookies author idea";
+	for (const [keys, shown] of [
+		[spellings, "[REDACTED]"],
+		[similar.split(" "), "kept"],
+	] as const) {
+		for (const key of keys) {
+			assert.deepEqual(redactValue({ [key]: "kept" }), { [key]: shown });
+			assert.equal(scrubText(`{"${key}":"kept"}`), `{"${key}":"${shown}"}`);
+		}
+	}
+});
+
+test("text rules replace the secret and leave the words around it", () => {
+	const hex = "0123456789abcdef".repeat(4);
+	const cases: ReadonlyArray<readonly [string, string]> = [
+		// Credentials after a scheme, and prose that starts like one.
+		["Bearer abcdef", "Bearer [REDACTED]"],
+		["bearer abcdef", "bearer [REDACTED]"],
+		["Basic abc123", "Basic [REDACTED]"],
+		["Digest abcdefghijklmnop", "Digest [REDACTED]"],
+		["Token AbcdefgH", "Token [REDACTED]"],
+		["Basic research", "Basic research"],
+		["Digest algorithm", "Digest algorithm"],
+		["Token abcdefghijklmno", "Token abcdefghijklmno"],
+		["Token ABCDEFGH", "Token ABCDEFGH"],
+		["Token DevTool", "Token DevTool"],
+		[
+			`AWS4-HMAC-SHA256 Credential=AKIA/s3, SignedHeaders=host, Signature=${hex}`,
+			"AWS4-HMAC-SHA256 [REDACTED]",
+		],
+		[
+			"postgres://ada:SECRET@db:5432/a",
+			"postgres://[REDACTED]:[REDACTED]@db:5432/a",
+		],
+		["/api?key=SECRET&page=2", "/api?key=[REDACTED]&page=2"],
+		["pupa_session=SECRET; Path=/", "pupa_session=[REDACTED]; Path=/"],
+		[pupaToken, "[REDACTED_TOKEN]"],
+		[`nodekey:${hex}`, "[REDACTED_TS_KEY]"],
+		["%3Fkey=abc", "[REDACTED_URL_ENCODED_SECRET]"],
+		["C:\\Users\\ada\\app", "C:\\Users\\<redacted>\\app"],
+	];
+	for (const [secret, shown] of cases) {
+		assert.equal(scrubText(`at ${secret} , done`), `at ${shown} , done`);
+	}
+});
+
+test("findLeakedSecrets accepts every placeholder and nothing that resembles one", () => {
+	for (const placeholder of ["[REDACTED]", "[REDACTED_TOKEN]", "…"]) {
+		assert.deepEqual(findLeakedSecrets(`pupa_session=${placeholder}`), []);
+	}
+	for (const value of ["SECRET", "REDACTED", "x[REDACTED_"]) {
+		assert.deepEqual(findLeakedSecrets(`pupa_session=${value}`), [
+			"pupa_session=…",
+		]);
 	}
 });
