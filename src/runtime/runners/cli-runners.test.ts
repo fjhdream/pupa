@@ -17,6 +17,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { imageSentences } from "../../../packages/contract/src/images.ts";
 import {
+	CodexSandboxMode,
 	defaultClaudePermissions,
 	defaultCodexPermissions,
 	defaultCursorPermissions,
@@ -152,6 +153,91 @@ test("codex maps command progress and the final message, and stays inside the wo
 		codex.seen.args.includes("--dangerously-bypass-approvals-and-sandbox"),
 		false,
 	);
+});
+
+test("codex gets the owner tool in every sandbox mode, and its calls are not shown twice", async () => {
+	const call = {
+		id: "item_3",
+		type: "mcp_tool_call",
+		server: "pupa",
+		tool: "run_as_owner",
+		arguments: { command: "git push", reason: "Open the PR" },
+		error: null,
+	};
+	const lookup = { ...call, id: "item_4", server: "docs", tool: "search" };
+	const wrapper = { id: "item_2", type: "tool_call", tool: "exec" };
+	for (const sandbox of CodexSandboxMode.options) {
+		const steps: unknown[] = [];
+		const codex = scripted(
+			[
+				{ type: "item.started", item: wrapper },
+				{ type: "item.started", item: { ...call, status: "in_progress" } },
+				{ type: "item.completed", item: wrapper },
+				{ type: "item.completed", item: { ...call, status: "completed" } },
+				{ type: "item.completed", item: { ...lookup, status: "completed" } },
+				{
+					type: "item.completed",
+					item: { id: "item_5", type: "agent_message", text: "Pushed." },
+				},
+				{ type: "turn.completed" },
+			].map((line) => JSON.stringify(line)),
+		);
+		await createCodexRunner({ run: codex.run })(
+			{
+				...request("gpt-6-luna"),
+				permissions: { runner: "codex", askForApproval: "never", sandbox },
+				ownerTool: { url: "http://127.0.0.1:4100/run/abc" },
+			},
+			(step) => steps.push(step),
+		);
+		const exec = codex.seen.args.indexOf("exec");
+		assert.deepEqual(codex.seen.args.slice(2, exec), [
+			"-c",
+			'mcp_servers.pupa.url="http://127.0.0.1:4100/run/abc"',
+			"-c",
+			"mcp_servers.pupa.tool_timeout_sec=3600",
+			"-c",
+			'mcp_servers.pupa.default_tools_approval_mode="approve"',
+			"-c",
+			'approval_policy="never"',
+			"-c",
+			"features.apps=false",
+		]);
+		assert.equal(
+			codex.seen.args[codex.seen.args.indexOf("--sandbox") + 1],
+			sandbox,
+		);
+		assert.deepEqual(steps, [
+			{
+				kind: "tool",
+				callId: "item_4",
+				tool: "search",
+				summary: "docs/search",
+			},
+			{ kind: "tool-result", callId: "item_4", ok: true },
+			{ kind: "note", text: "Pushed." },
+		]);
+	}
+});
+
+test("codex keeps the reply when its connection drops and recovers", async () => {
+	const codex = scripted([
+		JSON.stringify({
+			type: "error",
+			message:
+				"Reconnecting... 2/5 (stream disconnected before completion: Connection reset by peer (os error 54))",
+		}),
+		JSON.stringify({
+			type: "item.completed",
+			item: { id: "msg-1", type: "agent_message", text: "The PR is open." },
+		}),
+		JSON.stringify({ type: "turn.completed" }),
+	]);
+	const reply = await createCodexRunner({ run: codex.run })(
+		request("gpt-6-luna"),
+		() => {},
+	);
+	assert.deepEqual(reply, { reply: "The PR is open." });
 });
 
 test("a codex turn failure becomes the run's error", async () => {
