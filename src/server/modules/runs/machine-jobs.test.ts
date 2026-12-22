@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import {
+	type ContextPatch,
+	emptyContext,
+	type SharedContext,
+} from "../../../../packages/contract/src/context.ts";
 import type { AgentMember } from "../../../../packages/contract/src/events.ts";
 import { newId, type RunId } from "../../../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../../../packages/contract/src/images.ts";
 import type { MachineJob } from "../../../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import type { Thinking } from "../../../../packages/contract/src/thinking.ts";
+import { version } from "../../../../packages/contract/src/version.ts";
 import { MountName } from "../../../../packages/contract/src/workspaces.ts";
 import {
+	createLegacyStreamSpy,
 	type Gateway,
 	gateScope,
 	interrupted,
@@ -19,6 +26,7 @@ import {
 	running,
 	type Scene,
 	type Staged,
+	streamContract,
 } from "../../gateway-testing.ts";
 import { at } from "../../run-queue-testing.ts";
 
@@ -392,4 +400,81 @@ test("a run that is still being prepared goes to the session that came meanwhile
 	);
 	assert.deepEqual(taken, [runId]);
 	assert.deepEqual(jobs, []);
+});
+
+test("a run says it has seen what its machine was told last", async (t) => {
+	const gateway = await openGateway(t);
+	const { store, coordinator, rooms, deliveryId, quiet } = gateway;
+	const goal = "A newer goal";
+	const news: SharedContext = {
+		goal,
+		constraints: ["No new dependency"],
+		decisions: ["Postgres stays"],
+		openQuestions: ["Who reviews it?"],
+		focus: "The queue",
+		summary: "Half of it is done.",
+	};
+	const patches: ContextPatch[] = [
+		...(["goal", "focus", "summary"] as const).map((field) => {
+			return { op: "set", field, value: news[field] } as const;
+		}),
+		...(["constraints", "decisions", "openQuestions"] as const).map((field) => {
+			return { op: "set-list", field, value: news[field] } as const;
+		}),
+	];
+	for (const isClaimLate of [false, true]) {
+		const { runId, machineId, sessions } = await gateway.stage({
+			...running,
+			status: "waiting",
+			lease: null,
+			grace: 5,
+			seen: -5,
+			machineGrace: 5,
+			connected: "second",
+			contract: streamContract,
+			dispatched: false,
+			rerun: true,
+		});
+		const { connection, events } = createLegacyStreamSpy();
+		await coordinator.connectLegacyStream(
+			machineId,
+			machineName,
+			sessions.second,
+			connection,
+			version(streamContract),
+		);
+		await rooms.withRoom(deliveryId, async (room) => {
+			const author = room.state().members.find(({ kind }) => kind === "human");
+			assert.ok(author);
+			await room.append([
+				{ kind: "context.patched", authorId: author.id, patches },
+			]);
+		});
+		const claim = once(() =>
+			coordinator.claimLegacyHeld(machineId, sessions.second, [
+				{ runId, phase: "alive" },
+			]),
+		);
+		await gateScope.run(
+			isClaimLate ? { afterStore: { claimMachineRuns: claim } } : {},
+			() =>
+				coordinator.reportLegacyPrograms(
+					machineId,
+					sessions.second,
+					readyReport(),
+				),
+		);
+		await quiet();
+		const job = events.find((event) => event.kind === "job")?.job;
+		const run = await store.durableRun(runId);
+		const isTold = `${job?.systemPrompt}${job?.prompt}`.includes(goal);
+		if (!isClaimLate) {
+			assert.ok(isTold);
+			assert.equal(run?.fullRestarts, 1);
+		}
+		assert.deepEqual(
+			{ isClaimLate, seen: run?.seenContext },
+			{ isClaimLate, seen: isTold ? news : emptyContext },
+		);
+	}
 });
