@@ -333,7 +333,7 @@ const safePathWithin = (
 
 const SyncedManifestState = z.object({
 	revision: z.number().int().nonnegative(),
-	paths: z.array(ArtifactName),
+	paths: z.array(ArtifactName).readonly(),
 	// The files here may be newer than that revision.
 	unsent: z.boolean().optional(),
 });
@@ -359,11 +359,7 @@ const readSyncedManifest = (
 
 const writeSyncedManifest = (
 	executionWs: ExecutionWorkspace,
-	state: {
-		revision: number;
-		paths: readonly ArtifactName[];
-		unsent?: boolean;
-	},
+	state: z.infer<typeof SyncedManifestState>,
 ) => {
 	const scratchRoot = resolve(executionWs.scratchDir);
 	try {
