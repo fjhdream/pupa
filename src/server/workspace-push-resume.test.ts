@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import type { HttpBindings } from "@hono/node-server";
@@ -138,6 +138,23 @@ async function finishedRun(room: () => ReturnType<typeof roomOf>) {
 	return { outcome: run.status.outcome, replies, workspace };
 }
 
+async function nextRun(
+	client: Awaited<ReturnType<typeof connectMachine>>["client"],
+	deliveryId: DeliveryId,
+	room: () => ReturnType<typeof roomOf>,
+	count: number,
+) {
+	await say(client, deliveryId, "@worker go on");
+	await eventually(async () => {
+		const runs = [...(await room()).state.runs.values()];
+		return (
+			runs.length === count &&
+			runs.every(({ status }) => status.kind === "finished")
+		);
+	}, `run ${count} finishes`);
+	return (await room()).workspace;
+}
+
 async function push(
 	client: Awaited<ReturnType<typeof connectMachine>>["client"],
 	deliveryId: DeliveryId,
@@ -214,16 +231,8 @@ test("the next run keeps the files a push left behind and brings them to the ser
 			return { reply: "Done." };
 		},
 	);
-	async function afterRun(count: number) {
-		await say(client, deliveryId, "@worker go on");
-		await eventually(async () => {
-			const runs = [...(await room()).state.runs.values()];
-			return (
-				runs.length === count &&
-				runs.every(({ status }) => status.kind === "finished")
-			);
-		}, `run ${count} finishes`);
-		return (await room()).workspace;
+	function afterRun(count: number) {
+		return nextRun(client, deliveryId, room, count);
 	}
 
 	assert.equal((await afterRun(1)).remoteRevision, 1);
@@ -239,25 +248,49 @@ test("the next run keeps the files a push left behind and brings them to the ser
 	assert.equal(caughtUp.lastSyncError, null);
 });
 
-test("a server agent's run keeps its reply when its files cannot be pushed", async (t) => {
+test("a server agent's run keeps its reply and its files when they cannot be pushed", async (t) => {
+	const seen: string[] = [];
+	const drafts = ["first", "second", undefined];
 	const pupa = await startPupa({
 		runner: async ({ workspace }) => {
+			const notes = join(workspace.rootPath, "notes.md");
 			// Longer than a workspace path may be, so the push refuses it.
-			writeFileSync(join(workspace.rootPath, `${"n".repeat(200)}.txt`), "x");
-			return { reply: "The project is written." };
+			const unfit = join(workspace.rootPath, `${"n".repeat(200)}.txt`);
+			const draft = drafts.shift();
+			if (draft === undefined) {
+				seen.push(readFileSync(notes, "utf8"));
+				rmSync(unfit);
+				return { reply: "Done." };
+			}
+			writeFileSync(notes, draft);
+			if (draft === "second") writeFileSync(unfit, "x");
+			return { reply: "Done." };
 		},
 	});
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
-	const delivery = await createDelivery(ana.client);
-	await addAgent(ana.client, delivery.id, "worker");
+	const { id } = await createDelivery(ana.client);
+	await addAgent(ana.client, id, "worker");
+	function room() {
+		return roomOf(pupa, id);
+	}
+	function afterRun(count: number) {
+		return nextRun(ana.client, id, room, count);
+	}
 
-	await say(ana.client, delivery.id, "@worker write the project");
-	const { outcome, replies, workspace } = await finishedRun(() =>
-		roomOf(pupa, delivery.id),
-	);
+	assert.equal((await afterRun(1)).remoteRevision, 1);
+	const refused = await afterRun(2);
+	assert.equal(refused.remoteRevision, 1);
+	assert.match(refused.lastSyncError ?? "", /^工作区同步失败：./);
+	const { runs, items } = (await room()).state;
+	for (const { status } of runs.values()) {
+		assert.ok(status.kind === "finished");
+		assert.equal(status.outcome.kind, "succeeded");
+	}
+	assert.equal(items.filter(({ kind }) => kind === "message").length, 4);
 
-	assert.equal(outcome.kind, "succeeded");
-	assert.deepEqual(replies, ["The project is written."]);
-	assert.match(workspace.lastSyncError ?? "", /^工作区同步失败：./);
+	const caughtUp = await afterRun(3);
+	assert.deepEqual(seen, ["second"]);
+	assert.equal(caughtUp.remoteRevision, 2);
+	assert.equal(caughtUp.lastSyncError, null);
 });

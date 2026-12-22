@@ -932,6 +932,7 @@ export const createDurableRunCoordinator = ({
 								objectStore,
 								workspace,
 								executionWs,
+								keepUnsent: pushAfterRun,
 								signal: controller.signal,
 								assertActive: assertRunActive,
 							});
@@ -1117,6 +1118,7 @@ export const createDurableRunCoordinator = ({
 									objectStore,
 									workspace,
 									executionWs,
+									keepUnsent: pushAfterRun,
 									signal: controller.signal,
 								});
 								didPrePull = true;
@@ -1420,6 +1422,7 @@ export const createDurableRunCoordinator = ({
 							objectStore,
 							workspace: current,
 							executionWs,
+							keepUnsent: sync.direction === "both",
 							signal: syncController.signal,
 							assertActive: assertSyncClaimActive,
 						});
