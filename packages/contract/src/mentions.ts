@@ -63,7 +63,8 @@ export const findMentionsInText = (
 export const findMentions = (
 	text: string,
 	members: readonly Member[],
-): Mention[] => findMentionsInText(blankCode(text), members);
+): Mention[] =>
+	text.includes("@") ? findMentionsInText(blankCode(text), members) : [];
 
 export const parseMentions = (
 	body: string,
