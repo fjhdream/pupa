@@ -78,6 +78,38 @@ test("a header is found inside a line, a quoted argument and a JSON string", () 
 	]);
 });
 
+test("a header or a key in one JSON string leaves the next strings alone", () => {
+	const hidden = "[REDACTED]";
+	const password = `a'${secret}"${secret}`;
+	for (const [note, scrubbed] of [
+		["'Cookie: hello", `'Cookie: ${hidden}`],
+		["see Cookie: hello", `see Cookie: ${hidden}`],
+		["Basic auth, Authorization: Basic abc=", null],
+		["-----BEGIN PRIVATE KEY-----\nNote: hello", "[REDACTED_PRIVATE_KEY]"],
+	] as const) {
+		const read = JSON.parse(scrubText(json({ note, password, after: "ok" })));
+		assert.equal(read.password, hidden, note);
+		assert.equal(read.after, "ok", note);
+		if (scrubbed !== null) {
+			assert.equal(read.note, scrubbed);
+		}
+	}
+});
+
+test("a header value may hold quotes", () => {
+	checkAll([
+		[`sent Cookie: a="${secret}"; b=${secret}`, "sent Cookie: [REDACTED]"],
+		[
+			`curl -H 'Cookie: a="${secret}"; b=${secret}' https://x.test`,
+			"curl -H 'Cookie: [REDACTED]' https://x.test",
+		],
+		[
+			json(json({ raw: `GET /\r\nCookie: a="${secret}"\r\nHost: x.test` })),
+			json(json({ raw: "GET /\r\nCookie: [REDACTED]\r\nHost: x.test" })),
+		],
+	]);
+});
+
 test("a URL loses its secret under every usual name and place", () => {
 	checkAll([
 		[`https://x.test/?pass=${secret}`, "https://x.test/?pass=[REDACTED]"],
