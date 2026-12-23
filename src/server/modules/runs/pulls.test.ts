@@ -307,6 +307,8 @@ test("a job that is about to leave goes to the session that takes over", async (
 	const staged = await gateway.stage(idle);
 	const stream = await openStream(gateway, staged);
 	const runId = await gateway.queueRun(staged.machineId);
+	// Its news must not reach the stream while that reports, outside the hooks.
+	await gateway.quiet();
 	let next: Awaited<ReturnType<typeof openStream>> | undefined;
 	await gateScope.run(
 		{
