@@ -17,7 +17,7 @@ import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MachineToken } from "../../../../packages/contract/src/machine-api.ts";
 import { newToken } from "../accounts/index.ts";
-import { machineBundle } from "./bundle.ts";
+import { machineBundle, machineProgram } from "./bundle.ts";
 import { type LaunchEnv, SandboxError } from "./driver.ts";
 import { SandboxRef } from "./rows.ts";
 import { createShellDriver, type SandboxShell } from "./shell-driver.ts";
@@ -104,7 +104,9 @@ function programsUnder(home: string): number[] {
 			try {
 				const argv = readFileSync(`/proc/${name}/cmdline`, "utf8").split("\0");
 				return argv[0]?.endsWith("node") &&
-					argv.some((arg) => arg.startsWith(home) && arg.endsWith("main.ts"))
+					argv.some(
+						(arg) => arg.startsWith(home) && arg.endsWith(machineProgram),
+					)
 					? [Number(name)]
 					: [];
 			} catch {
