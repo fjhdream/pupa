@@ -2,6 +2,20 @@
 	"name": "@pupa/web",
 	"private": true,
 	"type": "module",
+	"elyx": {
+		"root": "./elyx/RenderRoot.tsx#RenderRoot",
+		"adapters": [
+			"./elyx/people.adapter.ts",
+			"./elyx/message.adapter.ts",
+			"./elyx/runs.adapter.ts",
+			"./elyx/checks.adapter.ts",
+			"./elyx/deliverables.adapter.ts",
+			"./elyx/room.adapter.ts",
+			"./elyx/sidebar.adapter.ts",
+			"./elyx/agent.adapter.ts",
+			"./elyx/errors.adapter.ts"
+		]
+	},
 	"scripts": {
 		"dev": "vite",
 		"build": "pnpm check:print && vite build",
