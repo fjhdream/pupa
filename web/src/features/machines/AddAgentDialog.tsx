@@ -695,13 +695,13 @@ export const AddAgentDialog = ({
 												<p className="field-hint">
 													{locale() === "zh-CN" ? (
 														<>
-															授权本机目录时，启动命令需加{" "}
-															<code>--mount 名称=目录</code>。
+															授权本机目录时，启动命令末尾加{" "}
+															<code>-s -- --mount 名称=目录</code>。
 														</>
 													) : (
 														<>
-															To share a folder, start with{" "}
-															<code>--mount name=path</code>.
+															To share a folder, end the command with{" "}
+															<code>-s -- --mount name=path</code>.
 														</>
 													)}
 												</p>

@@ -16,7 +16,8 @@ import {
 import { createCursorRunner } from "../runtime/runners/cursor.ts";
 import { askForToken, TokenPromptCancelledError } from "./ask-token.ts";
 import { createMachineDiagnostics } from "./diagnostics.ts";
-import { runMachine } from "./run-machine.ts";
+import { MachineTokenRejectedError, runMachine } from "./run-machine.ts";
+import { savedTokenDir, savedTokenFor } from "./saved-token.ts";
 import { parseMountSpecs } from "./workspace-sync.ts";
 
 const log = createLogger();
@@ -104,6 +105,7 @@ const machineHelp = `pnpm machine --server <url> [--dir <workspaces directory>] 
 
 Connect this computer to one Pupa server and run agents in synced workspaces or declared local mounts.
 The token is not a flag. Paste it when asked, pipe it on standard input, or set PUPA_MACHINE_TOKEN.
+A pasted token is saved in ~/.pupa/machine-tokens once the server accepts it, and deleted when the server rejects it. Next time, press Enter to use the saved one, or paste another to replace it. Without a terminal the saved one is used.
 
 --server <url>             Pupa's address. PUPA_SERVER replaces this flag.
 --dir <directory>          Root directory for synced remote-desk workspaces. Defaults to ~/.pupa/machine-workspaces. PUPA_MACHINE_DIR replaces this flag.
@@ -222,11 +224,19 @@ if (values["dry-run"]) {
 	process.exit(0);
 }
 
+const saved = savedTokenFor(settings.data.server);
+const pastes =
+	process.env.PUPA_MACHINE_TOKEN === undefined && process.stdin.isTTY;
+
 const tokenOf = async () => {
 	const given = process.env.PUPA_MACHINE_TOKEN;
 	if (given !== undefined) return given;
+	const known = saved.read();
 	try {
-		return await askForToken(process.stdin, process.stderr);
+		const entered = await askForToken(process.stdin, process.stderr, {
+			hasSaved: known !== undefined,
+		});
+		return entered === "" && known !== undefined ? known : entered;
 	} catch (error) {
 		if (!(error instanceof TokenPromptCancelledError)) throw error;
 		process.exit(130);
@@ -239,6 +249,26 @@ if (!token.success) {
 		hint: "Paste the pmt_... token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN.",
 	});
 	process.exit(1);
+}
+const machineToken = token.data;
+
+// Only the first connection saves. A later reconnect must not replace a token
+// that another machine program saved in the meantime.
+let unsaved = pastes;
+function keepToken() {
+	if (!unsaved) return;
+	unsaved = false;
+	if (saved.read() === machineToken) return;
+	try {
+		saved.save(machineToken);
+		log.info("machine.token_saved", { path: saved.path });
+	} catch (error) {
+		log.warn("machine.token_not_saved", {
+			path: saved.path,
+			hint: "This machine stays connected, but the next start asks for the token again.",
+			error,
+		});
+	}
 }
 
 const stopping = new AbortController();
@@ -261,13 +291,13 @@ const diagnostics = createMachineDiagnostics({
 try {
 	await runMachine({
 		serverUrl: settings.data.server,
-		token: token.data,
+		token: machineToken,
 		workspacesRoot: resolvedRoot.path,
 		mounts: parsedMounts.mounts,
 		runners: {
 			"claude-code": createClaudeCodeRunner(
 				{
-					denyRead: [],
+					denyRead: [savedTokenDir()],
 					allowRead: settings.data.allowRead,
 					allowDomains: settings.data.allowDomains,
 					allowEnv: settings.data.allowEnv,
@@ -281,12 +311,14 @@ try {
 		log,
 		diagnostics,
 		signal: stopping.signal,
+		onConnected: keepToken,
 		...(settings.data.exitWhenIdleSeconds === undefined
 			? {}
 			: { idleExitMs: settings.data.exitWhenIdleSeconds * 1_000 }),
 	});
 	process.exit(0);
 } catch (error) {
+	if (error instanceof MachineTokenRejectedError) saved.forget(machineToken);
 	log.error("machine.stopped", { error });
 	process.exit(1);
 }
