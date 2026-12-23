@@ -1,6 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Member } from "./events.ts";
 import type { MemberId } from "./ids.ts";
+import { nestsTooDeep } from "./markdown-depth.ts";
 
 const mentionPattern = /(?<![A-Za-z0-9_.+-])@([a-z0-9][a-z0-9_-]*)/gi;
 
@@ -11,7 +12,7 @@ type MdNode = {
 };
 
 const blankCode = (text: string): string => {
-	if (!/[`~ \t]/.test(text)) return text;
+	if (!/[`~ \t]/.test(text) || nestsTooDeep(text)) return text;
 	const chars = text.split("");
 	const walk = (node: MdNode): void => {
 		if (node.type === "code" || node.type === "inlineCode") {
@@ -32,7 +33,10 @@ const blankCode = (text: string): string => {
 			}
 		}
 	};
-	walk(fromMarkdown(text));
+	// Neither emphasis nor the "!" of an image decides what is code, and both are
+	// slow to match when they nest.
+	const disable = { null: ["attention", "labelStartImage"] };
+	walk(fromMarkdown(text, { extensions: [{ disable }] }));
 	return chars.join("");
 };
 

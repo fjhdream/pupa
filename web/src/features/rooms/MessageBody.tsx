@@ -1,6 +1,10 @@
 import type { Member } from "@pupa/contract/events.ts";
-import Markdown from "react-markdown";
+import { MarkdownOrText } from "../../MarkdownOrText.tsx";
 import { markdownOptions } from "./markdown.ts";
+
+function AsWritten({ text }: { text: string }) {
+	return <pre>{text}</pre>;
+}
 
 export const MessageBody = ({
 	body,
@@ -12,6 +16,10 @@ export const MessageBody = ({
 	typed: boolean;
 }) => (
 	<div className="prose">
-		<Markdown {...markdownOptions(mentioned, { typed })}>{body}</Markdown>
+		<MarkdownOrText
+			text={body}
+			options={markdownOptions(mentioned, { typed })}
+			Original={AsWritten}
+		/>
 	</div>
 );
