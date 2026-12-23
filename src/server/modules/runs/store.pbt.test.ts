@@ -278,6 +278,8 @@ const crowds: AgentPlan[][] = [
 ];
 
 const starts: AgentPlan[][] = [
+	// More runs are ready than the machine has room for.
+	[agent({ host: "mine" }, { agents: 3 })],
 	[
 		agent({ status: "leased", lease: 0 }),
 		agent({ status: "leased", lease: -1 }),
