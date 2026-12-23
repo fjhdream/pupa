@@ -549,7 +549,17 @@ const redactWithBudget = (
 			}
 
 			if (obj instanceof Set) {
-				return walkArray([...obj], 128, (e) => walk(e, depth + 1));
+				const out: unknown[] = [];
+				let n = 0;
+				for (const v of obj) {
+					if (n >= 128) {
+						out.push(`[TRUNCATED ${obj.size - n} items]`);
+						break;
+					}
+					out.push(walk(v, depth + 1));
+					n += 1;
+				}
+				return freeze(out);
 			}
 
 			let keys: string[];

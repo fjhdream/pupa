@@ -230,6 +230,23 @@ test("a pair whose first item cannot be read does not stop the redaction", () =>
 	assert.deepEqual(redactValue({ pair }), { pair: ["[UnreadableItem]", 1] });
 });
 
+test("a large set is read only as far as it is shown", () => {
+	let read = 0;
+	class Counted extends Set<number> {
+		override *[Symbol.iterator]() {
+			for (const item of super.values()) {
+				read += 1;
+				yield item;
+			}
+			return undefined;
+		}
+	}
+	const large = new Counted(Array.from({ length: 1000 }, (_, i) => i));
+	const shown = redactValue(large) as unknown[];
+	assert.equal(shown.at(-1), "[TRUNCATED 872 items]");
+	assert.equal(read, 129);
+});
+
 test("text without a secret stays as it is", () => {
 	for (const text of [
 		json({ list: ["a", 1, true, null, { b: "c" }], s: 'say "hi" now' }),
