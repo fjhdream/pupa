@@ -312,6 +312,7 @@ test("a machine follows no redirect from the server", {
 			}
 			return resultPath.test(pathname) ? redirect() : undefined;
 		},
+		{ disconnectGraceMs: 200 },
 	);
 	const lines: string[] = [];
 	connect(createScriptedRunner({ reply: "Sent nowhere else." }), {

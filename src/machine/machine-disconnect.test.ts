@@ -15,7 +15,11 @@ import {
 import { readHeartbeat, setUp, waitingRunner } from "./machine-test-helpers.ts";
 
 test("a machine that disconnects during a run fails the run", async (t) => {
-	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		undefined,
+		{ disconnectGraceMs: 200 },
+	);
 	const waiting = waitingRunner();
 	const { stop } = connect(waiting.runner);
 	await online(true);
