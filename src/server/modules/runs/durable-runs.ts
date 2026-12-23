@@ -2083,6 +2083,14 @@ export const createDurableRunCoordinator = ({
 		}, renewEveryMs);
 		batchRenewTimer.unref();
 
+		function wakePulls(): Promise<unknown> {
+			return eventStream.publishControl({
+				kind: "run.wakeup",
+				hostKind: "machine",
+				machineId,
+			});
+		}
+
 		const releaseClaim = (claimed: DurableRunRecord) =>
 			releaseUndeliveredMachineJob({
 				store,
@@ -2093,6 +2101,7 @@ export const createDurableRunCoordinator = ({
 				runId: claimed.id,
 				epoch: claimed.leaseEpoch,
 				atMs: now(),
+				wakePulls,
 			});
 
 		try {
@@ -2209,6 +2218,7 @@ export const createDurableRunCoordinator = ({
 				legacyDelivery,
 				settleAborted: (run) => settleRunOutcome(run, { kind: "aborted" }),
 				settleFailureOrAbort,
+				wakePulls,
 				now,
 			});
 		} finally {

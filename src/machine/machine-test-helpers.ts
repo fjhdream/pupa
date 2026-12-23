@@ -59,7 +59,9 @@ export const setUp = async (
 ) => {
 	const pupa = await startPupa({
 		runner: refuseOnServer,
-		limits: { disconnectGraceMs: 200, ...limits },
+		// A short grace also shortens the session's lease, and a busy computer
+		// then loses its session in the middle of a test.
+		limits: { disconnectGraceMs: 30_000, ...limits },
 	});
 	const server = await listen(pupa.app, (request, env) =>
 		intercept?.(request, pupa.app, env),

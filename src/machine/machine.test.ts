@@ -210,8 +210,11 @@ test("a mention of a machine agent runs on the machine and posts its reply", asy
 });
 
 test("an agent on a stopped or revoked machine shows why and cannot be mentioned", async (t) => {
-	const { ana, delivery, machine, connect, online, machineAgent } =
-		await setUp(t);
+	const { ana, delivery, machine, connect, online, machineAgent } = await setUp(
+		t,
+		undefined,
+		{ disconnectGraceMs: 200 },
+	);
 	const running = connect(createScriptedRunner());
 	await online(true);
 	const agentId = await machineAgent();
@@ -270,7 +273,11 @@ test("an agent on a stopped or revoked machine shows why and cannot be mentioned
 });
 
 test("a run still queued when its machine stops fails with the machine's name", async (t) => {
-	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		undefined,
+		{ disconnectGraceMs: 200 },
+	);
 	const waiting = waitingRunner();
 	const { stop } = connect(waiting.runner);
 	await online(true);
