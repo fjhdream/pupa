@@ -570,6 +570,7 @@ export default defineConfig({
 		proxy: {
 			"/api/": devApiProxy(serverOrigin),
 			"/object-transfer/": devApiProxy(serverOrigin),
+			"/connect.sh": devApiProxy(serverOrigin),
 		},
 	},
 });

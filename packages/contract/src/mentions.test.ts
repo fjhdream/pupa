@@ -79,3 +79,30 @@ test("still reads a mention beside code, and after a backtick that never closes"
 	]);
 	assert.deepEqual(parseMentions("`pnpm test`@claude", members), [claude.id]);
 });
+
+test("finds mentions in the longest message, however deep its Markdown nests", () => {
+	const indented = Array.from(
+		{ length: 14 },
+		(_, step) => `${" ".repeat(180 * step)}${"- ".repeat(90)}a`,
+	).join("\n");
+	const bodies = [
+		"- ".repeat(9_990),
+		"1. ".repeat(6_660),
+		"> ".repeat(9_990),
+		"> - 1. ".repeat(2_850),
+		`${indented}\n\n`,
+		`${"*a **b ".repeat(1_425)}${"c** d* ".repeat(1_425)}`,
+		`${"![a ".repeat(2_490)}${"](b)".repeat(2_490)} `,
+	];
+	for (const body of bodies) {
+		const startedAt = performance.now();
+		const name = body.slice(0, 12);
+		assert.deepEqual(mentions(`${body}@claude`), [claude.id], name);
+		// It took 3 to 20 seconds, or ran out of stack.
+		assert.ok(performance.now() - startedAt < 1_500, name);
+	}
+});
+
+test("still reads code in Markdown that nests 100 levels", () => {
+	assert.deepEqual(mentions(`${"> ".repeat(100)}\`@claude\` @ana`), [ana.id]);
+});

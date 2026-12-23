@@ -13,14 +13,12 @@ import {
 } from "@pupa/contract/room.ts";
 import type { NonFileArtifactSource } from "@pupa/contract/workspaces.ts";
 import {
-	PureComponent,
 	type ReactNode,
 	useEffect,
 	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
-import Markdown from "react-markdown";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { formatBytes, fullTimestamp, proofDate } from "../../format.ts";
 import { locale, t } from "../../i18n.ts";
@@ -32,6 +30,7 @@ import {
 	VersionsIcon,
 } from "../../icons.tsx";
 import { memberDisplayName } from "../../labels.ts";
+import { MarkdownOrText } from "../../MarkdownOrText.tsx";
 import type { Review } from "../../review.ts";
 import {
 	AcceptButton,
@@ -86,25 +85,8 @@ function original(text: string, reason: string) {
 	);
 }
 
-// Pathologically nested Markdown can exhaust the parser's stack.
-class ProofMarkdown extends PureComponent<{
-	text: string;
-	language: ReturnType<typeof locale>;
-}> {
-	override state = { failed: false };
-	static getDerivedStateFromError() {
-		return { failed: true };
-	}
-	override render() {
-		return this.state.failed ? (
-			original(
-				this.props.text,
-				t("Markdown 排版失败", "Markdown rendering failed"),
-			)
-		) : (
-			<Markdown {...proofMarkdown}>{this.props.text}</Markdown>
-		);
-	}
+function UnrenderedProof({ text }: { text: string }) {
+	return original(text, t("Markdown 排版失败", "Markdown rendering failed"));
 }
 
 type Proof = Preview | "failed";
@@ -300,7 +282,12 @@ function PreviewBody({ preview, retry }: ReturnType<typeof usePreview>) {
 					t("Markdown 文件超过 32 KB", "Markdown exceeds 32 KB"),
 				)
 			) : preview.format === "markdown" ? (
-				<ProofMarkdown text={preview.text} language={locale()} />
+				<MarkdownOrText
+					key={locale()}
+					text={preview.text}
+					options={proofMarkdown}
+					Original={UnrenderedProof}
+				/>
 			) : (
 				<pre>{preview.text}</pre>
 			)}

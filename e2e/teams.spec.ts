@@ -168,9 +168,7 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	const command = machinesDialog
 		.getByRole("figure", { name: "启动命令" })
 		.locator("pre");
-	await expect(command).toHaveText(
-		`pnpm -C <Pupa 的代码目录> machine --server ${baseURL}`,
-	);
+	await expect(command).toHaveText(`curl -fsSL ${baseURL}/connect.sh | sh`);
 	await machines.start((await command.textContent()) ?? "", token);
 	await expect(
 		machinesDialog.getByRole("listitem").filter({ hasText: "Cai 的笔记本" }),

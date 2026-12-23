@@ -74,6 +74,7 @@ export type MachineMountOption = {
 export type StartMachineOptions = {
 	workspacesRoot?: string;
 	mounts?: readonly MachineMountOption[];
+	useSavedToken?: boolean;
 	env?: Record<string, string | undefined>;
 };
 
@@ -93,11 +94,13 @@ export type Machines = {
 	): Promise<Machine>;
 };
 
-const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const fakeProgramsFile = fileURLToPath(
 	new URL("./fake-programs.ts", import.meta.url),
 );
-const tokenPrompt = "Machine token (input hidden): ";
+const tokenPrompt = {
+	first: "Machine token (input hidden): ",
+	saved: "Machine token (input hidden, press Enter to use the saved one): ",
+};
 // Node has no pty, so python3's pty module plays the terminal a person types into.
 // On macOS Python 3.9 the master returns EOF instead of EIO when the child
 // exits. Normalize it so pty.spawn reaps the child instead of waiting on stdin.
@@ -113,15 +116,6 @@ sys.exit(pty.spawn(['/bin/sh', '-c', sys.argv[1]], master_read=read_master) >> 8
 
 const shellQuoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
-const filledIn = (command: string, values: Record<string, string>) =>
-	command.trim().replace(/<[^<>]*>/g, (placeholder) => {
-		const value = values[placeholder];
-		if (value === undefined) {
-			throw new Error(`The test cannot fill ${placeholder} in: ${command}`);
-		}
-		return shellQuoted(value);
-	});
-
 type Terminal = ChildProcessByStdio<Writable, Readable, null>;
 
 const askedForToken = (terminal: Terminal, machine: Machine) =>
@@ -133,7 +127,10 @@ const askedForToken = (terminal: Terminal, machine: Machine) =>
 			10_000,
 		);
 		const onOutput = () => {
-			if (!machine.output().includes(tokenPrompt)) return;
+			const shown = machine.output();
+			if (!Object.values(tokenPrompt).some((text) => shown.includes(text))) {
+				return;
+			}
 			clearTimeout(timer);
 			terminal.stdout.off("data", onOutput);
 			resolve();
@@ -200,7 +197,8 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 		const isolatedPath = [fakeBin, process.env.PATH ?? ""]
 			.filter((part) => part !== "")
 			.join(delimiter);
-		const dirs = [fakeBin];
+		const home = mkdtempSync(join(tmpdir(), "pupa-e2e-home-"));
+		const dirs = [fakeBin, home];
 		const started: { machine: Machine; token: string }[] = [];
 		await use({
 			start: async (command, token, options = {}) => {
@@ -227,9 +225,7 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 						return `--mount ${shellQuoted(`${key}=${mount.dir}`)}`;
 					}),
 				];
-				const fullCommand = `${filledIn(command, {
-					"<Pupa 的代码目录>": repoRoot,
-				})} ${extraArgs.join(" ")}`;
+				const fullCommand = `${command.trim()} -s -- ${extraArgs.join(" ")}`;
 				const extraEnv: Record<string, string> = {};
 				for (const [key, value] of Object.entries(options.env ?? {})) {
 					if (value !== undefined) extraEnv[key] = value;
@@ -238,6 +234,9 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 					cwd: projectDir,
 					env: {
 						...process.env,
+						HOME: home,
+						NO_PROXY: "127.0.0.1",
+						no_proxy: "127.0.0.1",
 						...extraEnv,
 						PATH: isolatedPath,
 					},
@@ -260,7 +259,10 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 				};
 				started.push({ machine, token });
 				await askedForToken(terminal, machine);
-				terminal.stdin.write(`${token}\r`);
+				if (options.useSavedToken) {
+					expect(machine.output()).toContain(tokenPrompt.saved);
+				}
+				terminal.stdin.write(options.useSavedToken ? "\r" : `${token}\r`);
 				return machine;
 			},
 		});

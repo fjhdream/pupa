@@ -2,6 +2,7 @@ import { machineBundle } from "./bundle.ts";
 import type { SandboxDriver } from "./driver.ts";
 import type { SandboxConfig } from "./keeper.ts";
 
+export { machineBundle, machineProgram } from "./bundle.ts";
 export type {
 	LiveSandbox,
 	MachineLaunch,

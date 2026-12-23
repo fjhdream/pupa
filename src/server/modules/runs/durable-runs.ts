@@ -2579,12 +2579,22 @@ export const createDurableRunCoordinator = ({
 			.catch(() => undefined);
 	};
 
+	async function drainOutboxAndPump() {
+		await drainOutboxOnce();
+		if (enableWorker) pumpServerWorker();
+	}
+
+	// The next sweep reads the outbox again.
+	function drainInBackground() {
+		drainOutboxAndPump().catch((error: unknown) => {
+			log.error("coordinator.outbox_failed", { error });
+		});
+	}
+
 	const unsubscribeControl = eventStream.onControl((signal) => {
 		switch (signal.kind) {
 			case "outbox.wakeup":
-				void drainOutboxOnce().then(() => {
-					if (enableWorker) pumpServerWorker();
-				});
+				drainInBackground();
 				return;
 			case "run.wakeup":
 				if (signal.hostKind === "server" && enableWorker) {
@@ -2645,20 +2655,12 @@ export const createDurableRunCoordinator = ({
 				});
 			if (enableWorker) pumpServerWorker();
 		} else if (enableWorker) {
-			void drainOutboxOnce()
-				.then(() => {
-					pumpServerWorker();
-				})
-				.catch((error: unknown) => {
-					log.error("coordinator.outbox_failed", { error });
-				});
+			drainInBackground();
 		}
 	}, sweepMs);
 	sweepTimer.unref();
 
-	void drainOutboxOnce().then(() => {
-		if (enableWorker) pumpServerWorker();
-	});
+	drainInBackground();
 
 	const adoptRecoveredOnBoot = async () => {
 		if (!enableControl) return;
@@ -2736,11 +2738,7 @@ export const createDurableRunCoordinator = ({
 			}
 		}
 	};
-	const bootReady = adoptRecoveredOnBoot().then(() =>
-		drainOutboxOnce().then(() => {
-			if (enableWorker) pumpServerWorker();
-		}),
-	);
+	const bootReady = adoptRecoveredOnBoot().then(drainOutboxAndPump);
 
 	return {
 		machineLeaseTtlMs,
@@ -2748,9 +2746,7 @@ export const createDurableRunCoordinator = ({
 		sandboxWakeMs,
 		ready: () => bootReady,
 		kickOutbox: () => {
-			void drainOutboxOnce().then(() => {
-				if (enableWorker) pumpServerWorker();
-			});
+			drainInBackground();
 			void eventStream.publishControl({ kind: "outbox.wakeup" });
 		},
 		drainOutboxOnce,

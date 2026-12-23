@@ -13,7 +13,11 @@ const readLine = async (input: NodeJS.ReadStream) => {
 	return "";
 };
 
-const readHidden = (input: NodeJS.ReadStream, output: NodeJS.WriteStream) =>
+const readHidden = (
+	input: NodeJS.ReadStream,
+	output: NodeJS.WriteStream,
+	prompt: string,
+) =>
 	new Promise<string>((resolve, reject) => {
 		let typed = "";
 		const finish = () => {
@@ -41,7 +45,7 @@ const readHidden = (input: NodeJS.ReadStream, output: NodeJS.WriteStream) =>
 			}
 		};
 		input.setRawMode(true);
-		output.write("Machine token (input hidden): ");
+		output.write(prompt);
 		input.on("data", onData);
 		input.resume();
 	});
@@ -49,7 +53,11 @@ const readHidden = (input: NodeJS.ReadStream, output: NodeJS.WriteStream) =>
 export const askForToken = async (
 	input: NodeJS.ReadStream,
 	output: NodeJS.WriteStream,
+	{ hasSaved = false }: { hasSaved?: boolean } = {},
 ) => {
 	if (!input.isTTY) return (await readLine(input)).trim();
-	return (await readHidden(input, output)).trim();
+	const prompt = hasSaved
+		? "Machine token (input hidden, press Enter to use the saved one): "
+		: "Machine token (input hidden): ";
+	return (await readHidden(input, output, prompt)).trim();
 };
