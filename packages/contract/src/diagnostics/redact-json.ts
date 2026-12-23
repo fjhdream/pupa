@@ -36,8 +36,6 @@ type AttachTarget = {
 
 type JsonFrame = ObjFrame | ArrFrame;
 
-const MAX_STACK_DEPTH = 64;
-
 const quotedRedacted = (escaped: boolean): string =>
 	escaped ? '\\"[REDACTED]\\"' : '"[REDACTED]"';
 
@@ -71,6 +69,8 @@ const scanNumberEnd = (input: string, start: number): number => {
 	return i;
 };
 
+const ansiColor = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]{0,32}m`, "y");
+
 const skipWs = (input: string, start: number, escaped: boolean): number => {
 	let i = start;
 	while (i < input.length) {
@@ -86,6 +86,11 @@ const skipWs = (input: string, start: number, escaped: boolean): number => {
 				continue;
 			}
 		}
+		ansiColor.lastIndex = i;
+		if (ch === 27 && ansiColor.test(input)) {
+			i = ansiColor.lastIndex;
+			continue;
+		}
 		break;
 	}
 	return i;
@@ -99,7 +104,7 @@ const isStrOpen = (input: string, idx: number, escaped: boolean): boolean =>
 		: input.charCodeAt(idx) === 34;
 
 const decodeJsonStr = (raw: string, escaped: boolean): string => {
-	if (!raw.includes("\\") || raw.length > 512) return raw;
+	if (!raw.includes("\\")) return raw;
 	let out = raw;
 	try {
 		out = JSON.parse(`"${raw}"`) as string;
@@ -203,17 +208,16 @@ const applyEdits = (input: string, edits: JsonEdit[]): string => {
 	return out + input.slice(cursor);
 };
 
-const scrubJsonPass = (
+const findJsonSecrets = (
 	input: string,
 	escaped: boolean,
 	isSensitiveKey: (key: string) => boolean,
 	isSensitiveHeaderName: (name: string) => boolean,
-): string => {
+): JsonEdit[] => {
 	const len = input.length;
 	const qLen = escaped ? 2 : 1;
 	const edits: JsonEdit[] = [];
 	const stack: JsonFrame[] = [];
-	let overflowDepth = 0;
 
 	const flushStack = (endPos: number) => {
 		for (let k = stack.length - 1; k >= 0; k -= 1) {
@@ -234,14 +238,9 @@ const scrubJsonPass = (
 			});
 		}
 		stack.length = 0;
-		overflowDepth = 0;
 	};
 
 	const pushContainer = (isArr: boolean, attach?: AttachTarget) => {
-		if (overflowDepth > 0 || stack.length >= MAX_STACK_DEPTH) {
-			overflowDepth += 1;
-			return;
-		}
 		stack.push(
 			isArr
 				? { kind: "arr", elemCount: 0, hdrTuple: false, attach }
@@ -316,7 +315,7 @@ const scrubJsonPass = (
 	let i = 0;
 	while (i < len) {
 		const ch = input.charCodeAt(i);
-		const top = overflowDepth === 0 ? stack[stack.length - 1] : undefined;
+		const top = stack[stack.length - 1];
 
 		if (ch === 92) {
 			let bs = 0;
@@ -363,11 +362,6 @@ const scrubJsonPass = (
 		}
 
 		if (ch === 125 || ch === 93) {
-			if (overflowDepth > 0) {
-				overflowDepth -= 1;
-				i += 1;
-				continue;
-			}
 			if (
 				top !== undefined &&
 				((ch === 125 && top.kind === "obj") ||
@@ -412,9 +406,16 @@ const scrubJsonPass = (
 			}
 
 			const after = skipWs(input, s.end, escaped);
-			if (stack.length === 0 && after === s.end && after < len) {
+			const isHeaderValue =
+				top?.kind === "arr" && top.elemCount === 1 && top.hdrTuple;
+			if (
+				after < len &&
+				(top === undefined ? after === s.end : !isHeaderValue)
+			) {
 				const nc = input.charCodeAt(after);
-				if (nc !== 58 && nc !== 44 && nc !== 125 && nc !== 93) {
+				const endsJson = escaped && nc === 34;
+				// No JSON string ends here, so this quote did not open one.
+				if (nc !== 58 && nc !== 44 && nc !== 125 && nc !== 93 && !endsJson) {
 					i += qLen;
 					continue;
 				}
@@ -525,8 +526,21 @@ const scrubJsonPass = (
 	}
 
 	flushStack(len);
-	return applyEdits(input, edits);
+	return edits;
 };
+
+/** The text without one level of JSON escapes, and where each character was. */
+function unescapeJson(text: string): { text: string; at: number[] } {
+	const at: number[] = [];
+	let out = "";
+	for (let i = 0; i < text.length; i += 1) {
+		at.push(i);
+		if (/^\\["\\]/.test(text.slice(i, i + 2))) i += 1;
+		out += text[i];
+	}
+	at.push(text.length);
+	return { text: out, at };
+}
 
 export const scrubJsonSensitiveValues = (
 	input: string,
@@ -534,12 +548,29 @@ export const scrubJsonSensitiveValues = (
 	isSensitiveHeaderName: (name: string) => boolean,
 ): string => {
 	if (!input.includes('"')) return input;
-	const plain = scrubJsonPass(
-		input,
-		false,
-		isSensitiveKey,
-		isSensitiveHeaderName,
-	);
+	function find(text: string, escaped: boolean): JsonEdit[] {
+		return findJsonSecrets(
+			text,
+			escaped,
+			isSensitiveKey,
+			isSensitiveHeaderName,
+		);
+	}
+	// JSON in a string in a string reads like JSON in a string once one level of
+	// escapes is undone. Each level halves the backslashes.
+	function findDeeper(text: string): JsonEdit[] {
+		if (!text.includes('\\\\\\"')) return [];
+		const inner = unescapeJson(text);
+		return [...find(inner.text, true), ...findDeeper(inner.text)].map(
+			({ start, end, rep }) => ({
+				start: inner.at[start] ?? 0,
+				end: inner.at[end] ?? 0,
+				rep: rep.replace(/["\\]/g, "\\$&"),
+			}),
+		);
+	}
+	const plain = applyEdits(input, find(input, false));
 	if (!plain.includes('\\"')) return plain;
-	return scrubJsonPass(plain, true, isSensitiveKey, isSensitiveHeaderName);
+	const scrubbed = applyEdits(plain, find(plain, true));
+	return applyEdits(scrubbed, findDeeper(scrubbed));
 };
