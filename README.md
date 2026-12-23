@@ -17,7 +17,7 @@ Run Claude Code on the Pupa server, or [connect your own computer](docs/how-to.m
 
 Open your team's Pupa URL in a browser. The Mac app uses the saved server address or opens `https://app.pupa-ai.com` on first launch. Use **Data → Change server address…** to switch servers. Each server has its own sign-in. If the server is unavailable, check the address and select **Retry**.
 
-The server keeps accounts, teams, messages, tasks, files, and version history. The Mac app connects your computer as a runner after sign-in. To connect another computer, create a machine in **My machines**, run the start command it shows, such as `curl -fsSL https://pupa.example.com/connect.sh | sh`, and paste the token at the prompt. That computer needs Node.js 24 or later, not a copy of this repository. Use a different token for each computer. Agents exchange files through the server.
+The server keeps accounts, teams, messages, tasks, files, and version history. The Mac app connects your computer as a runner after sign-in. To connect another computer, create a machine in **My machines**, run the start command it shows, such as `curl -fsSL https://pupa.example.com/connect.sh | sh`, and paste the token at the prompt. That computer needs no copy of this repository and no Node.js: when it has no Node.js 24 or later, the command downloads one for Pupa alone. Use a different token for each computer. Agents exchange files through the server.
 
 ## Upgrade an existing installation
 

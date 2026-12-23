@@ -1,4 +1,4 @@
-import type { BundleFiles } from "./bundle.ts";
+import { type BundleFiles, machineProgram } from "./bundle.ts";
 
 export const launchExit = { noBundle: 3, noToken: 4, alreadyRunning: 75 };
 
@@ -30,7 +30,7 @@ export function launchScript(sha256: string, idleExitSeconds: number): string {
 	}
 	const program = [
 		'for old in "$1"/bundles/*; do [ "$old" = "$2" ] || rm -rf "$old"; done',
-		`exec node "$2/src/machine/main.ts" --exit-when-idle ${idleExitSeconds} < "$1/token"`,
+		`exec node "$2/${machineProgram}" --exit-when-idle ${idleExitSeconds} < "$1/token"`,
 	].join("; ");
 	return [
 		sandboxDir,

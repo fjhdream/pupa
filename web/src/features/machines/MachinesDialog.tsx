@@ -354,10 +354,7 @@ const NewMachine = ({
 			)}
 		</h3>
 		<p className="field-hint">
-			{t(
-				"在目标电脑的终端运行，需要 Node.js 24 或更高版本。",
-				"Run on that computer with Node.js 24+.",
-			)}
+			{t("在目标电脑的终端运行。", "Run in a terminal on that computer.")}
 		</p>
 		<CopyBlock
 			label={t("启动命令", "Start command")}

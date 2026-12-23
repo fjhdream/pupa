@@ -143,9 +143,9 @@ Pupa 把账号、会话、交付、事件、邀请和机器记录在 PostgreSQL 
 
 下面的步骤把一台电脑连到一个用 `pnpm start` 启动的 Pupa 服务。[使用 macOS 桌面应用](#使用-macos-桌面应用)登录后会自动把本机连成机器，不需要下面这些步骤。
 
-那台电脑需要 Node.js 24 或更高版本和 `curl`，不需要 Pupa 的代码。要在那台电脑上运行哪种程序，先在它的 `PATH` 上装好并登录对应的 CLI：
+那台电脑可以是 macOS 或 Linux，不需要 Pupa 的代码，也不用先装 Node.js。启动命令只用到系统自带的 `curl` 和 `tar`。要在那台电脑上运行哪种程序，先在它的 `PATH` 上装好并登录对应的 CLI：
 
-- Claude Code 使用 `claude` 命令，版本 2.1.295 或更高。
+- Claude Code 使用 `claude` 命令，版本 2.1.295 或更高。在 Linux 上还要装 `bubblewrap` 和 `socat`，它的沙箱要用。
 - Codex CLI 使用 `codex` 命令。
 - Grok CLI 使用 `grok` 命令。
 - Antigravity CLI 使用 `agy` 命令，登录凭证留在这台电脑上，Pupa 不收集密钥。
@@ -167,6 +167,7 @@ Pupa 把账号、会话、交付、事件、邀请和机器记录在 PostgreSQL 
 ### 机器程序的常用参数与运行行为
 
 - `/connect.sh` 由 Pupa 服务提供，里面带着和服务同一版本的机器程序。它把程序放进 `~/.pupa/program/`，连接的地址是 `PUPA_PUBLIC_URL`，没设时是你访问它用的本机地址。再次启动时运行同一条命令，有新版本就会换上。旧版本不会自动删除，停掉机器程序后可以删掉整个 `~/.pupa/program/`。
+- 那台电脑的 `PATH` 上有 Node.js 24 或更高版本时，机器程序用它运行。没有时，脚本从 `https://nodejs.org/dist` 下载官方 Node.js（30 到 60 MB），核对 SHA-256，把其中的 `node` 放进 `~/.pupa/node/`。它只给 Pupa 用，不需要管理员权限，也不改 `PATH`。下载慢时，用 `PUPA_NODE_MIRROR` 换成镜像，例如 `curl -fsSL https://pupa.example.com/connect.sh | PUPA_NODE_MIRROR=https://npmmirror.com/mirrors/node sh`，核对方式不变。Alpine 这类不用 glibc 的 Linux 运行不了官方 Node.js，要先用系统的包管理器装好 Node.js 24。
 - 要传参数时，在启动命令末尾加 `-s --`，再写参数，例如 `curl -fsSL https://pupa.example.com/connect.sh | sh -s -- --help`。
 - 令牌不放在命令行参数里，避免留在 shell 历史和进程列表里。在非交互环境里启动时，用 `PUPA_MACHINE_TOKEN` 环境变量传令牌，例如 `curl -fsSL https://pupa.example.com/connect.sh | PUPA_MACHINE_TOKEN="$(cat token.txt)" sh`。传入 `--token` 会报 `machine.token_on_command_line` 并退出。
 - 在终端里粘贴的令牌，在服务接受以后存进 `~/.pupa/machine-tokens/`，每个服务地址一个文件，权限为 `0600`。用环境变量或标准输入传的令牌不保存。没有终端时，机器程序直接用已存的令牌。服务拒绝这个令牌时，机器程序删掉文件并退出。要让这台电脑忘掉令牌，在 **我的机器** 里撤销它，或删掉文件。哪些 Agent 读得到这个文件，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。
