@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
+import { cpuMsOf } from "../cpu-time.ts";
 import { newId, type TraceId } from "../ids.ts";
 import { pbtOptions } from "../pbt.ts";
 import { encodeCanonicalJson } from "./encode-json.ts";
@@ -403,16 +404,14 @@ test("P5: ReDoS guard — 32KB-100KB adversarial vectors stay linear under defau
 	for (const maxStringChars of [8192, Number.POSITIVE_INFINITY]) {
 		for (let i = 0; i < vectors.length; i += 1) {
 			const vector = vectors[i] ?? "";
-			const t0 = performance.now();
-			const out = scrubText(vector, {
-				identityMode: "strict",
-				maxStringChars,
+			let out: unknown;
+			const cpuMs = cpuMsOf(() => {
+				out = scrubText(vector, { identityMode: "strict", maxStringChars });
 			});
-			const elapsedMs = performance.now() - t0;
 			assert.equal(typeof out, "string");
 			assert.ok(
-				elapsedMs < 100,
-				`ReDoS vector #${i} (${vector.length} chars, max=${maxStringChars}) took ${elapsedMs.toFixed(2)}ms`,
+				cpuMs < 100,
+				`ReDoS vector #${i} (${vector.length} chars, max=${maxStringChars}) took ${cpuMs.toFixed(2)}ms`,
 			);
 		}
 	}
