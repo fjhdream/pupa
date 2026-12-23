@@ -75,12 +75,15 @@ export const releaseUndeliveredMachineJob = async ({
 	epoch,
 	atMs,
 	restore,
+	wakePulls,
 }: {
 	store: DispatchStore;
 	connectionId: MachineConnectionId;
 	graceMs: number;
 	inFlightClaims: Map<RunId, number>;
 	settleAborted: (run: DurableRunRecord) => Promise<unknown>;
+	/** Tells the pulls of this machine that it has a job to claim again. */
+	wakePulls: () => Promise<unknown>;
 	runId: RunId;
 	epoch?: number;
 	atMs: number;
@@ -125,6 +128,7 @@ export const releaseUndeliveredMachineJob = async ({
 				updatedAt: atIso,
 			});
 		}
+		await wakePulls();
 	}
 };
 
@@ -144,6 +148,7 @@ export const dispatchMachineJobs = async <
 	legacyDelivery,
 	settleAborted,
 	settleFailureOrAbort,
+	wakePulls,
 	now,
 }: {
 	prepared: readonly PreparedMachineJob<Job>[];
@@ -168,6 +173,7 @@ export const dispatchMachineJobs = async <
 		ifExpired: undefined,
 		recoveryCard: false,
 	) => Promise<unknown>;
+	wakePulls: () => Promise<unknown>;
 	now: () => number;
 }): Promise<Job[]> => {
 	const release = (
@@ -185,6 +191,7 @@ export const dispatchMachineJobs = async <
 			epoch: item.claimed.leaseEpoch,
 			atMs,
 			restore,
+			wakePulls,
 		});
 
 	const noteDispatchedRestart = async (item: PreparedMachineJob<Job>) =>
