@@ -184,7 +184,8 @@ const createDeliveryHub = (store: Store) => {
 					}
 				} else {
 					sub.buffered.set(event.seq, event);
-					void catchUpSubscriber(deliveryId, sub);
+					// The next event of the room tries again.
+					catchUpSubscriber(deliveryId, sub).catch(() => undefined);
 				}
 			}
 		}
