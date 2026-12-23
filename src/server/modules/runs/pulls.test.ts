@@ -188,6 +188,44 @@ test("a waiting pull hears at once what concerns its machine", async (t) => {
 	assert.equal(outcomeOf(first), "replaced");
 });
 
+test("a waiting pull hears of the job that a dropped pull gives back", async (t) => {
+	const gateway = await openGateway(t);
+	const { coordinator } = gateway;
+	const interrupted: Scene = {
+		...running,
+		status: "waiting",
+		dispatched: false,
+		rerun: true,
+		grace: 5,
+	};
+	for (const scene of [queued, interrupted]) {
+		for (const step of [
+			"claimMachineRuns",
+			"markMachineRunsDispatched",
+		] as const) {
+			const { machineId, sessions } = await gateway.stage(scene);
+			const [dropped, retried] = [new AbortController(), new AbortController()];
+			let next: ReturnType<Gateway["startPull"]> | undefined;
+			const drops = once(async () => {
+				const { signal } = retried;
+				next = gateway.startPull(machineId, sessions.first, signal, 1);
+				await next.waits;
+				dropped.abort();
+			});
+			await gateScope.run({ afterStore: { [step]: drops } }, () =>
+				coordinator.pullMachineJobs(
+					machineId,
+					machineName,
+					{ connectionId: sessions.first, freeSlots: 1, waitMs: 0 },
+					{ signal: dropped.signal },
+				),
+			);
+			assert.ok(next);
+			assert.equal(outcomeOf(await next.answer), "job");
+		}
+	}
+});
+
 test("an open stream gets its jobs, and nothing once it is closed", async (t) => {
 	const gateway = await openGateway(t);
 	const { coordinator, store, deliveryId, ownerId } = gateway;
