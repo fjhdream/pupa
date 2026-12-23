@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { cpuMsOf } from "../cpu-time.ts";
 import { newId } from "../ids.ts";
 import { encodeCanonicalJson } from "./encode-json.ts";
 import { encodeClipboardMarkdownKv16KB } from "./encode-text.ts";
@@ -214,16 +215,29 @@ test("encodeCanonicalJson emits valid JSON and binary-search trims routine info 
 	);
 });
 
-test("redactDiagnosticBundle + encodeClipboardMarkdownKv16KB stays fast on 64KB+ bundles", () => {
+test("redactDiagnosticBundle + encodeClipboardMarkdownKv16KB stays fast on 64KB+ bundles", (t) => {
 	const raw = makeLargeBundle();
-	const t0 = performance.now();
-	const redacted = redactDiagnosticBundle(raw);
-	const encoded = encodeClipboardMarkdownKv16KB(redacted);
-	const elapsedMs = performance.now() - t0;
+	const json = JSON.stringify(raw);
+	function encode() {
+		return encodeClipboardMarkdownKv16KB(redactDiagnosticBundle(raw));
+	}
+	function makeRoundTrips() {
+		for (let i = 0; i < 20; i += 1) {
+			JSON.stringify(JSON.parse(json));
+		}
+	}
+	assert.ok(formatTextUtf8Bytes(encode()) <= 16_384);
 
-	assert.ok(formatTextUtf8Bytes(encoded) <= 16_384);
-	assert.ok(
-		elapsedMs < 50,
-		`expected fast redaction + encode, took ${elapsedMs.toFixed(2)}ms`,
-	);
+	// A slow computer is slow at JSON too, so the limit is the same on all.
+	// The fastest of a few tries has the least noise in it.
+	const encodes: number[] = [];
+	const roundTrips: number[] = [];
+	for (let attempt = 0; attempt < 5; attempt += 1) {
+		encodes.push(cpuMsOf(encode));
+		roundTrips.push(cpuMsOf(makeRoundTrips) / 20);
+	}
+	const cost = Math.min(...encodes) / Math.min(...roundTrips);
+	const report = `costs as much as ${cost.toFixed(0)} JSON round trips`;
+	t.diagnostic(report);
+	assert.ok(cost < 120, report);
 });
