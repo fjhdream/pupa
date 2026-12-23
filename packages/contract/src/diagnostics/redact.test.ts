@@ -83,6 +83,7 @@ test("a header or a key in one JSON string leaves the next strings alone", () =>
 	const password = `a'${secret}"${secret}`;
 	for (const [note, scrubbed] of [
 		["'Cookie: hello", `'Cookie: ${hidden}`],
+		["Cookie: hello\\", `Cookie: ${hidden}`],
 		["see Cookie: hello", `see Cookie: ${hidden}`],
 		["Basic auth, Authorization: Basic abc=", null],
 		["-----BEGIN PRIVATE KEY-----\nNote: hello", "[REDACTED_PRIVATE_KEY]"],

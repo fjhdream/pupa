@@ -54,10 +54,20 @@ const HEADER_LINE_RE = new RegExp(
 	`((?:^|[\\r\\n])[ \\t]*(?:${HDR_P}))[ \\t]*:[ \\t]*[^\\r\\n]*`,
 	"gi",
 );
-const HEADER_ARG_RE = new RegExp(`('(?:${HDR_P}))[ \\t]*:[^'\\r\\n]*`, "gi");
-// Ends at the quote or the escaped line break that ends it in a JSON string.
+/**
+ * A header value in a line, up to a line break, an escaped line break, an
+ * excluded character or the quote that ends a JSON string. A quote after "="
+ * opens a quoted part of the value, unless what follows can only end a string.
+ */
+function headerValue(excluded: string): string {
+	return `(?:[^\\r\\n"\\\\${excluded}]|(?:\\\\\\\\)*\\\\"|\\\\+(?![\\\\rn])|(?<==)"(?=[^\\s,:}\\]])(?:[^\\r\\n"\\\\${excluded}]|\\\\.)*"?)*`;
+}
+const HEADER_ARG_RE = new RegExp(
+	`('(?:${HDR_P}))[ \\t]*:${headerValue("'")}`,
+	"gi",
+);
 const HEADER_INLINE_RE = new RegExp(
-	`((?:(?<![\\w'-])|(?<=\\\\[rn]))(?:${HDR_P}))[ \\t]*:(?:[^\\r\\n"\\\\]|\\\\(?:"|(?![rn])))*`,
+	`((?:(?<![\\w'-])|(?<=\\\\[rn]))(?:${HDR_P}))[ \\t]*:${headerValue("")}`,
 	"gi",
 );
 const GH_PAT_RE =
@@ -85,7 +95,7 @@ const TS_TAG = "<tailnet-redacted>";
 const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_HEAD_RE =
-	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:(?:[\r\n]|\\[rn])+[A-Za-z][A-Za-z0-9-]*:[^\r\n\\]*)*[A-Za-z0-9+/=\r\n\\ ]*(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?/g;
+	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:(?:[\r\n]|\\[rn])+[A-Za-z][A-Za-z0-9-]*:[^\r\n"\\]*)*(?:[A-Za-z0-9+/=\r\n ]|\\+(?![\\"]))*(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?/g;
 const HOME_POSIX_RE = /(\/(?:Users|home)\/)[^/\s"'<>:,;)]+/g;
 const HOME_WIN_RE = /([A-Za-z]:\\{1,2}Users\\{1,2})[^\\\s"'<>:,;)]+/g;
 const EMAIL_RE =
@@ -137,8 +147,6 @@ const isPlaceholder = (raw: string): boolean => {
 const PRE_JSON_SECRET_RULES: readonly (readonly [RegExp, string])[] = [
 	[AWS4_RE, "AWS4-HMAC-SHA256 [REDACTED]"],
 	[HEADER_LINE_RE, "$1: [REDACTED]"],
-	[HEADER_ARG_RE, "$1: [REDACTED]"],
-	[HEADER_INLINE_RE, "$1: [REDACTED]"],
 ];
 
 const POST_JSON_SECRET_RULES: readonly (readonly [RegExp, string])[] = [
@@ -315,7 +323,10 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 		}
 		out = scrubTailnetAddresses(out);
 	}
-	return out;
+	// Last, because these can hide text that the rules above need to see.
+	return out
+		.replace(HEADER_ARG_RE, "$1: [REDACTED]")
+		.replace(HEADER_INLINE_RE, "$1: [REDACTED]");
 };
 
 export const scrubText = (
