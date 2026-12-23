@@ -610,3 +610,19 @@ test("old messages share one page, retry together and stay readable across jumps
 	await expect(log.getByText("历史消息 0", { exact: true })).toBeInViewport();
 	expect(reads).toBe(3);
 });
+
+test("a message that nests too deep to lay out shows as written", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "深层嵌套");
+	const deep = `${">".repeat(5_000)}最里面一层`;
+	const posted = await request.post(paths.messages(id), {
+		data: { body: deep },
+	});
+	expect(posted.status()).toBe(201);
+	await page.goto(`/d/${id}`);
+	await expect(timeline(page).getByText("最里面一层")).toBeVisible();
+	await send(page, "后面的消息照常");
+	await expect(timeline(page).getByText("后面的消息照常")).toBeVisible();
+});
