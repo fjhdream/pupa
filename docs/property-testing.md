@@ -27,6 +27,31 @@ All `*.pbt.test.ts` files also run automatically as part of `pnpm test`, `pnpm c
 2. Known historical bug repros are pinned in `examples: [...]` so every historical regression runs on every PR regardless of seed.
 3. Stateful async suites freeze background `setInterval` sweepers and drive fake clocks explicitly so real wall-clock timers never race with model steps.
 
+### Find mistakes that no test notices
+
+`scripts/mutation.ts` makes one small wrong change at a time in the contract and runs modules, and tells you which changes no test notices. Run it without arguments to see every option.
+
+Run it in a separate worktree. Stryker rewrites the source file on disk while it runs, so an edit you make there is lost. A run of `store.ts` or `durable-runs.ts` takes hours. Use `--sample` for those.
+
+```sh
+W="node scripts/with-test-postgres.ts -- scripts/mutation.ts"
+
+# Record which test runs which code. Repeat it after you add tests.
+$W cover
+
+# Stryker's mutants, then the script's own mutants of the SQL.
+$W run packages/contract/src/mentions.ts
+$W run src/server/modules/runs/store.ts --sql
+
+# List what survived.
+node scripts/mutation.ts report packages/contract/src/mentions.ts
+
+# Check that a test you just wrote catches mutants 3 and 14.
+$W try packages/contract/src/mentions.ts --ids 3,14 --only packages/contract/src/mentions.test.ts
+```
+
+Read each survivor before you write a test. It can be a missing assertion, code that nothing uses, or a change that no input can show. Half of Stryker's mutants are sealed, and `report` shows them only with `--unseal`. Look at them after your tests are done. They show whether your tests catch more than the mutants you read.
+
 ## Historical bug classes -> PBT suite map
 
 | Domain                                                                                                                      | Historical commits covered                                       | PBT suite                                                           | Verification style                                         |
@@ -43,6 +68,8 @@ All `*.pbt.test.ts` files also run automatically as part of `pnpm test`, `pnpm c
 | Multi-gateway Virtual Room Actor leases, rollbacks, cold/warm sync, `clientMessageId` idempotency, initial admin race       | `3fae9ba`, `bea9c27`, `e27f0b3`, `24e25ff`, `5993363`            | `src/server/modules/rooms/room-actor.pbt.test.ts`                   | Stateful `fc.asyncModelRun` (PostgreSQL)                   |
 | EventStream `Last-Event-ID` catch-up, replay-vs-notify races, gap healing                                                   | `3fae9ba`, `c702dbf`                                             | `src/server/event-stream.pbt.test.ts`                               | Stateful `fc.asyncModelRun` (PostgreSQL `LISTEN/NOTIFY`)   |
 | Workspace sync & server-run mutual exclusion, stale claim reclaim, manifest CAS & artifact fencing                          | `99b1423` (PR #75)                                               | `src/server/modules/workspaces/workspace-sync-stateful.pbt.test.ts` | Stateful `fc.asyncModelRun` (PostgreSQL)                   |
+| Which run a claim, a peek and each run list may return, in what order, and what the claimed row says                        | None, written against surviving mutants                          | `src/server/modules/runs/store.pbt.test.ts`                         | Queue model over the store (PostgreSQL)                    |
+| Which machine a session, grace, program report or reconnect request changes, and only for its current session               | None, written against surviving mutants                          | `src/server/modules/runs/machine-sessions.pbt.test.ts`              | Model of three machines over the store (PostgreSQL)        |
 | Multi-run per-agent FIFO outbox barriers, cancel finality, stale epoch fencing & reconnect                                  | `cae0288`, `3fae9ba`, `6a21f9f`, `77c0176`, `8bd5de0`, `7b611b6` | `src/server/modules/runs/outbox-fifo.pbt.test.ts`                   | Stateful `fc.asyncModelRun` (beyond TLA+'s 1-run bound)    |
 | Stored-event `DATABASE_URL` / startup-var scrubbing, `webApi`/`machineApi` structural partition & org policy invariants     | `6d023b8`, `83dd101` (PR #72)                                    | `src/server/route-coverage.pbt.test.ts`                             | Structural & pure PBT                                      |
 

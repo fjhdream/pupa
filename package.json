@@ -57,6 +57,7 @@
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.8",
 		"@playwright/test": "^1.65.1",
+		"@stryker-mutator/core": "10.2.0",
 		"@types/node": "^26.6.6",
 		"@types/pg": "^8.23.1",
 		"electron": "45.4.1",

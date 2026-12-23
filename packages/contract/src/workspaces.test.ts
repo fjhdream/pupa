@@ -9,16 +9,25 @@ import {
 	workspaceOfMember,
 } from "./room.ts";
 import {
+	AddAgentWorkspace,
 	AgentWorkspace,
 	ArtifactName,
 	ArtifactSource,
 	artifactNameFromHeader,
+	artifactNameHeader,
+	artifactRunHeader,
+	artifactSummaryHeader,
+	artifactWorkspaceHeader,
 	cleanArtifactName,
 	DeliverableDirective,
 	HttpUrl,
+	MachineMount,
+	MessageSyncOverride,
 	MountName,
 	NonFileArtifactSource,
 	RoomArtifact,
+	Sha256,
+	SyncDirection,
 	WorkspaceFileEntry,
 	WorkspaceSyncDirective,
 } from "./workspaces.ts";
@@ -33,10 +42,117 @@ test("artifact names reject traversal and clean untrusted headers", () => {
 
 	assert.equal(cleanArtifactName("../../报告/终稿.docx"), "报告/终稿.docx");
 	assert.equal(cleanArtifactName("///"), "artifact.bin");
+	assert.equal(cleanArtifactName(undefined), "artifact.bin");
+	assert.equal(cleanArtifactName("dir\\re\r\npo\0rt.md"), "dir/report.md");
 	assert.equal(
 		artifactNameFromHeader(encodeURIComponent("audio/旁白 v2.wav")),
 		"audio/旁白 v2.wav",
 	);
+	assert.equal(artifactNameFromHeader(undefined), "artifact.bin");
+});
+
+test("a Sha256 is 64 lowercase hex characters with nothing around them", () => {
+	const digest = "0123456789abcdef".repeat(4);
+	assert.equal(Sha256.parse(digest), digest);
+	for (const bad of [
+		`../${digest}`,
+		`${digest}/../x`,
+		`${digest}0`,
+		digest.slice(1),
+		digest.toUpperCase(),
+	]) {
+		assert.equal(Sha256.safeParse(bad).success, false, bad);
+	}
+});
+
+test("a commit is 7 to 40 lowercase hex characters with nothing around them", () => {
+	function accepts(commitSha: string) {
+		return ArtifactSource.safeParse({
+			kind: "code-ref",
+			provider: "git",
+			repo: "org/pupa",
+			ref: "main",
+			commitSha,
+		}).success;
+	}
+	const digest = "0123456789abcdef0123456789abcdef01234567";
+	for (const good of [digest, digest.slice(0, 7)]) {
+		assert.equal(accepts(good), true, good);
+	}
+	for (const bad of [
+		digest.slice(0, 6),
+		`${digest}8`,
+		`-${digest.slice(0, 7)}`,
+		`${digest.slice(0, 7)}-`,
+		`${digest.slice(0, 7)}\n`,
+		"ABCDEF0",
+	]) {
+		assert.equal(accepts(bad), false, bad);
+	}
+});
+
+test("the names a released machine or page sends keep their meaning", () => {
+	assert.deepEqual(
+		[
+			artifactNameHeader,
+			artifactRunHeader,
+			artifactWorkspaceHeader,
+			artifactSummaryHeader,
+		],
+		[
+			"x-pupa-artifact-name",
+			"x-pupa-run-id",
+			"x-pupa-workspace-id",
+			"x-pupa-artifact-summary",
+		],
+	);
+	for (const direction of ["pull", "push", "both"]) {
+		assert.equal(SyncDirection.parse(direction), direction);
+	}
+	for (const provider of ["github", "gitlab", "git"]) {
+		const source = {
+			kind: "code-ref",
+			provider,
+			repo: "org/pupa",
+			ref: "main",
+		};
+		assert.deepEqual(ArtifactSource.parse(source), source);
+	}
+	for (const category of [
+		"deploy",
+		"design",
+		"doc",
+		"issue",
+		"release",
+		"other",
+	]) {
+		const source = { kind: "link", url: "https://pupa.test/x", category };
+		assert.deepEqual(ArtifactSource.parse(source), source);
+	}
+	for (const override of [
+		{ pull: false, push: true },
+		{ pull: true, push: false },
+	]) {
+		assert.deepEqual(MessageSyncOverride.parse(override), override);
+	}
+});
+
+test("a new agent workspace syncs automatically unless told otherwise", () => {
+	const backing = { kind: "remote-desk" as const };
+	assert.deepEqual(AddAgentWorkspace.parse({ backing }), {
+		backing,
+		syncMode: "auto",
+	});
+	assert.deepEqual(AddAgentWorkspace.parse({ backing, syncMode: "manual" }), {
+		backing,
+		syncMode: "manual",
+	});
+	const id = newId.workspace();
+	assert.deepEqual(AgentWorkspace.parse({ id, backing }), {
+		id,
+		backing,
+		syncMode: "auto",
+	});
 });
 
 test("workspace and room artifact events fold cleanly into RoomState", () => {
@@ -325,12 +441,15 @@ test("ArtifactSource validates all 5 deliverable forms and rejects non-http(s) U
 	}
 
 	for (const badUrl of [
+		"http://",
+		"https://",
 		"javascript:alert(1)",
 		"JAVASCRIPT:alert(1)",
 		"file:///etc/passwd",
 		"data:text/html,<script>alert(1)</script>",
 		"ftp://example.com/file.zip",
 		"http:not-a-slash-url",
+		"http:pupa.test/?next=https://pupa.test/",
 		`https://example.com/${"a".repeat(500)}`,
 	]) {
 		assert.equal(HttpUrl.safeParse(badUrl).success, false, badUrl);
@@ -365,6 +484,84 @@ test("ArtifactSource validates all 5 deliverable forms and rejects non-http(s) U
 		summary: "Add lease epoch CAS check",
 	});
 	assert.equal(artifact.source.kind, "code-ref");
+});
+
+test("text an artifact must carry is trimmed, and blank text is refused", () => {
+	const file = {
+		kind: "file",
+		mediaType: "text/markdown",
+		bytes: 1,
+		sha256: sha("e"),
+	};
+	const code = {
+		kind: "code-ref",
+		provider: "git",
+		repo: "org/pupa",
+		ref: "main",
+	};
+	const check = {
+		kind: "check",
+		command: "pnpm test",
+		status: "passed",
+		summary: "ok",
+	};
+	const decision = { kind: "decision", statement: "Ship it" };
+	for (const [source, field] of [
+		[file, "mediaType"],
+		[code, "repo"],
+		[code, "ref"],
+		[check, "command"],
+		[check, "summary"],
+		[decision, "statement"],
+	] as const) {
+		assert.deepEqual(ArtifactSource.parse({ ...source, [field]: " kept " }), {
+			...source,
+			[field]: "kept",
+		});
+		assert.equal(
+			ArtifactSource.safeParse({ ...source, [field]: "  " }).success,
+			false,
+			`${source.kind} ${field}`,
+		);
+	}
+	const entry = {
+		path: "notes.md",
+		bytes: 1,
+		sha256: sha("e"),
+		mediaType: "text/markdown",
+	};
+	assert.equal(
+		WorkspaceFileEntry.parse({ ...entry, mediaType: " text/plain " }).mediaType,
+		"text/plain",
+	);
+	assert.equal(
+		WorkspaceFileEntry.safeParse({ ...entry, mediaType: " " }).success,
+		false,
+	);
+	const [deliverable] = DeliverableDirective.parse({
+		deliverables: [
+			{ lineageKey: "d", name: "d", source: decision, summary: " why " },
+		],
+	}).deliverables;
+	assert.equal(deliverable?.summary, "why");
+	const artifact = {
+		id: newId.artifact(),
+		lineageKey: "d",
+		name: "d",
+		version: 1,
+		parentArtifactId: null,
+		source: decision,
+		createdBy: newId.member(),
+		runId: null,
+		workspaceId: null,
+	};
+	assert.equal(
+		RoomArtifact.parse({ ...artifact, summary: " why " }).summary,
+		"why",
+	);
+	const mount = { name: "docs", label: " Team docs " };
+	assert.equal(MachineMount.parse(mount).label, "Team docs");
+	assert.equal(MachineMount.safeParse({ ...mount, label: " " }).success, false);
 });
 
 test("DeliverableDirective validates agent deliverable fences and enforces limits", () => {

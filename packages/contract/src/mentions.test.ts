@@ -77,6 +77,7 @@ test("still reads a mention beside code, and after a backtick that never closes"
 	assert.deepEqual(parseMentions("a stray ` then @claude", members), [
 		claude.id,
 	]);
+	assert.deepEqual(parseMentions("`pnpm test`@claude", members), [claude.id]);
 });
 
 test("finds mentions in the longest message, however deep its Markdown nests", () => {

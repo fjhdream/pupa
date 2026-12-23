@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { newId } from "../ids.ts";
+import { newId, type TraceId } from "../ids.ts";
 import { pbtOptions } from "../pbt.ts";
 import { encodeCanonicalJson } from "./encode-json.ts";
 import { encodeClipboardMarkdownKv16KB } from "./encode-text.ts";
@@ -12,7 +12,11 @@ import {
 	redactValue,
 	scrubText,
 } from "./redact.ts";
-import type { DiagnosticBundle, DiagnosticEventRecord } from "./types.ts";
+import type {
+	DiagnosticBundle,
+	DiagnosticEventRecord,
+	RedactionPolicy,
+} from "./types.ts";
 
 const utf8Encoder = new TextEncoder();
 
@@ -205,6 +209,11 @@ test("P1: zero leak across 12 secret families x 13 encodings/wrappings x nested 
 	);
 });
 
+// What P2's output holds whoever the user is. A user called "tname" would seem
+// to leak through the key "hostname".
+const alwaysShown =
+	"redacted workspace identity hostname displayName email userId usr_0123456789abcdef corp.example.com open Error Documents projects secret.ts index.ts main.ts outbox/report.md file";
+
 test("P2: zero leak of OS home paths, workspace roots, and strict-vs-internal identity modes", () => {
 	fc.assert(
 		fc.property(
@@ -212,13 +221,7 @@ test("P2: zero leak of OS home paths, workspace roots, and strict-vs-internal id
 			fc.constantFrom("mac", "linux", "win", "win-json"),
 			fc.stringMatching(/^[a-z0-9_-]{3,12}$/),
 			(user, osKind, repoName) => {
-				if (
-					"redacted".includes(user) ||
-					"workspace".includes(user) ||
-					"identity".includes(user)
-				) {
-					return;
-				}
+				if (alwaysShown.includes(user)) return;
 				const wsRoot = `/srv/pupa/ws_${repoName}`;
 				let text: string;
 				switch (osKind) {
@@ -251,12 +254,12 @@ test("P2: zero leak of OS home paths, workspace roots, and strict-vs-internal id
 					userId: "usr_0123456789abcdef",
 				};
 
-				const strictOut = JSON.stringify(
-					redactValue(input, {
-						identityMode: "strict",
-						workspaceRoots: [wsRoot],
-					}),
-				);
+				const strict = redactValue(input, {
+					identityMode: "strict",
+					workspaceRoots: [wsRoot],
+				}) as Record<string, unknown>;
+				assert.equal(strict.msg, text.replace(user, "<redacted>"));
+				const strictOut = JSON.stringify(strict);
 				assert.ok(!strictOut.includes(user));
 				assert.ok(!strictOut.includes(wsRoot));
 				assert.ok(strictOut.includes("usr_0123456789abcdef"));
@@ -1277,5 +1280,1768 @@ test("P8: Tailscale identities and custom DERP names scrub in strict mode, prese
 			},
 		),
 		pbtOptions("diagnostics/redact/p8-tailscale-identities", { runs: 250 }),
+	);
+});
+
+// The model's rules: a sensitive key hides its value. So does the name of a
+// sensitive header, in {"name":…,"value":…} and in a two-item array. true,
+// false and null are never secrets.
+
+type JsonNode =
+	| { readonly kind: "atom"; readonly raw: string }
+	| { readonly kind: "array"; readonly items: readonly JsonNode[] }
+	| { readonly kind: "object"; readonly fields: readonly JsonField[] }
+	| {
+			readonly kind: "embedded";
+			readonly doc: JsonNode;
+			readonly percent: number;
+	  };
+
+interface JsonField {
+	readonly key: string;
+	readonly value: JsonNode;
+}
+
+interface LogSpan {
+	readonly text: string;
+	readonly shown: string;
+	// Only on a hidden span: what shows when the log ends inside it.
+	readonly torn?: string;
+	readonly isCut?: boolean;
+}
+
+interface LogStyle {
+	readonly gap: string;
+	readonly encode: (text: string) => string;
+}
+
+const secretKeys = new Set(["cookie", "set-cookie", "authtoken"]);
+const headerNames = new Set(["cookie", "set-cookie", "x-api-key"]);
+const endless = Number.POSITIVE_INFINITY;
+const jsonPolicy = {
+	identityMode: "internal-team",
+	maxStringChars: endless,
+} as const;
+
+function asIs(text: string): string {
+	return text;
+}
+
+function asJsonStringBody(text: string): string {
+	return JSON.stringify(text).slice(1, -1);
+}
+
+function firstPart(text: string, percent: number): string {
+	return text.slice(0, Math.floor((text.length * percent) / 100));
+}
+
+function plainText(text: string): LogSpan {
+	return { text, shown: text };
+}
+
+function lowerCaseText(raw: string): string {
+	return (JSON.parse(raw) as string).toLowerCase();
+}
+
+function namesHeader(node: JsonNode | undefined): boolean {
+	return (
+		node?.kind === "atom" &&
+		node.raw.startsWith('"') &&
+		headerNames.has(lowerCaseText(node.raw))
+	);
+}
+
+function textOf(spans: readonly LogSpan[]): string {
+	return spans.map(({ text }) => text).join("");
+}
+
+function shownOf(spans: readonly LogSpan[]): string {
+	return spans.map(({ shown }) => shown).join("");
+}
+
+function hide(node: JsonNode, spans: LogSpan[], style: LogStyle): LogSpan[] {
+	if (node.kind === "atom" && /^[a-z]/.test(node.raw)) return spans;
+	const mark = node.kind === "array" ? '["[REDACTED]"]' : '"[REDACTED]"';
+	const isString =
+		node.kind === "embedded" ||
+		(node.kind === "atom" && node.raw.startsWith('"'));
+	const shown = style.encode(mark);
+	const torn = isString ? style.encode(mark.slice(0, -1)) : shown;
+	return [{ text: textOf(spans), shown, torn }];
+}
+
+// `end` is how far the log goes on after the start of this node: a header name
+// that the log does not reach cannot mark the value before it.
+function layOut(node: JsonNode, style: LogStyle, end = endless): LogSpan[] {
+	const { gap, encode } = style;
+	if (node.kind === "atom") return [plainText(encode(node.raw))];
+	if (node.kind === "embedded") {
+		const whole = textOf(layOut(node.doc, { gap, encode: asIs }));
+		const length = asJsonStringBody(firstPart(whole, node.percent)).length;
+		const inner = { gap, encode: asJsonStringBody };
+		const spans = layOut(node.doc, inner, Math.min(length, end - 1));
+		return [plainText('"'), ...cutOff(spans, length), plainText('"')];
+	}
+	const isArray = node.kind === "array";
+	const space = encode(gap);
+	const fields: readonly JsonField[] = isArray
+		? node.items.map((value) => ({ key: "", value }))
+		: node.fields;
+	let at = 1 + space.length;
+	const children = fields.map(({ key, value }) => {
+		const label = isArray ? "" : `${encode(key)}${space}:${space}`;
+		const start = at + label.length;
+		const spans = layOut(value, style, end - start);
+		const stop = start + textOf(spans).length;
+		at = stop + 1 + space.length;
+		const name = isArray ? "" : lowerCaseText(key);
+		return { label, name, value, spans, reached: stop <= end };
+	});
+	const isHeader = isArray
+		? children.length === 2 && namesHeader(node.items[0])
+		: children.some(
+				({ name, value, reached }) =>
+					name === "name" && namesHeader(value) && reached,
+			);
+	const laid = [plainText((isArray ? "[" : "{") + space)];
+	for (const [index, { label, name, value, spans }] of children.entries()) {
+		const isHidden =
+			secretKeys.has(name) ||
+			(isHeader && (isArray ? index === 1 : name === "value"));
+		if (index > 0) laid.push(plainText(`,${space}`));
+		laid.push(plainText(label));
+		laid.push(...(isHidden ? hide(value, spans, style) : spans));
+	}
+	laid.push(plainText(space + (isArray ? "]" : "}")));
+	return laid;
+}
+
+function cutOff(spans: readonly LogSpan[], end: number): LogSpan[] {
+	const left: LogSpan[] = [];
+	let at = 0;
+	for (const span of spans) {
+		const text = span.text.slice(0, Math.max(0, end - at));
+		at += span.text.length;
+		if (text === "") continue;
+		left.push(
+			text === span.text
+				? span
+				: { ...span, text, shown: span.torn ?? text, isCut: true },
+		);
+	}
+	return left;
+}
+
+function atom(raw: string): JsonNode {
+	return { kind: "atom", raw };
+}
+
+function array(...items: JsonNode[]): JsonNode {
+	return { kind: "array", items };
+}
+
+function object(...fields: JsonField[]): JsonNode {
+	return { kind: "object", fields };
+}
+
+function field(name: string, value: JsonNode): JsonField {
+	return { key: JSON.stringify(name), value };
+}
+
+function nest(node: JsonNode, levels: number): JsonNode {
+	let nested = node;
+	for (let level = 0; level < levels; level += 1) {
+		nested = level % 2 === 0 ? array(nested) : object(field("id", nested));
+	}
+	return nested;
+}
+
+// A secret cut right after its opening quote, inside a value that is hidden
+// whole, gets a second marker: ["cookie",{"cookie":" shows
+// ["cookie","[REDACTED]"[REDACTED]. That is a known flaw and leaks nothing.
+// Only a log with such a cut may show it.
+function scrubJsonText(
+	spans: readonly LogSpan[],
+	policy: RedactionPolicy = jsonPolicy,
+): string {
+	const scrubbed = scrubText(textOf(spans), policy);
+	return spans.some(({ text, isCut }) => isCut && /^[[{].*"$/s.test(text))
+		? scrubbed.replace(/(\[REDACTED\]\\?"\]?)\[REDACTED\]/g, "$1")
+		: scrubbed;
+}
+
+const stringPieceArb = fc.constantFrom(
+	..."aZ0 ,:{}[]é",
+	"true",
+	String.raw`\"`,
+	String.raw`\\`,
+	String.raw`\n`,
+	String.raw`\u0022`,
+);
+const gapArb = fc.constantFrom("", "", " ", "\n  ", "\r\n\t");
+const secretKeyArb = fc.constantFrom(
+	'"cookie"',
+	'"Set-Cookie"',
+	'"authToken"',
+	String.raw`"c\u006fokie"`,
+);
+const plainKeyArb = fc.constantFrom('"id"', '"msg"', '"cookies"', '"ok"');
+const nameKeyArb = fc.constantFrom('"name"', '"Name"', String.raw`"n\u0061me"`);
+const valueKeyArb = fc.constantFrom('"value"', '"VALUE"');
+const plainNameArb = fc.constantFrom('"accept"', '"cookies"');
+const headerNameArb = fc.constantFrom(
+	'"cookie"',
+	'"Set-Cookie"',
+	'"X-Api-Key"',
+	String.raw`"c\u006fokie"`,
+);
+const atomArb = fc
+	.oneof(
+		fc
+			.array(stringPieceArb, { maxLength: 5 })
+			.map((pieces) => `"${pieces.join("")}"`),
+		fc.stringMatching(
+			/^-?(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,2})?(?:[eE][+-]?[0-9]{1,2})?$/,
+		),
+		fc.constantFrom("true", "false", "null"),
+	)
+	.map(atom);
+
+interface JsonShape {
+	readonly headers: boolean;
+	readonly items: number;
+	// Never two levels deep: the scrubber reads one, so a secret in the second
+	// still leaks.
+	readonly embeds: boolean;
+}
+
+function jsonArb(shape: JsonShape): fc.Arbitrary<JsonNode> {
+	const nameArb = shape.headers
+		? fc.oneof(plainNameArb, headerNameArb, headerNameArb)
+		: plainNameArb;
+	const embeddedArb = shape.embeds
+		? fc.oneof(
+				fc.record({
+					kind: fc.constant("embedded" as const),
+					doc: jsonArb({ ...shape, embeds: false }),
+					percent: fc.constant(100),
+				}),
+				fc.record({
+					kind: fc.constant("embedded" as const),
+					doc: jsonArb({ ...shape, items: 2, embeds: false }),
+					percent: fc.nat({ max: 99 }),
+				}),
+			)
+		: atomArb;
+	return fc.letrec<{ node: JsonNode; container: JsonNode }>((tie) => {
+		const fieldArb = fc.oneof(
+			fc.record({ key: plainKeyArb, value: tie("node") }),
+			fc.record({ key: secretKeyArb, value: tie("node") }),
+			fc.record({ key: nameKeyArb, value: nameArb.map(atom) }),
+			fc.record({ key: valueKeyArb, value: tie("node") }),
+			fc.record({ key: nameKeyArb, value: tie("node") }),
+		);
+		const itemArb = fc.oneof(
+			{ weight: 3, arbitrary: tie("node") },
+			{ weight: 2, arbitrary: nameArb.map(atom) },
+		);
+		return {
+			node: fc.oneof(
+				{ maxDepth: 3, depthSize: "medium" },
+				{ weight: 3, arbitrary: atomArb },
+				{ weight: 1, arbitrary: embeddedArb },
+				{ weight: 3, arbitrary: tie("container") },
+			),
+			container: fc.oneof(
+				fc.record({
+					kind: fc.constant("object" as const),
+					fields: fc.array(fieldArb, { maxLength: 4, size: "max" }),
+				}),
+				fc.record({
+					kind: fc.constant("array" as const),
+					items: fc.array(itemArb, { maxLength: shape.items, size: "max" }),
+				}),
+			),
+		};
+	}).container;
+}
+
+test("P9: JSON in a log hides exactly the sensitive values", () => {
+	fc.assert(
+		fc.property(
+			jsonArb({ headers: true, items: 4, embeds: true }),
+			gapArb,
+			fc.constantFrom("strict" as const, "internal-team" as const),
+			(doc, gap, identityMode) => {
+				const spans = layOut(doc, { gap, encode: asIs });
+				const policy = { identityMode, maxStringChars: endless };
+				assert.equal(scrubJsonText(spans, policy), shownOf(spans));
+				JSON.parse(scrubText(textOf(spans), policy));
+			},
+		),
+		pbtOptions("diagnostics/redact/p9-json-model", { runs: 2000 }),
+	);
+});
+
+test("P10: a log cut anywhere hides every sensitive value it still names", () => {
+	fc.assert(
+		fc.property(
+			jsonArb({ headers: true, items: 2, embeds: true }),
+			gapArb,
+			fc.nat({ max: 100 }),
+			(doc, gap, percent) => {
+				const style = { gap, encode: asIs };
+				const whole = textOf(layOut(doc, style));
+				let end = firstPart(whole, percent).length;
+				// Step back from half an escape sequence, which the model cannot split.
+				while (/(?<!\\)(?:\\\\)*\\$/.test(whole.slice(0, end))) {
+					end -= 1;
+				}
+				const spans = cutOff(layOut(doc, style, end), end);
+				assert.equal(textOf(spans), whole.slice(0, end));
+				assert.equal(scrubJsonText(spans), shownOf(spans));
+			},
+		),
+		pbtOptions("diagnostics/redact/p10-cut-json", {
+			runs: 2000,
+			examples: [
+				// Ends in "name":"cookie without the closing quote.
+				[
+					object(field("value", atom('"a"')), field("name", atom('"cookie"'))),
+					"",
+					94,
+				],
+				// Ends inside a name inside a hidden value.
+				[array(atom('"cookie"'), object(field("name", atom('"a"')))), "", 87],
+			],
+		}),
+	);
+});
+
+// The scrubber tracks 64 open containers. Deeper than that it still hides
+// sensitive keys, but it no longer pairs a header name with its value and the
+// value leaks. The pair here stays within the limit.
+test("P11: nesting past the depth limit hides sensitive keys and confuses nothing around it", () => {
+	fc.assert(
+		fc.property(
+			fc.oneof(fc.constant(63), fc.nat({ max: 63 })),
+			fc.oneof(fc.nat({ max: 3 }), fc.nat({ max: 80 })),
+			jsonArb({ headers: false, items: 3, embeds: false }),
+			atomArb,
+			fc.boolean(),
+			(outside, inside, inner, value, escaped) => {
+				const pair = object(
+					field("name", atom('"cookie"')),
+					field("id", nest(inner, inside)),
+					field("value", value),
+				);
+				const spans = layOut(nest(pair, outside), {
+					gap: "",
+					encode: escaped ? asJsonStringBody : asIs,
+				});
+				assert.equal(scrubJsonText(spans), shownOf(spans));
+			},
+		),
+		pbtOptions("diagnostics/redact/p11-deep-json", { runs: 300 }),
+	);
+});
+
+test("P12: the documents on one log line do not disturb each other", () => {
+	const shape = { headers: true, items: 2, embeds: false };
+	const heldArb = fc.record({
+		kind: fc.constant("embedded" as const),
+		doc: jsonArb(shape),
+		percent: fc.nat({ max: 100 }),
+	});
+	// Paths end in a backslash and color codes leave a bracket open.
+	const partArb = fc.oneof(
+		fc.record({
+			lead: fc.constantFrom(" ", ", ", " in C:\\", " \u001b[31mfor "),
+			doc: jsonArb(shape),
+			encode: fc.constantFrom(asIs, asJsonStringBody),
+		}),
+		fc.record({
+			lead: fc.constantFrom(" ", ", ", " in C:\\\\", " \u001b[31mfor "),
+			doc: heldArb,
+			encode: fc.constant(asIs),
+		}),
+	);
+	// A string that ends in half an escape, before text that a scanner which lost
+	// its place would misread.
+	const lostPlace = [
+		{ doc: object(field("cookie", atom(String.raw`"\\"`))), percent: 80 },
+		{
+			doc: object(field("cookie", array(atom(String.raw`"\\"`)))),
+			percent: 77,
+		},
+		{ doc: object(field("id", atom(String.raw`"\\"`))), percent: 73 },
+		{ doc: object(field("name", atom(String.raw`"\\"`))), percent: 77 },
+	].map(({ doc, percent }) => [
+		{
+			lead: "",
+			doc: { kind: "embedded" as const, doc, percent },
+			encode: asIs,
+		},
+		{
+			lead: " ",
+			doc: array(atom('":["'), object(field("cookie", atom('"a"')))),
+			encode: asJsonStringBody,
+		},
+	]);
+	const tornInHiddenValue = {
+		lead: "",
+		doc: {
+			kind: "embedded" as const,
+			doc: array(atom('"cookie"'), object(field("cookie", atom('"abc"')))),
+			percent: 86,
+		},
+		encode: asIs,
+	};
+	fc.assert(
+		fc.property(
+			fc.array(partArb, { minLength: 2, maxLength: 4, size: "max" }),
+			gapArb,
+			(parts, gap) => {
+				const spans = parts.flatMap(({ lead, doc, encode }) => [
+					plainText(lead),
+					...layOut(doc, { gap, encode }),
+				]);
+				assert.equal(scrubJsonText(spans), shownOf(spans));
+			},
+		),
+		pbtOptions("diagnostics/redact/p12-json-line", {
+			runs: 1500,
+			examples: [...lostPlace, [tornInHiddenValue]].map((parts) => [parts, ""]),
+		}),
+	);
+});
+
+test("P13: a log that starts inside JSON hides the sensitive values that follow", () => {
+	fc.assert(
+		fc.property(
+			jsonArb({ headers: false, items: 4, embeds: false }),
+			gapArb,
+			fc.constantFrom(asIs, asJsonStringBody),
+			(doc, gap, encode) => {
+				const spans = layOut(doc, { gap, encode });
+				const opening = /^(?:[[{\s]|\\[nrt])+/;
+				assert.equal(
+					scrubText(textOf(spans).replace(opening, ""), jsonPolicy),
+					shownOf(spans).replace(opening, ""),
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p13-beheaded-json", {
+			runs: 1000,
+			examples: [array(atom('"a"')), object(field("id", atom('"a"')))].map(
+				(first) => [
+					array(first, atom('":["'), object(field("cookie", atom('"a"')))),
+					"",
+					asIs,
+				],
+			),
+		}),
+	);
+});
+
+test("malformed JSON near a header fails closed and hides nothing else", () => {
+	const cases: ReadonlyArray<readonly [string, string]> = [
+		['["cookie",}"SECRET"]', '["cookie",}"[REDACTED]"]'],
+		['["cookie",{"a":1],"b":"SECRET"}]', '["cookie","[REDACTED]"]'],
+		['["cookie","SECRET","kept', '["cookie","[REDACTED]","kept'],
+		['\u001b[33m"value":"kept"', '\u001b[33m"value":"kept"'],
+		// Paths without quotes, in JSON that is itself a JSON string.
+		[
+			String.raw`{\"cookie\":\\srv,\"cookie\":\"SECRET\"}`,
+			String.raw`{\"cookie\":\\srv,\"cookie\":\"[REDACTED]\"}`,
+		],
+		[
+			JSON.stringify({ a: '{"cookie":[C:\\', b: "kept" }),
+			JSON.stringify({ a: '{"cookie":["[REDACTED]"]', b: "kept" }),
+		],
+		// A line break or a tab in such a string, not a third item.
+		[
+			String.raw`[\"cookie\",\"SECRET\"\null]`,
+			String.raw`[\"cookie\",\"[REDACTED]\"\null]`,
+		],
+		[
+			String.raw`[\"cookie\",\"SECRET\"\true]`,
+			String.raw`[\"cookie\",\"[REDACTED]\"\true]`,
+		],
+	];
+	for (const [text, shown] of cases) {
+		assert.equal(scrubText(text), shown);
+	}
+});
+
+type Redaction = readonly [raw: unknown, shown: unknown];
+
+function pair(raw: unknown, shown: unknown): Redaction {
+	return [raw, shown];
+}
+
+function pairUp(items: readonly Redaction[]): Redaction {
+	return [items.map(([raw]) => raw), items.map(([, shown]) => shown)];
+}
+
+interface RedactedField {
+	readonly key: string;
+	readonly value: Redaction;
+	readonly dropped?: boolean;
+}
+
+function fieldsToObject(fields: readonly RedactedField[]): Redaction {
+	const kept = fields.filter(({ dropped }) => !dropped);
+	return [
+		Object.fromEntries(fields.map(({ key, value: [raw] }) => [key, raw])),
+		Object.fromEntries(kept.map(({ key, value: [, shown] }) => [key, shown])),
+	];
+}
+
+function errorPair(
+	type: ErrorConstructor | TypeErrorConstructor,
+	parts: Readonly<Record<"code" | "cause", Redaction | null>>,
+	fields: readonly RedactedField[],
+): Redaction {
+	const error = new type("kept");
+	error.stack = "kept";
+	const [, shownFields] = fieldsToObject(fields);
+	const shown: Record<string, unknown> = {
+		name: type.name,
+		message: "kept",
+		stack: "kept",
+		...(shownFields as object),
+	};
+	for (const { key, value } of fields) {
+		Object.defineProperty(error, key, { value: value[0], enumerable: true });
+	}
+	for (const [key, value] of Object.entries(parts)) {
+		if (value === null) continue;
+		// Not enumerable, like the cause that the constructor sets.
+		Object.defineProperty(error, key, { value: value[0] });
+		if (value[0] !== undefined) shown[key] = value[1];
+	}
+	return pair(error, shown);
+}
+
+const pupaToken = `pmt_${"F".repeat(43)}`;
+const keptWordArb = fc.constantFrom("kept", "step 4", "a:b", "");
+const keptScalarArb = fc.oneof(keptWordArb, fc.boolean(), fc.integer());
+const keptLeafArb = fc.oneof(
+	keptScalarArb.map((raw) => pair(raw, raw)),
+	keptScalarArb.map((raw) => pair(new Object(raw), raw)),
+	fc
+		.nat({ max: 9 })
+		.chain((size) =>
+			fc.constantFrom(
+				pair(new Uint8Array(size), `[Binary ${size} bytes]`),
+				pair(new ArrayBuffer(size), `[Binary ${size} bytes]`),
+			),
+		),
+	fc.constantFrom(
+		pair(null, null),
+		pair(undefined, null),
+		pair(Number.NaN, "NaN"),
+		pair(12n, "12n"),
+		pair(Symbol("kept"), "Symbol(kept)"),
+		pair(() => "kept", "[Function]"),
+		pair(new Date(0), "1970-01-01T00:00:00.000Z"),
+		pair(new Date(Number.NaN), "[InvalidDate]"),
+		pair(new URL("https://pupa.example/a"), "https://pupa.example/a"),
+		pair(/kept/gi, "/kept/gi"),
+	),
+);
+const secretValueArb = fc.letrec<{ secret: Redaction }>((tie) => ({
+	secret: fc.oneof(
+		{ maxDepth: 2 },
+		fc.constantFrom(
+			pair("SECRET", "[REDACTED]"),
+			pair(pupaToken, "[REDACTED_TOKEN]"),
+			pair("[REDACTED_TOKEN]", "[REDACTED_TOKEN]"),
+			pair(`x${pupaToken}`, "[REDACTED]"),
+			pair(`${pupaToken}!`, "[REDACTED]"),
+			pair(7, "[REDACTED]"),
+			pair(null, "[REDACTED]"),
+			// An empty password must not show as one.
+			pair("", "[REDACTED]"),
+			pair({ raw: "SECRET" }, "[REDACTED]"),
+		),
+		fc.array(tie("secret"), { maxLength: 3 }).map(pairUp),
+	),
+})).secret;
+const sensitiveHeaderArb = fc.constantFrom("Cookie", "x-api-key");
+
+const valueArb = fc.letrec<{ value: Redaction; fields: RedactedField[] }>(
+	(tie) => ({
+		fields: fc.uniqueArray(
+			fc.oneof(
+				fc.record({
+					key: fc.constantFrom("id", "value", "detail", "tokenCount"),
+					value: tie("value"),
+				}),
+				fc.record({
+					key: fc.constantFrom("cookie", "authToken", "db_password"),
+					value: secretValueArb,
+				}),
+				fc.record({
+					key: fc.constantFrom("hostname", "displayName"),
+					value: fc.constant(pair("ada", "[REDACTED_IDENTITY]")),
+				}),
+				fc.record({
+					key: fc.constantFrom("__proto__", "constructor", "prototype"),
+					value: fc.constant(pair({ id: "lost" }, "lost")),
+					dropped: fc.constant(true),
+				}),
+			),
+			{ selector: ({ key }) => key, maxLength: 4 },
+		),
+		value: fc.oneof(
+			{ maxDepth: 3, depthSize: "medium" },
+			{ weight: 4, arbitrary: keptLeafArb },
+			{ weight: 2, arbitrary: tie("fields").map(fieldsToObject) },
+			fc.array(tie("value"), { maxLength: 3 }).map(pairUp),
+			tie("fields").map((fields) =>
+				pair(
+					new Map(fields.map(({ key, value: [raw] }) => [key, raw])),
+					fieldsToObject(fields)[1],
+				),
+			),
+			fc
+				.array(tie("value"), { maxLength: 3 })
+				.map((items) => new Map(items))
+				.map((items) => pair(new Set(items.keys()), [...items.values()])),
+			fc
+				.tuple(
+					fc.constantFrom(Error, TypeError),
+					fc.record({
+						code: fc.option(tie("value")),
+						cause: fc.option(tie("value")),
+					}),
+					tie("fields"),
+				)
+				.map((parts) => errorPair(...parts)),
+			fc
+				.tuple(
+					sensitiveHeaderArb,
+					fc.constantFrom("value", "Value"),
+					secretValueArb,
+				)
+				.map(([name, key, [value, shown]]) =>
+					pair({ name, [key]: value, id: 1 }, { name, [key]: shown, id: 1 }),
+				),
+			fc
+				.tuple(sensitiveHeaderArb, tie("value"))
+				.map(([name, [raw]]) => pair([name, raw], [name, "[REDACTED]"])),
+			// Neither of these is a header with its value.
+			tie("value").map(([raw, shown]) =>
+				pair(["Cookie", "kept", raw], ["Cookie", "kept", shown]),
+			),
+			tie("value").map(([raw, shown]) =>
+				pair([["Cookie"], raw], [["Cookie"], shown]),
+			),
+		),
+	}),
+).value;
+
+test("P14: a value shows everything but its sensitive parts, wherever it occurs", () => {
+	fc.assert(
+		fc.property(valueArb, secretValueArb, ([raw, shown], [secret, hidden]) => {
+			assert.deepEqual(
+				redactValue(
+					{ first: raw, again: raw, token: [secret, secret] },
+					{ identityMode: "strict", maxDepth: 64 },
+				),
+				{ first: shown, again: shown, token: [hidden, hidden] },
+			);
+		}),
+		pbtOptions("diagnostics/redact/p14-value-model", { runs: 1000 }),
+	);
+});
+
+const wrappers: ReadonlyArray<(raw: unknown, shown: unknown) => Redaction> = [
+	(raw, shown) => [[raw], [shown]],
+	(raw, shown) => [{ id: raw }, { id: shown }],
+	(raw, shown) => [new Map([["id", raw]]), { id: shown }],
+	(raw, shown) => [new Set([raw]), [shown]],
+	(raw, shown) => errorPair(Error, { code: [raw, shown], cause: null }, []),
+	(raw, shown) => errorPair(Error, { code: null, cause: [raw, shown] }, []),
+];
+
+test("P15: containers below maxDepth are cut, whatever they are nested in", () => {
+	fc.assert(
+		fc.property(
+			fc.array(fc.constantFrom(...wrappers), { maxLength: 8 }),
+			fc.integer({ min: 1, max: 8 }),
+			(chain, maxDepth) => {
+				let value = pair("kept", "kept");
+				let secret = pair("SECRET", "[REDACTED]");
+				for (const [depth, wrap] of [...chain.entries()].reverse()) {
+					const [raw, shown] = wrap(...value);
+					value = [raw, depth < maxDepth ? shown : "[TRUNCATED_MAX_DEPTH]"];
+					// The object that holds the token takes the first level.
+					const fits = depth + 1 < maxDepth;
+					secret = [[secret[0]], fits ? [secret[1]] : "[REDACTED]"];
+				}
+				assert.deepEqual(
+					redactValue(value[0], { identityMode: "strict", maxDepth }),
+					value[1],
+				);
+				assert.deepEqual(
+					redactValue(
+						{ token: secret[0] },
+						{ identityMode: "strict", maxDepth },
+					),
+					{ token: secret[1] },
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p15-max-depth", { runs: 300 }),
+	);
+});
+
+test("P16: a redaction shows at most maxNodes values and marks the others", () => {
+	fc.assert(
+		fc.property(
+			fc.integer({ min: 2, max: 12 }),
+			fc.nat({ max: 12 }),
+			(maxNodes, length) => {
+				function list(item: string): string[] {
+					return Array.from({ length }, () => item);
+				}
+				const policy = { identityMode: "strict", maxNodes } as const;
+				// The list itself is the first value, and the object around it another.
+				assert.deepEqual(
+					redactValue(list("kept"), policy),
+					list("kept").fill("[TRUNCATED_NODE_BUDGET]", maxNodes - 1),
+				);
+				assert.deepEqual(redactValue({ token: list(pupaToken) }, policy), {
+					token: list("[REDACTED_TOKEN]").fill("[REDACTED]", maxNodes - 2),
+				});
+			},
+		),
+		pbtOptions("diagnostics/redact/p16-max-nodes", { runs: 200 }),
+	);
+});
+
+test("large collections keep their first items and say how many they lost", () => {
+	function numbers(length: number): number[] {
+		return Array.from({ length }, (_, n) => n);
+	}
+	function named(length: number): Record<string, number> {
+		return Object.fromEntries(numbers(length).map((n) => [`k${n}`, n]));
+	}
+	for (const lost of [0, 1, 40]) {
+		const some = lost > 0;
+		const items = some ? [`[TRUNCATED ${lost} items]`] : [];
+		const entries = { __truncated__: `[TRUNCATED ${lost} entries]` };
+		const secrets = numbers(64).map(() => "[REDACTED]");
+		const cases: Redaction[] = [
+			[numbers(256 + lost), [...numbers(256), ...items]],
+			[new Set(numbers(128 + lost)), [...numbers(128), ...items]],
+			[
+				new Map(Object.entries(named(128 + lost))),
+				{ ...named(128), ...(some ? entries : {}) },
+			],
+			[
+				named(256 + lost),
+				{ ...named(256), ...(some ? { __truncated_keys__: lost } : {}) },
+			],
+			[
+				{ token: numbers(64 + lost) },
+				{ token: some ? ["[REDACTED]"] : secrets },
+			],
+		];
+		for (const [raw, shown] of cases) {
+			assert.deepEqual(redactValue(raw), shown);
+		}
+	}
+});
+
+test("values that throw or lack their usual parts still redact", () => {
+	function thrower(): never {
+		throw new Error("unreadable");
+	}
+	const secrets = Object.defineProperty(["", "SECRET"], 0, { get: thrower });
+	const items = Object.defineProperty(["", "a", "b"], 0, { get: thrower });
+	const nameless = Object.defineProperties(new Error("lost"), {
+		name: { value: undefined },
+		message: { value: undefined },
+		stack: { value: undefined },
+		cause: { value: undefined },
+	});
+	const cases: Redaction[] = [
+		[new Proxy({}, { ownKeys: thrower }), "[UnreadableObject]"],
+		[items, ["[UnreadableItem]", "a", "b"]],
+		[{ token: secrets }, { token: ["[REDACTED]", "[REDACTED]"] }],
+		[
+			{
+				get name() {
+					return thrower();
+				},
+				value: "kept",
+			},
+			{ name: "[UnreadableProperty]", value: "kept" },
+		],
+		[nameless, { name: "Error", message: "" }],
+	];
+	for (const [raw, shown] of cases) {
+		assert.deepEqual(redactValue(raw), shown);
+	}
+});
+
+test("a bundle keeps odd slices readable and drops unusable flat fields", () => {
+	const odd = {
+		list: [1, 2],
+		text: "kept",
+		none: null,
+		record: { id: 1 },
+		constructor: { id: "lost" },
+	} as unknown as DiagnosticBundle["slices"];
+	const { slices, causal, fault, runtime } = redactDiagnosticBundle({
+		schemaVersion: "1.0",
+		generatedAt: "2026-12-22T00:00:00.000Z",
+		redactionVersion: "pupa.redacted.v1",
+		surface: "web",
+		runtime: Object.assign(
+			{
+				appVersion: "0.1.6",
+				contractWeb: "2.1.0",
+				contractMachine: "2.0.0",
+				serverContract: undefined,
+				os: "macOS",
+				engine: "Chrome",
+			},
+			{ constructor: "lost", packaged: true },
+		),
+		causal: { traceId: newId.trace(), leaseEpoch: Number.NaN, lastSeq: 0 },
+		fault: {
+			kind: "http",
+			visibility: "silent",
+			faultClass: "system",
+			route: "/api",
+			method: "GET",
+			httpStatus: Number.NaN,
+			code: "internal",
+			surfaceMessage: "kept",
+			primarySlice: "http",
+			error: { at: Number.NaN, token: "SECRET" },
+		},
+		slices: odd,
+		ringStats: {
+			alertCapacity: 64,
+			routineCapacity: 192,
+			totalRecorded: 0,
+			droppedByOverflow: 0,
+			collapsedByRateLimit: 0,
+		},
+		events: [],
+	});
+	assert.deepEqual(slices, {
+		list: { value: [1, 2] },
+		text: { value: "kept" },
+		none: { value: null },
+		record: { id: 1 },
+	});
+	assert.deepEqual(Object.keys(causal), ["traceId", "lastSeq"]);
+	assert.deepEqual(runtime, {
+		appVersion: "0.1.6",
+		contractWeb: "2.1.0",
+		contractMachine: "2.0.0",
+		os: "macOS",
+		engine: "Chrome",
+		packaged: true,
+	});
+	assert.equal("httpStatus" in fault, false);
+	assert.deepEqual(fault.error, { at: "NaN", token: "[REDACTED]" });
+});
+
+test("P17: private keys go whole and the text around them stays", () => {
+	const headers = "\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\n";
+	const keyArb = fc
+		.record({
+			label: fc.constantFrom("", "RSA ", "ENCRYPTED ", "OPENSSH "),
+			body: fc.constantFrom(
+				"",
+				"\nMIIEpAIBAAKCAQEA\n",
+				`${headers}MIIEpA==\n`,
+				// The longest key with headers that still goes whole.
+				headers.padEnd(8192, "MIIEpAIB"),
+				`\n${"MIIEpAIB".repeat(1200)}\n`,
+			),
+		})
+		.map(
+			({ label, body }) =>
+				`-----BEGIN ${label}PRIVATE KEY-----${body}-----END ${label}PRIVATE KEY-----`,
+		);
+	const textArb = fc.constantFrom(
+		"",
+		" then ",
+		"\nkept: a, b\n",
+		"a, ".repeat(3000),
+	);
+	fc.assert(
+		fc.property(
+			textArb,
+			fc.array(fc.tuple(keyArb, textArb), { maxLength: 3 }),
+			(before, parts) => {
+				const policy = {
+					identityMode: "strict",
+					maxStringChars: endless,
+				} as const;
+				const shown = parts.map(([, text]) => `[REDACTED_PRIVATE_KEY]${text}`);
+				assert.equal(
+					scrubText(before + parts.flat().join(""), policy),
+					before + shown.join(""),
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p17-private-keys", { runs: 200 }),
+	);
+	// A key that never ends takes only what looks like a key with it.
+	const log = "kept, ".repeat(2000);
+	const start = "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n";
+	const whole = `${start}-----END RSA PRIVATE KEY-----`;
+	assert.equal(
+		scrubText(`${start}: ${log}${whole}`, {
+			identityMode: "strict",
+			maxStringChars: endless,
+		}),
+		`[REDACTED_PRIVATE_KEY]: ${log}[REDACTED_PRIVATE_KEY]`,
+	);
+	assert.deepEqual(findLeakedSecrets(start), ["pem_private_key_…"]);
+});
+
+test("P18: long text keeps its start and end within the limit and says what it lost", () => {
+	const lengthArb = fc.oneof(
+		fc.record({ times: fc.constant(0), more: fc.nat({ max: 8192 }) }),
+		fc.record({
+			times: fc.constantFrom(1, 4),
+			more: fc.integer({ min: -1, max: 1 }),
+		}),
+	);
+	const words = Array.from({ length: 2000 }, (_, n) => `${n}, `).join("");
+	fc.assert(
+		fc.property(
+			fc.oneof(
+				fc.integer({ min: 2, max: 127 }),
+				fc.integer({ min: 128, max: 1024 }),
+			),
+			lengthArb,
+			(maxStringChars, { times, more }) => {
+				const text = words.slice(0, times * maxStringChars + more);
+				const shown = scrubText(text, {
+					identityMode: "strict",
+					maxStringChars,
+				});
+				if (text.length <= maxStringChars) {
+					assert.equal(shown, text);
+					return;
+				}
+				const isRead = text.length <= 4 * maxStringChars;
+				const [, start = "", count, end = ""] =
+					(isRead
+						? /^(.*)\.{3}\[TRUNCATED (\d+) chars\]\.{3}(.*)$/
+						: /^(.*)\.{3}\[TRUNCATED_OVERSIZE (\d+) chars\]$/
+					).exec(shown) ?? [];
+				assert.ok(text.startsWith(start));
+				assert.ok(text.endsWith(end));
+				assert.ok(start.length + end.length <= maxStringChars);
+				if (isRead) {
+					// At least what the limit cuts, and never more than is missing.
+					assert.ok(Number(count) >= text.length - maxStringChars);
+					assert.ok(Number(count) <= text.length - start.length - end.length);
+				} else {
+					assert.equal(Number(count), text.length);
+				}
+				// A smaller limit has no room for the note.
+				if (maxStringChars < 128) return;
+				assert.ok(shown.length <= maxStringChars);
+				assert.ok(shown.length > maxStringChars - 32);
+				assert.ok(start.length >= maxStringChars / 2);
+				assert.equal(end !== "", isRead);
+			},
+		),
+		pbtOptions("diagnostics/redact/p18-long-text", { runs: 1000 }),
+	);
+	// Text past twice the limit is never shown, however short the start becomes.
+	assert.equal(
+		scrubText(`Bearer ${"a".repeat(40_000)} late`),
+		"Bearer [REDACTED]...[TRUNCATED_OVERSIZE 40012 chars]",
+	);
+	for (const maxStringChars of [endless, Number.NaN]) {
+		const policy = { identityMode: "strict", maxStringChars } as const;
+		assert.equal(scrubText(words, policy), words);
+	}
+});
+
+test("sensitive names are recognized in every spelling, and similar names are not", () => {
+	const names =
+		"authorization|proxy authorization|cookie|set cookie|x api key|password|passwd|pwd|secret|client secret|access token|refresh token|id token|api key|setup code|entry key|database url|aws secret access key|private key|connection string|credentials|db password|alphas token|session state token|max tokens api key";
+	const spellings = names
+		.split("|")
+		.flatMap((name) => [
+			name.replaceAll(" ", "_"),
+			name.replaceAll(" ", "-"),
+			name.replaceAll(" ", "_").toUpperCase(),
+			name.replace(/ (.)/g, (_, letter: string) => letter.toUpperCase()),
+		]);
+	const similar =
+		"tokenCount maxTokens hasToken has_token sessionState session-expired secretsCount tokenRejected secretary passport keyboard cookies author idea";
+	// Escapes are read in names of up to 512 characters.
+	const long = String.raw`${"a".repeat(501)}_to\u006ben`;
+	assert.equal(scrubText(`{"${long}":"SECRET"}`), `{"${long}":"[REDACTED]"}`);
+	for (const [keys, shown] of [
+		[spellings, "[REDACTED]"],
+		[similar.split(" "), "kept"],
+	] as const) {
+		for (const key of keys) {
+			assert.deepEqual(redactValue({ [key]: "kept" }), { [key]: shown });
+			assert.equal(scrubText(`{"${key}":"kept"}`), `{"${key}":"${shown}"}`);
+		}
+	}
+});
+
+test("text rules replace the secret and leave the words around it", () => {
+	const hex = "0123456789abcdef".repeat(4);
+	const cases: ReadonlyArray<readonly [string, string]> = [
+		["Bearer abcdef", "Bearer [REDACTED]"],
+		["bearer abcdef", "bearer [REDACTED]"],
+		["Basic abc123", "Basic [REDACTED]"],
+		["Digest abcdefghijklmnop", "Digest [REDACTED]"],
+		["Token AbcdefgH", "Token [REDACTED]"],
+		["Basic research", "Basic research"],
+		["Digest algorithm", "Digest algorithm"],
+		["Token abcdefghijklmno", "Token abcdefghijklmno"],
+		["Token ABCDEFGH", "Token ABCDEFGH"],
+		["Token DevTool", "Token DevTool"],
+		[
+			`AWS4-HMAC-SHA256 Credential=AKIA/s3, SignedHeaders=host, Signature=${hex}`,
+			"AWS4-HMAC-SHA256 [REDACTED]",
+		],
+		[
+			"postgres://ada:SECRET@db:5432/a",
+			"postgres://[REDACTED]:[REDACTED]@db:5432/a",
+		],
+		["/api?key=SECRET&page=2", "/api?key=[REDACTED]&page=2"],
+		["pupa_session=SECRET; Path=/", "pupa_session=[REDACTED]; Path=/"],
+		[pupaToken, "[REDACTED_TOKEN]"],
+		[`nodekey:${hex}`, "[REDACTED_TS_KEY]"],
+		["%3Fkey=abc", "[REDACTED_URL_ENCODED_SECRET]"],
+		["C:\\Users\\ada\\app", "C:\\Users\\<redacted>\\app"],
+	];
+	for (const [secret, shown] of cases) {
+		assert.equal(scrubText(`at ${secret} , done`), `at ${shown} , done`);
+	}
+});
+
+test("findLeakedSecrets accepts every placeholder and nothing that resembles one", () => {
+	for (const placeholder of [
+		"[REDACTED]",
+		"[redacted]",
+		"[REDACTED_TOKEN]",
+		"…",
+	]) {
+		assert.deepEqual(findLeakedSecrets(`pupa_session=${placeholder}`), []);
+	}
+	for (const value of ["SECRET", "REDACTED", "x[REDACTED_"]) {
+		assert.deepEqual(findLeakedSecrets(`pupa_session=${value}`), [
+			"pupa_session=…",
+		]);
+	}
+	assert.deepEqual(findLeakedSecrets(`?key=a&page=2&token=b ${pupaToken}`), [
+		"pmt_…",
+		"query_secret_…",
+		"query_secret_…",
+	]);
+	for (const pair of ["ada:[REDACTED]", "[REDACTED]:SECRET"]) {
+		assert.deepEqual(findLeakedSecrets(`https://${pair}@db`), [
+			"url_credentials_…",
+		]);
+	}
+});
+
+interface CharRun {
+	readonly chars: string;
+	readonly min: number;
+	readonly max?: number;
+}
+
+interface TokenShape {
+	readonly parts: ReadonlyArray<string[] | CharRun>;
+	readonly shown: string;
+	readonly leak: string;
+}
+
+interface ScrubbedText {
+	readonly text: string;
+	readonly shown: string;
+	readonly leaks: string[];
+}
+
+function runArb(
+	chars: string,
+	min: number,
+	max = min + 24,
+): fc.Arbitrary<string> {
+	return fc.string({
+		unit: fc.constantFrom(...chars),
+		minLength: min,
+		maxLength: max,
+	});
+}
+
+function assertScrubbed({ text, shown, leaks }: ScrubbedText): void {
+	assert.equal(scrubText(text), shown);
+	assert.equal(scrubText(shown), shown);
+	assert.deepEqual(findLeakedSecrets(text), leaks);
+	assert.deepEqual(findLeakedSecrets(shown), []);
+}
+
+const wordChars = "aZ09-_";
+const tokenShapes: readonly TokenShape[] = [
+	...["pss", "pek", "pmt", "inv"].map((kind) => ({
+		parts: [[kind], ["_", "%5F", "%5f"], { chars: wordChars, min: 8 }],
+		shown: "[REDACTED_TOKEN]",
+		leak: `${kind}_…`,
+	})),
+	{
+		parts: [
+			["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"],
+			{ chars: wordChars, min: 10 },
+		],
+		shown: "[REDACTED_GH_TOKEN]",
+		leak: "gh_token_…",
+	},
+	// 16 characters after "sk-", and the longer prefixes count toward them.
+	...[
+		{ starts: ["sk-"], min: 16 },
+		{ starts: ["sk-ant-"], min: 12 },
+		{ starts: ["sk-proj-", "sk-live-", "sk-test-"], min: 11 },
+	].map(({ starts, min }) => ({
+		parts: [starts, { chars: wordChars, min }],
+		shown: "[REDACTED_API_KEY]",
+		leak: "api_key_…",
+	})),
+	{
+		parts: [["AKIA", "ASIA"], { chars: "AZ09", min: 16, max: 16 }],
+		shown: "[REDACTED_AWS_KEY]",
+		leak: "aws_key_…",
+	},
+	{
+		parts: [
+			["eyJ"],
+			{ chars: wordChars, min: 6 },
+			[".eyJ"],
+			{ chars: wordChars, min: 6 },
+			["."],
+			{ chars: wordChars, min: 6 },
+		],
+		shown: "[REDACTED_JWT]",
+		leak: "jwt_…",
+	},
+	{
+		parts: [
+			["tskey-"],
+			{ chars: "azAZ", min: 1, max: 24 },
+			["-"],
+			{ chars: wordChars, min: 8 },
+		],
+		shown: "[REDACTED_TS_KEY]",
+		leak: "ts_key_…",
+	},
+	{
+		parts: [
+			["nodekey:", "discokey:", "mkey:"],
+			{ chars: "09afAF", min: 64, max: 64 },
+		],
+		shown: "[REDACTED_TS_KEY]",
+		leak: "ts_key_…",
+	},
+];
+
+// A token of the shape, or one that misses it by the length of one run or by a
+// letter glued to its front.
+function tokenArb({
+	parts,
+	shown,
+	leak,
+}: TokenShape): fc.Arbitrary<ScrubbedText> {
+	function spell(misfit: number): fc.Arbitrary<string> {
+		const spelled = parts.map((part, index) => {
+			if (Array.isArray(part)) return fc.constantFrom(...part);
+			const { chars, min, max } = part;
+			const wrong = [runArb(chars, 0, min - 1)];
+			if (max !== undefined) wrong.push(runArb(chars, max + 1, max + 4));
+			return (
+				index === misfit ? fc.oneof(...wrong) : runArb(chars, min, max)
+			).map((text) => text.replace(/[-_]$/, "a"));
+		});
+		return fc.tuple(...spelled).map((texts) => texts.join(""));
+	}
+	const misfits = parts.flatMap((part, index) =>
+		Array.isArray(part) ? [] : [spell(index)],
+	);
+	return fc.oneof(
+		{
+			weight: 2,
+			arbitrary: spell(-1).map((text) => ({ text, shown, leaks: [leak] })),
+		},
+		fc
+			.oneof(
+				...misfits,
+				spell(-1).map((text) => `x${text}`),
+			)
+			.map((text) => ({ text, shown: text, leaks: [] })),
+	);
+}
+
+test("P19: a token of a known shape goes whole, and what misses the shape stays", () => {
+	fc.assert(
+		fc.property(
+			fc.oneof(...tokenShapes.map(tokenArb)),
+			fc.constantFrom("", "at ", "(", "id="),
+			fc.constantFrom("", " done", ")", ", next", "."),
+			({ text, shown, leaks }, before, after) => {
+				assertScrubbed({
+					text: before + text + after,
+					shown: before + shown + after,
+					leaks,
+				});
+			},
+		),
+		pbtOptions("diagnostics/redact/p19-token-shapes", { runs: 3000 }),
+	);
+});
+
+const equalsArb = fc.constantFrom("=", "%3D", "%3d");
+const gapsArb = fc.constantFrom("", " ", "\t", "  ");
+const wideGapArb = fc.constantFrom(" ", "\t", "  ");
+
+function textUpTo(ends: string): fc.Arbitrary<string> {
+	return fc.constantFrom("", ...[...ends].map((end) => `${end}kept`));
+}
+
+function namedSecretArb(
+	before: fc.Arbitrary<string>,
+	secret: fc.Arbitrary<string>,
+	after: fc.Arbitrary<string>,
+	leak: string,
+): fc.Arbitrary<ScrubbedText> {
+	return fc.tuple(before, secret, after).map(([start, value, end]) => ({
+		text: start + value + end,
+		shown: `${start}[REDACTED]${end}`,
+		leaks: [leak],
+	}));
+}
+
+function joined(...parts: Array<fc.Arbitrary<string>>): fc.Arbitrary<string> {
+	return fc.tuple(...parts).map((texts) => texts.join(""));
+}
+
+const queryNames =
+	"key api_key apikey token access_token accesstoken refresh_token id_token auth_token authToken secret client_secret password passwd pwd sig signature X-Amz-Signature x-amz-credential x-amz-security-token";
+const headerLineNames =
+	"Authorization proxy-authorization Cookie Set-Cookie x-api-key X-Pupa-Ctl-Token x-amz-security-token x-amz-signature x-amz-credential";
+
+const namedSecretsArb = fc.oneof(
+	namedSecretArb(
+		joined(
+			fc.constantFrom("", "at ", "a=1; "),
+			fc.constantFrom("pupa_session", "PUPA_SESSION"),
+			equalsArb,
+		),
+		runArb("aZ09-_.~+/=:", 1),
+		textUpTo(`;& "'\\<>`),
+		"pupa_session=…",
+	),
+	namedSecretArb(
+		joined(
+			fc.constantFrom("?", "/api?page=2&"),
+			fc.constantFrom(...queryNames.split(" ")),
+			equalsArb,
+		),
+		runArb("aZ09-_.~+/=:;", 1),
+		textUpTo(`&# "'\\<>`),
+		"query_secret_…",
+	),
+	namedSecretArb(
+		fc.constantFrom("/entry/", "https://pupa.example/ENTRY%2F", "/entry%2f"),
+		runArb(wordChars, 8),
+		textUpTo("/?#. "),
+		"/entry/…",
+	),
+	fc
+		.record({
+			before: fc.constantFrom("", "at ", "("),
+			scheme: fc.constantFrom("https", "postgres", "socks5h", "git+ssh", "S3"),
+			user: runArb("aZ09-_.+", 0),
+			password: runArb("aZ09:;,!=", 1),
+		})
+		.map(({ before, scheme, user, password }) => ({
+			text: `${before}${scheme}://${user}:${password}@db:1/kept`,
+			shown: `${before}${scheme}://[REDACTED]:[REDACTED]@db:1/kept`,
+			leaks: ["url_credentials_…"],
+		})),
+	fc
+		.record({
+			start: fc.constantFrom("", "kept\n", "kept: 1\r\n", "\n \t"),
+			name: fc.constantFrom(...headerLineNames.split(" ")),
+			colon: joined(gapsArb, fc.constant(":"), gapsArb),
+			value: fc.constantFrom("", "SECRET", 'a="b"; c, d: e'),
+			after: fc.constantFrom("", "\nkept", "\r\nkept: 1"),
+		})
+		.map(({ start, name, colon, value, after }) => ({
+			text: start + name + colon + value + after,
+			shown: `${start}${name}: [REDACTED]${after}`,
+			leaks: [],
+		})),
+	fc
+		.record({
+			parts: joined(
+				fc.constant("AWS4-HMAC-SHA256"),
+				wideGapArb,
+				fc.constant("Credential=ada/20261211/s3,"),
+				gapsArb,
+				fc.constant("SignedHeaders=host;x-amz-date,"),
+				gapsArb,
+				fc.constant("Signature="),
+			),
+			signature: runArb("09afAF", 16),
+			isWhole: fc.boolean(),
+		})
+		.map(({ parts, signature, isWhole }) => {
+			const text = parts + (isWhole ? signature : signature.slice(0, 15));
+			return {
+				text: `${text} kept`,
+				shown: `${isWhole ? "AWS4-HMAC-SHA256 [REDACTED]" : text} kept`,
+				leaks: isWhole ? ["aws4_auth_…"] : [],
+			};
+		}),
+);
+
+test("P20: a secret goes as far as its value reaches, whatever spells its name", () => {
+	fc.assert(
+		fc.property(namedSecretsArb, assertScrubbed),
+		pbtOptions("diagnostics/redact/p20-named-secrets", { runs: 3000 }),
+	);
+});
+
+test("P21: credentials after an auth scheme go, and ordinary words after it stay", () => {
+	const lower = "abcdefghijklmnopqrstuvwxyz";
+	const wordArb = fc.oneof(
+		runArb(lower, 6, 15),
+		runArb(lower.toUpperCase(), 6, 15),
+		runArb(lower + lower.toUpperCase(), 6, 7),
+	);
+	const credentialArb = fc.oneof(
+		runArb(lower, 16),
+		joined(runArb(lower, 5), fc.constantFrom(..."0189+/=_-")),
+		joined(fc.constant("aZ"), runArb(lower, 6)),
+	);
+	fc.assert(
+		fc.property(
+			fc.constantFrom("", "at ", "("),
+			fc.constantFrom("Bearer", "BEARER", "Basic", "digest", "Token"),
+			fc.constantFrom(" ", "\t", "  ", "%20"),
+			fc.record({
+				credential: credentialArb,
+				word: wordArb,
+				short: runArb(lower, 0, 5),
+				kind: fc.constantFrom("credential", "word", "short"),
+			}),
+			fc.constantFrom("", " kept", ", kept", ")"),
+			(before, scheme, gap, { kind, ...tokens }, after) => {
+				const text = before + scheme + gap + tokens[kind] + after;
+				// Only a credential follows "Bearer".
+				const isSecret =
+					kind === "credential" || (kind === "word" && /bearer/i.test(scheme));
+				assertScrubbed({
+					text,
+					shown: isSecret ? `${before}${scheme} [REDACTED]${after}` : text,
+					leaks: isSecret ? ["auth_scheme_…"] : [],
+				});
+			},
+		),
+		pbtOptions("diagnostics/redact/p21-auth-schemes", { runs: 1500 }),
+	);
+});
+
+test("text that only resembles a secret stays as it was", () => {
+	const texts = [
+		"sk-ant-************abcd and sk-****************abcd",
+		"pmx_abcdefgh12 gha_abcdefgh1234 AKIB0123456789ABCDEF",
+		"eyJabcdef.eyJabcdef and tskey--abcdefgh1234",
+		"/entry/abcdefg /entries/abcdefgh /entry-abcdefgh",
+		"key=kept ?monkey=kept&page=2 ?keys=kept ?token=",
+		"pupa_session: kept pupa_session=; pupa_sessions=kept",
+		"https://db:5432/a@b https://ada@db https://ada:@db",
+		"cookies: kept\nx-request-id: kept\ncontent-type: kept",
+		String.raw`{"c\\u006fokie":"kept"}`,
+	];
+	for (const text of texts) {
+		assertScrubbed({ text, shown: text, leaks: [] });
+	}
+});
+
+function percentEncode(text: string): string {
+	return Array.from(utf8Encoder.encode(text), (byte) => {
+		return `%${byte.toString(16).padStart(2, "0")}`;
+	}).join("");
+}
+
+// Three of either character put a "+" or a "/" into the base64 text.
+const fillerArb = fc.constantFrom("", "é ", "~~~", "???");
+const percentMark = "[REDACTED_URL_ENCODED_SECRET]";
+const base64Mark = "[REDACTED_BASE64_SECRET]";
+const encodings: ReadonlyArray<readonly [string, (text: string) => string]> = [
+	[percentMark, percentEncode],
+	[percentMark, (text) => percentEncode(percentEncode(text))],
+	[percentMark, (text) => `%zz,${percentEncode(text)}`],
+	[percentMark, (text) => `%5z,${percentEncode(text)}`],
+	[base64Mark, toBase64],
+	[base64Mark, toBase64Url],
+	[base64Mark, (text) => toBase64(text).replace(/=$/, "")],
+	[base64Mark, (text) => btoa(`\xff\xfe ${percentEncode(text)}`)],
+	[base64Mark, (text) => toBase64(percentEncode(text))],
+	[base64Mark, (text) => toBase64(percentEncode(percentEncode(text)))],
+];
+
+test("P22: an encoded secret goes whole, and encoded harmless text stays", () => {
+	const harmlessArb = fc
+		.constantFrom(
+			"100% done, see /docs?page=2",
+			"Basic research into tokens",
+			'{"id":"kept"}',
+		)
+		.map((raw) => ({ raw, isSecret: false }));
+	fc.assert(
+		fc.property(
+			fc.oneof(
+				{
+					weight: 3,
+					arbitrary: secretArb.map(({ raw }) => ({ raw, isSecret: true })),
+				},
+				harmlessArb,
+			),
+			fillerArb,
+			fc.constantFrom(...encodings),
+			({ raw, isSecret }, filler, [mark, encode]) => {
+				const encoded = encode(filler + raw);
+				assert.equal(
+					scrubText(`at ${encoded} , done`),
+					`at ${isSecret ? mark : encoded} , done`,
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p22-encoded-secrets", { runs: 1000 }),
+	);
+});
+
+const labelArb = fc.oneof(
+	fc.constantFrom("a", "7", "mac-mini", "x".repeat(63)),
+	joined(runArb("az09-", 0), fc.constantFrom("a", "9")).map((text) =>
+		text.replace(/^-+(?=.)/, "z"),
+	),
+);
+const groupArb = runArb("09af", 1, 4);
+const mappedArb = fc.constantFrom(
+	"::ffff:",
+	"::FFFF:",
+	"0:0:0:0:0:ffff:",
+	"0000:0000:0000:0000:0000:ffff:",
+);
+const addressArb = fc.oneof(
+	// 100.64.0.0/10, alone or mapped to IPv6.
+	fc
+		.record({
+			prefix: fc.oneof(fc.constant(""), mappedArb),
+			first: fc.constantFrom(100, 100, 100, 10, 101),
+			second: fc.oneof(
+				fc.constantFrom(63, 64, 127, 128),
+				fc.integer({ min: 64, max: 127 }),
+				fc.nat({ max: 255 }),
+			),
+			rest: fc.tuple(
+				fc.oneof(fc.constantFrom(255, 256), fc.nat({ max: 280 })),
+				fc.oneof(fc.constantFrom(255, 256), fc.nat({ max: 280 })),
+			),
+		})
+		.map(({ prefix, first, second, rest }) => ({
+			text: `${prefix}${first}.${second}.${rest.join(".")}`,
+			isTailnet:
+				first === 100 &&
+				second >= 64 &&
+				second <= 127 &&
+				rest.every((octet) => octet <= 255),
+		})),
+	// The same range in hexadecimal is 6440 to 647f.
+	fc
+		.record({
+			prefix: mappedArb,
+			high: fc.oneof(
+				fc.constantFrom(0x643f, 0x6440, 0x647f, 0x6480, 0xc0a8),
+				fc.integer({ min: 0x6440, max: 0x647f }),
+			),
+			low: groupArb,
+		})
+		.map(({ prefix, high, low }) => ({
+			text: `${prefix}${high.toString(16)}:${low}`,
+			isTailnet: high >= 0x6440 && high <= 0x647f,
+		})),
+	fc
+		.record({
+			prefix: fc.constantFrom("fd7a:115c:a1e0:", "FD7A:115C:A1E0:"),
+			groups: fc.array(groupArb, { minLength: 5, maxLength: 5 }),
+			skipped: fc.integer({ min: 0, max: 5 }),
+		})
+		.map(({ prefix, groups, skipped }) => ({
+			text: prefix + (skipped > 0 ? ":" : "") + groups.slice(skipped).join(":"),
+			isTailnet: true,
+		})),
+	fc
+		.tuple(
+			fc.array(labelArb, { minLength: 1, maxLength: 3 }),
+			fc.constantFrom(".ts.net", ".TS.NET", ".ts.net."),
+		)
+		.map(([labels, end]) => ({
+			text: labels.join(".") + end,
+			isTailnet: true,
+		})),
+	fc
+		.constantFrom(
+			"fd7b:115c:a1e0::1",
+			"fd7a:115c:a1e1::1",
+			"fe80::ffff:1",
+			// "::" can stand in an address only once.
+			"fd7a:115c:a1e0::1::2",
+			"ts.net",
+			"a.ts.network",
+			"a.ts.net-kept",
+			"a.hosts.net",
+			"100.64.1",
+			"100.64.1.1.5",
+			"1100.64.1.1",
+		)
+		.map((text) => ({ text, isTailnet: false })),
+);
+
+// An IPv4 address before a full stop still shows, and so does a whole IPv6
+// address before a colon. Those are known leaks, so no line here ends that way.
+test("P23: strict mode hides every tailnet address and no other", () => {
+	fc.assert(
+		fc.property(
+			addressArb,
+			fc.constantFrom("", "to ", "[", "https://", "id="),
+			fc.constantFrom("", " kept", "]:443", "/kept", ", kept"),
+			fc.boolean(),
+			({ text, isTailnet }, before, after, isPercentEncoded) => {
+				const address = isPercentEncoded ? text.replaceAll(":", "%3A") : text;
+				const line = before + address + after;
+				assert.equal(
+					scrubText(line),
+					isTailnet ? `${before}<tailnet-redacted>${after}` : line,
+				);
+				assert.equal(scrubText(line, { identityMode: "internal-team" }), line);
+			},
+		),
+		pbtOptions("diagnostics/redact/p23-tailnet-addresses", { runs: 3000 }),
+	);
+});
+
+test("identity names are recognized in every spelling, and similar names are not", () => {
+	const tailnet =
+		"stableId tailscaleStableId tailscale_stable_id tailnetDomain tailnet-name customDerpName peerDnsName peer_host_name derpHost";
+	const people = "username userName user_name displayName";
+	const similar =
+		"unstableId stableIds tailnet derpHosts derpRegion peerName myDerpHost name userId userNames";
+	const shown = "[REDACTED_IDENTITY]";
+	const internal = { identityMode: "internal-team" } as const;
+	for (const key of `${tailnet} ${people}`.split(" ")) {
+		assert.deepEqual(redactValue({ [key]: "ada" }), { [key]: shown });
+		assert.deepEqual(redactValue({ [key]: "ada" }, internal), { [key]: "ada" });
+	}
+	for (const key of similar.split(" ")) {
+		assert.deepEqual(redactValue({ [key]: "ada" }), { [key]: "ada" });
+	}
+	for (const [names, value] of [
+		[tailnet, "[REDACTED]"],
+		[similar, "ada"],
+	] as const) {
+		for (const key of names.split(" ")) {
+			const text = `{"${key}":"ada"}`;
+			assert.equal(scrubText(text), `{"${key}":"${value}"}`);
+			assert.equal(scrubText(text, internal), text);
+		}
+	}
+});
+
+test("literal secrets of four characters or more go wherever they occur", () => {
+	assert.equal(
+		scrubText("p.s$&, abcd and xabcdx, but abc and p1s$&", {
+			identityMode: "strict",
+			extraLiteralSecrets: ["p.s$&", "abcd", "abc", ""],
+		}),
+		"[REDACTED_SECRET], [REDACTED_SECRET] and x[REDACTED_SECRET]x, but abc and p1s$&",
+	);
+});
+
+test("P24: a path loses the longest workspace root it starts with", () => {
+	const roots = ["/srv/ws", "/srv/ws/team", "/srv/ws/team/app"];
+	fc.assert(
+		fc.property(fc.shuffledSubarray(["", "/", ...roots]), (workspaceRoots) => {
+			const paths = [...roots, "/srv"].map((root) => {
+				const path = `${root}/a.ts`;
+				const known = workspaceRoots
+					.filter((other) => roots.includes(other) && path.startsWith(other))
+					.reduce((a, b) => (a.length > b.length ? a : b), "");
+				return known === ""
+					? [path, path]
+					: [path, `<workspace>${path.slice(known.length)}`];
+			});
+			assert.equal(
+				scrubText(paths.map(([path]) => path).join(" "), {
+					identityMode: "strict",
+					workspaceRoots,
+				}),
+				paths.map(([, shown]) => shown).join(" "),
+			);
+		}),
+		pbtOptions("diagnostics/redact/p24-workspace-roots", { runs: 300 }),
+	);
+});
+
+function bundleWith(text: string): DiagnosticBundle {
+	return {
+		schemaVersion: "1.0",
+		generatedAt: text,
+		redactionVersion: "pupa.redacted.v1",
+		surface: "web",
+		runtime: {
+			appVersion: text,
+			contractWeb: text,
+			contractMachine: text,
+			os: text,
+			engine: text,
+		},
+		causal: { traceId: text as TraceId, syncId: text, lastSeq: 3 },
+		fault: {
+			kind: "domain",
+			domain: text,
+			visibility: "silent",
+			faultClass: "system",
+			code: text,
+			surfaceMessage: text,
+			primarySlice: text,
+			error: { detail: [text] },
+		},
+		slices: { [text]: { detail: [text], count: 2 } },
+		ringStats: {
+			alertCapacity: 64,
+			routineCapacity: 192,
+			totalRecorded: 5,
+			droppedByOverflow: 4,
+			collapsedByRateLimit: 3,
+		},
+		events: [1.5, 2].map((monoMs) => ({
+			at: text,
+			monoMs,
+			level: "info",
+			domain: text,
+			event: text,
+			fields: { detail: [text] },
+		})),
+		contributorErrors: [{ id: text, reason: text }],
+	};
+}
+
+test("a bundle hides a secret in every part and keeps the rest", () => {
+	assert.deepEqual(
+		redactDiagnosticBundle(bundleWith(`at ${pupaToken}`)),
+		bundleWith("at [REDACTED_TOKEN]"),
+	);
+	const { contributorErrors, ...quiet } = bundleWith("kept");
+	assert.deepEqual(redactDiagnosticBundle(quiet), quiet);
+	const [event] = quiet.events.map((raw) => ({ ...raw, monoMs: Number.NaN }));
+	assert.ok(event);
+	const { events } = redactDiagnosticBundle({ ...quiet, events: [event] });
+	assert.deepEqual(events, [{ ...event, monoMs: 0 }]);
+});
+
+test("a bundle shows a bounded share of each section, whatever the policy allows", () => {
+	const items = Array.from({ length: 250 }, () => "kept");
+	const bulk = { a: items, b: items, c: items };
+	const names = Array.from({ length: 66 }, (_, n) => `s${n}`);
+	const base = bundleWith("a");
+	const raw = {
+		...base,
+		slices: Object.fromEntries(names.map((name) => [name, bulk])),
+		events: base.events.map((event) => ({ ...event, fields: bulk })),
+	};
+	function countKept(section: unknown): number {
+		return JSON.stringify(section).split('"kept"').length - 1;
+	}
+	// Each section and each list in it takes one value of the share.
+	for (const [maxNodes, inSlice, inEvent] of [
+		[undefined, 512 - 4, 128 - 2],
+		[4096, 512 - 4, 128 - 2],
+		[8, 8 - 2, 8 - 2],
+	] as const) {
+		const { slices, events } = redactDiagnosticBundle(raw, {
+			identityMode: "strict",
+			maxNodes,
+		});
+		assert.deepEqual(Object.keys(slices), names.slice(0, 64));
+		assert.equal(countKept(slices.s0), inSlice);
+		assert.equal(countKept(events[0]?.fields), inEvent);
+	}
+});
+
+test("P25: home folders and mail addresses lose the name and nothing else", () => {
+	const homeArb = fc
+		.tuple(
+			fc.constantFrom("/Users/", "/home/", "C:\\Users\\", "d:\\\\Users\\\\"),
+			runArb("aZ09.-_", 1),
+			fc.constantFrom(
+				"",
+				...Array.from("/\\ \"'<>:,;)", (end) => `${end}kept`),
+			),
+		)
+		.filter(([root, , end]) => !end.startsWith(root[0] === "/" ? "\\" : "/"))
+		.map(([root, user, end]) => [root + user + end, `${root}<redacted>${end}`]);
+	const mailArb = fc
+		.tuple(
+			runArb("aZ09.-_+", 1),
+			fc.constantFrom("@corp.example", "@a-b.example.org"),
+			fc.constantFrom("", " kept", ">", ",kept", ":22", "."),
+		)
+		.map(([user, domain, end]) => [
+			user + domain + end,
+			`<email-redacted>${domain}${end}`,
+		]);
+	const harmlessArb = fc
+		.constantFrom(
+			"/users/ada",
+			"/homes/ada",
+			"/Users/",
+			"C:\\Windows\\ada",
+			"@types/node",
+			"react@18.3.1",
+			"ada@host",
+			"a@b.c",
+		)
+		.map((text) => [text, text]);
+	fc.assert(
+		fc.property(
+			fc.oneof(homeArb, mailArb, harmlessArb),
+			fc.constantFrom("", "at ", "(", "file="),
+			fc.constantFrom("strict" as const, "internal-team" as const),
+			([text, shown], before, identityMode) => {
+				assert.equal(
+					scrubText(before + text, { identityMode }),
+					before + shown,
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p25-homes-and-mail", { runs: 1500 }),
 	);
 });
