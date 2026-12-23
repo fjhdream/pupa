@@ -236,9 +236,7 @@ const hasDecodedSecret = (decoded: string): boolean =>
 const decodeBase64Utf8 = (b64: string): string => {
 	const std = b64.replace(/-/g, "+").replace(/_/g, "/");
 	const bin = atob(std.padEnd(Math.ceil(std.length / 4) * 4, "="));
-	const bytes = new Uint8Array(bin.length);
-	for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-	return textDecoder.decode(bytes);
+	return textDecoder.decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 };
 
 const decodePercentOnce = (input: string): string => {
@@ -551,17 +549,7 @@ const redactWithBudget = (
 			}
 
 			if (obj instanceof Set) {
-				const out: unknown[] = [];
-				let n = 0;
-				for (const v of obj) {
-					if (n >= 128) {
-						out.push(`[TRUNCATED ${obj.size - n} items]`);
-						break;
-					}
-					out.push(walk(v, depth + 1));
-					n += 1;
-				}
-				return freeze(out);
+				return walkArray([...obj], 128, (e) => walk(e, depth + 1));
 			}
 
 			let keys: string[];
