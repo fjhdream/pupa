@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -16,10 +16,20 @@ export interface MachineBundle {
 }
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
-const programEntry = "src/machine/main.ts";
-const copiedAtRunTime = ["src/runtime/runners/confine-hook.ts"];
+export const machineProgram = "src/machine/main.js";
+const programSource = "src/machine/main.ts";
+const copiedAtRunTime = "src/runtime/runners/confine-hook.ts";
 const zodEsmFile = /(?:^|\/)package\.json$|\.js$/;
 const RootPackage = z.object({ version: z.string() });
+
+// Only whole statements at the start of a line match, because claude-code.ts
+// also holds import paths in strings and those must keep naming the .ts files.
+const relativeImport =
+	/^((?:import|export)\s(?:[\w\s,*{}$]*\bfrom\s+)?"\.{1,2}\/[^"]+)\.ts"/gm;
+
+function compiled(source: string): string {
+	return stripTypeScriptTypes(source).replace(relativeImport, '$1.js"');
+}
 
 function filesUnder(dir: string): string[] {
 	return readdirSync(dir, { recursive: true, encoding: "utf8" })
@@ -29,10 +39,12 @@ function filesUnder(dir: string): string[] {
 
 export function buildMachineBundle(): MachineBundle {
 	const files = new Map<string, string>();
-	for (const entry of [programEntry, ...copiedAtRunTime]) {
-		for (const path of closureOf(root, entry)) {
-			files.set(path, readFileSync(join(root, path), "utf8"));
-		}
+	for (const path of closureOf(root, programSource)) {
+		const source = readFileSync(join(root, path), "utf8");
+		files.set(path.replace(/\.ts$/, ".js"), compiled(source));
+	}
+	for (const path of closureOf(root, copiedAtRunTime)) {
+		files.set(path, readFileSync(join(root, path), "utf8"));
 	}
 	const zod = dirname(
 		createRequire(import.meta.url).resolve("zod/package.json"),

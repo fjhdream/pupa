@@ -39,9 +39,7 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 		.locator("pre");
 	await expect(command).toHaveText(`curl -fsSL ${baseURL}/connect.sh | sh`);
 	await expect(command).not.toContainText(token);
-	await expect(dialog).toContainText(
-		"在目标电脑的终端运行，需要 Node.js 24 或更高版本。",
-	);
+	await expect(dialog).toContainText("在目标电脑的终端运行。");
 	await expect(dialog).toContainText(
 		"终端询问时粘贴，连上后会存在那台电脑上。令牌只在这里显示一次",
 	);
