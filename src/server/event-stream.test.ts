@@ -175,6 +175,44 @@ test("in-process event stream replays after cursor and delivers live appends", a
 	);
 });
 
+test("a subscriber catches up after a failed read of the events it missed", async (t) => {
+	const store = await openPostgresStore(await createTestDatabase());
+	let isDown = false;
+	const eventsAfter: typeof store.eventsAfter = async (...args) => {
+		if (isDown) throw new Error("the database is restarting");
+		return store.eventsAfter(...args);
+	};
+	const stream = createLocalEventStream({ store: { ...store, eventsAfter } });
+	const deliveryId = newId.delivery();
+	await store.insertDelivery({
+		id: deliveryId,
+		title: "Missed events",
+		brief: "",
+		ownerId: newId.member(),
+		createdAt: "2026-12-02T00:00:00.000Z",
+		orgId: defaultOrgId,
+	});
+	const live: number[] = [];
+	const sub = stream.subscribe(deliveryId, 0, ({ seq }) => live.push(seq));
+	t.after(async () => {
+		sub.unsubscribe();
+		await stream.close();
+		await store.close();
+	});
+	await Array.fromAsync(sub.replay);
+
+	const events = [1, 2, 3].map((seq) => makeEvent(deliveryId, seq, "news"));
+	await store.insertEvents(events);
+	isDown = true;
+	await stream.publishEvents(deliveryId, events.slice(1, 2));
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(live, []);
+	isDown = false;
+	await stream.publishEvents(deliveryId, events.slice(2));
+	await eventually(() => live.length === 3, "all three events arrive");
+	assert.deepEqual(live, [1, 2, 3]);
+});
+
 test("EventStream isolates subscriber ALS traces from publishers on direct delivery and gap catch-up", async (t) => {
 	const rawStore = await openPostgresStore(await createTestDatabase());
 	const catchUpQueryTraces: Array<string | undefined> = [];
