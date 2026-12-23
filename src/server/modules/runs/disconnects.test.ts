@@ -519,3 +519,62 @@ test("a pull takes the syncs of its machine and gives them back when it hangs up
 		},
 	]);
 });
+
+test("runs that fail together share a recovery card", async (t) => {
+	const gateway = await openGateway(t);
+	const { coordinator, store, deliveryId, ownerId, queueRun } = gateway;
+	const idle: Scene = { ...running, status: "finished" };
+	const ways: Array<[string, Scene, (staged: Staged) => Promise<unknown>]> = [
+		[
+			"revoked",
+			idle,
+			async ({ machineId }) => {
+				await store.revokeMachine(machineId, ownerId, at(0));
+				await coordinator.revokeMachine(machineId);
+			},
+		],
+		[
+			"timeout",
+			idle,
+			({ machineId, sessions }) =>
+				coordinator.heartbeatMachine(machineId, {
+					connectionId: sessions.second,
+					register: true,
+					programs: readyReport(),
+					runs: [],
+				}),
+		],
+		[
+			"timeout",
+			{ ...idle, connected: "none", seen: -60 },
+			() => coordinator.reconcileOnce(),
+		],
+		["timeout", idle, () => gateway.pass(60)],
+	];
+	const outcomes = [];
+	for (const [, scene, fail] of ways) {
+		const staged = await gateway.stage(scene);
+		const { machineId, sessions } = staged;
+		for (let index = 0; index < 3; index += 1) {
+			await queueRun(machineId, { isDelivered: false });
+		}
+		await coordinator.pullMachineJobs(machineId, machineName, {
+			connectionId: sessions.first,
+			freeSlots: 3,
+			waitMs: 0,
+		});
+		await fail(staged);
+		await gateway.quiet();
+		const events = await store.eventsAfter(deliveryId, 0);
+		const cards = events.flatMap((event) =>
+			event.kind === "recovery.failed" && event.machineId === machineId
+				? [`${event.cause}: ${event.runIds.length}`]
+				: [],
+		);
+		outcomes.push(cards);
+	}
+	assert.deepEqual(
+		outcomes,
+		ways.map(([cause]) => [`${cause}: 3`]),
+	);
+});
