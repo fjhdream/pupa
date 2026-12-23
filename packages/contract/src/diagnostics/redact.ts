@@ -43,15 +43,31 @@ const PUPA_TOKEN_RE =
 const PUPA_SESSION_RE = /(pupa_session(?:=|%3[Dd]))([^;&\s"'\\<>]+)/gi;
 const PUPA_ENTRY_RE = /(\/entry(?:\/|%2[Ff]))([A-Za-z0-9_-]{8,})/gi;
 const QUERY_SECRET_RE =
-	/([?&](?:key|api_?key|token|(?:access|refresh|id|auth)_?token|secret|client_secret|pass(?:word|wd)|pwd|sig(?:nature)?|x-amz-(?:signature|credential|security-token))(?:=|%3[Dd]))([^&#\s"'\\<>]+)/gi;
+	/([?&#](?:key|api_?key|token|(?:access|refresh|id|auth)_?token|secret|client_secret|pass(?:word|wd)?|pwd|sig(?:nature)?|x-amz-(?:signature|credential|security-token))(?:=|%3[Dd]))([^&#\s"'\\<>]+)/gi;
 const URL_CRED_RE =
 	/([A-Za-z][A-Za-z0-9+.-]{1,20}:\/\/)([^:@/\s"'<>]*):([^@/\s"'<>]+)@/gi;
 const AUTH_SCHEME_RE =
 	/\b(Bearer|Basic|Digest|Token)(?:[ \t]+|%20)([A-Za-z0-9._~+/=-]{6,})/gi;
 const AWS4_RE =
-	/\bAWS4-HMAC-SHA256[ \t]+Credential=[^,\r\n]+,[ \t]*SignedHeaders=[^,\r\n]+,[ \t]*Signature=[0-9a-fA-F]{16,}/gi;
+	/\bAWS4-HMAC-SHA256\s+Credential=[^,\r\n]+,\s*SignedHeaders=[^,\r\n]+,\s*Signature=[0-9a-fA-F]{16,}/gi;
 const HEADER_LINE_RE = new RegExp(
 	`((?:^|[\\r\\n])[ \\t]*(?:${HDR_P}))[ \\t]*:[ \\t]*[^\\r\\n]*`,
+	"gi",
+);
+/**
+ * A header value in a line, up to a line break, an escaped line break, an
+ * excluded character or the quote that ends a JSON string. A quote after "="
+ * opens a quoted part of the value, unless what follows can only end a string.
+ */
+function headerValue(excluded: string): string {
+	return `(?:[^\\r\\n"\\\\${excluded}]|(?:\\\\\\\\)*\\\\"|\\\\+(?![\\\\rn])|(?<==)"(?=[^\\s,:}\\]])(?:[^\\r\\n"\\\\${excluded}]|\\\\.)*"?)*`;
+}
+const HEADER_ARG_RE = new RegExp(
+	`('(?:${HDR_P}))[ \\t]*:${headerValue("'")}`,
+	"gi",
+);
+const HEADER_INLINE_RE = new RegExp(
+	`((?:(?<![\\w'-])|(?<=\\\\[rn]))(?:${HDR_P}))[ \\t]*:${headerValue("")}`,
 	"gi",
 );
 const GH_PAT_RE =
@@ -68,18 +84,18 @@ const TS_NET_RE =
 const TS_C = "(?::|%3a)";
 const TS_V4M = `(?:(?:0{1,4}${TS_C}){5}|${TS_C}{2})ffff${TS_C}`;
 const TS_IPV4_RE = new RegExp(
-	`(?<=^|[^0-9.]|%[0-9a-f]{2})(?:${TS_V4M})?100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.(\\d{1,3})\\.(\\d{1,3})(?=$|[^0-9.]|%[0-9a-f]{2})`,
+	`(?<=^|[^0-9.]|%[0-9a-f]{2})(?:${TS_V4M})?100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.(\\d{1,3})\\.(\\d{1,3})(?=$|[^0-9.]|\\.(?!\\d)|%[0-9a-f]{2})`,
 	"gi",
 );
 const TS_V6_RE = new RegExp(
-	`(?<=^|[^0-9a-f:]|%[0-9a-f]{2})(?:${TS_V4M}64[4-7][0-9a-f]${TS_C}[0-9a-f]{1,4}|fd7a${TS_C}115c${TS_C}a1e0${TS_C}(?:[0-9a-f]{0,4}${TS_C}){0,4}[0-9a-f]{0,4})(?=$|[^0-9a-f:]|%[0-9a-f]{2})`,
+	`(?<=^|[^0-9a-f:]|%[0-9a-f]{2})(?:${TS_V4M}64[4-7][0-9a-f]${TS_C}[0-9a-f]{1,4}|fd7a${TS_C}115c${TS_C}a1e0${TS_C}(?:[0-9a-f]{0,4}${TS_C}){0,4}[0-9a-f]{0,4})(?=$|[^0-9a-f:]|:(?![0-9a-f:])|%[0-9a-f]{2})`,
 	"gi",
 );
 const TS_TAG = "<tailnet-redacted>";
 const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_HEAD_RE =
-	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[A-Za-z0-9+/=\r\n\\ ]*(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?/g;
+	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:(?:[\r\n]|\\[rn])+[A-Za-z][A-Za-z0-9-]*:[^\r\n"\\]*)*(?:[A-Za-z0-9+/=\r\n ]|\\+(?![\\"]))*(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?/g;
 const HOME_POSIX_RE = /(\/(?:Users|home)\/)[^/\s"'<>:,;)]+/g;
 const HOME_WIN_RE = /([A-Za-z]:\\{1,2}Users\\{1,2})[^\\\s"'<>:,;)]+/g;
 const EMAIL_RE =
@@ -220,9 +236,7 @@ const hasDecodedSecret = (decoded: string): boolean =>
 const decodeBase64Utf8 = (b64: string): string => {
 	const std = b64.replace(/-/g, "+").replace(/_/g, "/");
 	const bin = atob(std.padEnd(Math.ceil(std.length / 4) * 4, "="));
-	const bytes = new Uint8Array(bin.length);
-	for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-	return textDecoder.decode(bytes);
+	return textDecoder.decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 };
 
 const decodePercentOnce = (input: string): string => {
@@ -237,7 +251,7 @@ const decodePercentOnce = (input: string): string => {
 
 const hasPercentEncodedSecret = (input: string): boolean => {
 	let cur = input;
-	for (let pass = 0; pass < 2 && cur.includes("%"); pass += 1) {
+	for (let pass = 0; pass < 5 && cur.includes("%"); pass += 1) {
 		const next = decodePercentOnce(cur);
 		if (next === cur) break;
 		if (hasDecodedSecret(next)) return true;
@@ -246,18 +260,20 @@ const hasPercentEncodedSecret = (input: string): boolean => {
 	return false;
 };
 
+function longestFirst(texts: readonly string[]): string[] {
+	return [...texts].sort((a, b) => b.length - a.length);
+}
+
 const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 	let out = input;
 	if (policy.extraLiteralSecrets !== undefined) {
-		for (const s of policy.extraLiteralSecrets) {
+		for (const s of longestFirst(policy.extraLiteralSecrets)) {
 			if (s.length >= 4) out = out.replaceAll(s, "[REDACTED_SECRET]");
 		}
 	}
 	if (policy.workspaceRoots?.length) {
-		for (const root of [...policy.workspaceRoots]
-			.filter((r) => r.length > 1)
-			.sort((a, b) => b.length - a.length)) {
-			out = out.replaceAll(root, "<workspace>");
+		for (const root of longestFirst(policy.workspaceRoots)) {
+			if (root.length > 1) out = out.replaceAll(root, "<workspace>");
 		}
 	}
 
@@ -274,7 +290,7 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 	}
 
 	out = out.replace(B64_SPAN_RE, (span) => {
-		if (span.includes("REDACTED")) return span;
+		if (/^REDACTED(?:_[A-Z0-9]+)*$/.test(span)) return span;
 		try {
 			const decoded = decodeBase64Utf8(span);
 			if (
@@ -305,7 +321,10 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 		}
 		out = scrubTailnetAddresses(out);
 	}
-	return out;
+	// Last, because these can hide text that the rules above need to see.
+	return out
+		.replace(HEADER_ARG_RE, "$1: [REDACTED]")
+		.replace(HEADER_INLINE_RE, "$1: [REDACTED]");
 };
 
 export const scrubText = (
@@ -319,10 +338,18 @@ export const scrubText = (
 		const s = scrubStringCore(input, policy);
 		if (s.length <= max) return s;
 		const tail = Math.max(0, max - head - 32);
-		return `${s.slice(0, head)}...[TRUNCATED ${s.length - max} chars]...${tail > 0 ? s.slice(-tail) : ""}`;
+		return `${s.slice(0, head)}...[TRUNCATED ${s.length - head - tail} chars]...${tail > 0 ? s.slice(-tail) : ""}`;
 	}
-	const h = scrubStringCore(input.slice(0, max * 2), policy);
 	const cap = Math.max(0, max - 48);
+	let h = scrubStringCore(input.slice(0, max * 2), policy);
+	if (h.length <= cap && !/\[REDACTED\w*\]$/.test(h)) {
+		// The cut shows, and may have split a secret beyond recognition.
+		let end = h.length;
+		while (end > 0 && !/\s/.test(h.charAt(end - 1))) {
+			end -= 1;
+		}
+		h = h.slice(0, end);
+	}
 	return scrubStringCore(
 		`${h.slice(0, cap)}...[TRUNCATED_OVERSIZE ${input.length} chars]`,
 		policy,
@@ -423,16 +450,18 @@ const redactWithBudget = (
 	) => {
 		for (let i = 0; i < limit; i += 1) {
 			const k = keys[i];
-			if (k === undefined || Object.hasOwn(out, k) || isForbidden(k)) continue;
+			if (k === undefined) continue;
+			const shown = scrubText(k, policy);
+			if (Object.hasOwn(out, shown) || isForbidden(shown)) continue;
 			try {
-				out[k] = walkProp(
+				out[shown] = walkProp(
 					k,
 					src[k],
 					depth,
 					headerSens && k.toLowerCase() === "value",
 				);
 			} catch {
-				out[k] = "[UnreadableProperty]";
+				out[shown] = "[UnreadableProperty]";
 			}
 		}
 	};
@@ -490,12 +519,14 @@ const redactWithBudget = (
 			}
 
 			if (Array.isArray(obj)) {
-				if (
-					obj.length === 2 &&
-					typeof obj[0] === "string" &&
-					HDR_EXACT_RE.test(obj[0])
-				) {
-					return freeze([obj[0], "[REDACTED]"]);
+				let first: unknown;
+				try {
+					if (obj.length === 2) first = obj[0];
+				} catch {
+					// walkArray marks an item that cannot be read.
+				}
+				if (typeof first === "string" && HDR_EXACT_RE.test(first)) {
+					return freeze([first, "[REDACTED]"]);
 				}
 				return walkArray(obj, 256, (e) => walk(e, depth + 1));
 			}
