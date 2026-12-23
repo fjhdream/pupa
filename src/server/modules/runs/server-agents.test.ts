@@ -295,7 +295,8 @@ test("a run on the server ends once, and the room says how", async (t) => {
 
 test("an agent on the server gets and leaves files as its room, its message and its reply ask", async (t) => {
 	const { gateway, agents, ...server } = await openAgents(t);
-	const { store, objectStore, rooms, deliveryId, queueRun, ending } = server;
+	const { store, objectStore, rooms, deliveryId, queueRun, ending, quiet } =
+		server;
 	const remote = new TextEncoder().encode("From the room");
 	const sha256 = sha256OfBytes(remote);
 
@@ -356,6 +357,9 @@ test("an agent on the server gets and leaves files as its room, its message and 
 			const directive = `\n\n\`\`\`pupa-sync\n${JSON.stringify(asks.reply)}\n\`\`\``;
 			return { reply: `Done.${asks.reply ? directive : ""}` };
 		};
+		// The server looks for more work after a run, and must not take this one
+		// before the hooks apply.
+		await quiet();
 		const runId = await gateScope.run(
 			asks.isRoomLate
 				? { afterWithRoom: once(() => postTrigger(gateway)) }
