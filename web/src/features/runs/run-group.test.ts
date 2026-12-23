@@ -10,6 +10,7 @@ import { newId } from "@pupa/contract/ids.ts";
 import { defaultClaudePermissions } from "@pupa/contract/permissions.ts";
 import {
 	emptyRoom,
+	followUpRun,
 	type Run,
 	type RunStatus,
 	reduceRoom,
@@ -18,7 +19,6 @@ import { applyLanguage } from "../../i18n.ts";
 import {
 	conclusionPlacement,
 	feedEntries,
-	followUpRun,
 	groupAppearance,
 	groupExpanded,
 	groupHasFailedSteps,

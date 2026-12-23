@@ -1129,7 +1129,7 @@ test("a saved service address opens that service, attaches this computer, and ru
 	}
 });
 
-test("background update check stages a signed release and Pupa -> 重启以更新 swaps the bundle on exit", async () => {
+test("an update downloaded through the system proxy is staged, and Pupa -> 重启以更新 swaps the bundle on exit", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-update-"));
 	const profile = createProfile("pupa-desktop-e2e-update-profile-");
 	writeServerChoice(profile, origin);
@@ -1204,9 +1204,10 @@ test("background update check stages a signed release and Pupa -> 重启以更�
 		{ mode: 0o755 },
 	);
 
-	let serverOrigin = "";
-	const releaseServer = createServer((req, res) => {
-		if (req.url === "/releases/latest") {
+	// The name resolves nowhere, so only the proxy can answer for it.
+	const releaseOrigin = "http://releases.pupa.test";
+	const proxy = createServer((req, res) => {
+		if (req.url === `${releaseOrigin}/releases/latest`) {
 			res.writeHead(200, { "content-type": "application/json" });
 			res.end(
 				JSON.stringify({
@@ -1215,14 +1216,14 @@ test("background update check stages a signed release and Pupa -> 重启以更�
 					assets: [
 						{
 							name: releaseManifestName,
-							url: `${serverOrigin}/assets/manifest`,
-							browser_download_url: `${serverOrigin}/download/manifest`,
+							url: `${releaseOrigin}/assets/manifest`,
+							browser_download_url: `${releaseOrigin}/download/manifest`,
 							size: manifestBytes.length,
 						},
 						{
 							name: archiveName,
-							url: `${serverOrigin}/assets/zip`,
-							browser_download_url: `${serverOrigin}/download/zip`,
+							url: `${releaseOrigin}/assets/zip`,
+							browser_download_url: `${releaseOrigin}/download/zip`,
 							size: zipBytes.length,
 							digest: `sha256:${zipSha256}`,
 						},
@@ -1231,12 +1232,12 @@ test("background update check stages a signed release and Pupa -> 重启以更�
 			);
 			return;
 		}
-		if (req.url === "/download/manifest") {
+		if (req.url === `${releaseOrigin}/download/manifest`) {
 			res.writeHead(200, { "content-type": "application/octet-stream" });
 			res.end(manifestBytes);
 			return;
 		}
-		if (req.url === "/download/zip") {
+		if (req.url === `${releaseOrigin}/download/zip`) {
 			res.writeHead(200, { "content-type": "application/octet-stream" });
 			res.end(zipBytes);
 			return;
@@ -1244,24 +1245,26 @@ test("background update check stages a signed release and Pupa -> 重启以更�
 		res.writeHead(404).end();
 	});
 	await new Promise<void>((resolve) => {
-		releaseServer.listen(0, "127.0.0.1", () => resolve());
+		proxy.listen(0, "127.0.0.1", () => resolve());
 	});
-	const address = releaseServer.address();
+	const address = proxy.address();
 	if (address === null || typeof address === "string") {
-		throw new Error("release server has no port");
+		throw new Error("proxy has no port");
 	}
-	serverOrigin = `http://127.0.0.1:${address.port}`;
 
 	let started: Launched | undefined;
 	try {
 		const app = await _electron.launch({
-			args: launchArgs(profile),
+			args: [
+				...launchArgs(profile),
+				`--proxy-server=http://127.0.0.1:${address.port}`,
+			],
 			colorScheme: null,
 			env: {
 				...launchEnv(),
 				PATH: `${binDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
 				PUPA_E2E_UPDATE_BUNDLE: targetBundle,
-				PUPA_UPDATE_URL: `${serverOrigin}/releases/latest`,
+				PUPA_UPDATE_URL: `${releaseOrigin}/releases/latest`,
 			},
 		});
 		started = { app, child: app.process() };
@@ -1307,7 +1310,7 @@ test("background update check stages a signed release and Pupa -> 重启以更�
 			.toBe(realpathSync(targetBundle));
 	} finally {
 		if (started !== undefined) await close(started);
-		await new Promise<void>((resolve) => releaseServer.close(() => resolve()));
+		await new Promise<void>((resolve) => proxy.close(() => resolve()));
 		await removeProfile(profile);
 		await rm(dir, { recursive: true, force: true, maxRetries: 25 });
 	}

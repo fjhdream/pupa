@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
 import type { RunStep } from "../../packages/contract/src/events.ts";
-import { machinePaths } from "../../packages/contract/src/machine-api.ts";
+import {
+	MachineResultRequest,
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
+import { createOrigin } from "../runtime/git-test-helpers.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import {
@@ -126,6 +131,35 @@ test("a reply too long to send is cut at a character boundary and posted", {
 	assert.ok(kept.isWellFormed());
 	assert.ok(Buffer.byteLength(body) <= 128 * 1024);
 	assert.ok(Buffer.byteLength(kept) > 100 * 1024);
+});
+
+test("a reply names the commits the run left unpushed, also when the reply is cut", async (t) => {
+	const results: MachineResultRequest[] = [];
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		async (request) => {
+			if (resultPath.test(new URL(request.url).pathname)) {
+				results.push(MachineResultRequest.parse(await request.clone().json()));
+			}
+			return undefined;
+		},
+	);
+	connect(async ({ workspace }) => {
+		createOrigin(join(workspace.rootPath, "work", "app"));
+		return { reply: "x".repeat(200_000) };
+	});
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude change the code");
+	await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.partialDeepStrictEqual(results, [
+		{
+			kind: "replied",
+			unpushed: [{ path: "work/app", branch: "main", commits: 1 }],
+		},
+	]);
 });
 
 test("a result the server refuses is replaced by a failure that names the refusal", {

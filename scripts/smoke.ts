@@ -85,6 +85,14 @@ const summarize = (event: TimelineEvent): string => {
 			return `${event.checkId} agreed=${event.agreed}`;
 		case "check.ran":
 			return `${event.checkId} ${event.outcome.status}`;
+		case "command.requested":
+			return `${event.command.id} for ${event.runId}: ${JSON.stringify(event.command.command)}`;
+		case "command.parked":
+			return `${event.commandId} still open`;
+		case "command.decided":
+			return `${event.commandId} ${event.allowed ? "allowed" : "refused"} by ${event.by}`;
+		case "command.claimed":
+			return `${event.commandId} claimed by ${event.runId}`;
 		case "workspace.updated":
 			return `${event.workspaceId} sync=${event.syncMode}${event.remoteRevision === undefined ? "" : ` rev=${event.remoteRevision}`}`;
 		case "delivery.review_requested":

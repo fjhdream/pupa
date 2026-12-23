@@ -29,7 +29,7 @@ import {
 } from "../../../../packages/contract/src/room.ts";
 import type { Delivery } from "../../../../packages/contract/src/web-api.ts";
 import { resolveArtifactStagingPaths } from "../../../runtime/workspace.ts";
-import { checkGuidance } from "../rooms/index.ts";
+import { checkGuidance, continuingGuidance } from "../rooms/index.ts";
 
 const transcriptLength = 40;
 export const digestStepLimit = 30;
@@ -251,12 +251,14 @@ export const buildRunPrompt = ({
 	state,
 	agent,
 	trigger,
+	run,
 	historyAssets,
 }: {
 	delivery: Delivery;
 	state: RoomState;
 	agent: AgentMember;
 	trigger: Message;
+	run?: Run | undefined;
 	historyAssets?: readonly MessageImage[];
 }): RunPrompt => {
 	const handles = new Map(
@@ -338,6 +340,7 @@ export const buildRunPrompt = ({
 		...(digest === "" ? [] : [digest, ""]),
 		"Request to act on:",
 		line(trigger),
+		...continuingGuidance(state, run).flatMap((text) => ["", text]),
 	].join("\n");
 
 	return { systemPrompt, prompt };

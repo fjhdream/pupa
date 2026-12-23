@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { Logger } from "../runtime/log.ts";
 import {
@@ -18,7 +18,6 @@ import {
 	parseGitHubSha256Digest,
 	parseUpdateUrl,
 	ReleaseArch,
-	type ReleaseAsset,
 	ReleaseManifest,
 	releaseArchiveName,
 	releaseManifestName,
@@ -29,7 +28,11 @@ import {
 export type UpdaterState =
 	| { readonly kind: "idle" }
 	| { readonly kind: "checking" }
-	| { readonly kind: "downloading"; readonly version: string }
+	| {
+			readonly kind: "downloading";
+			readonly version: string;
+			readonly percent: number;
+	  }
 	| {
 			readonly kind: "ready";
 			readonly version: string;
@@ -53,6 +56,15 @@ export type DesktopUpdater = {
 	stop(): void;
 };
 
+export type UpdateFetch = (
+	url: URL,
+	init: {
+		headers: Record<string, string>;
+		redirect: "manual";
+		signal: AbortSignal;
+	},
+) => Promise<Response>;
+
 export type DesktopUpdateOptions = {
 	enabled?: boolean;
 	currentVersion?: string;
@@ -65,7 +77,7 @@ export type DesktopUpdateOptions = {
 	env?: NodeJS.ProcessEnv;
 	ghCommand?: string;
 	ghTimeoutMs?: number;
-	fetch?: typeof fetch;
+	fetch?: UpdateFetch;
 	initialDelayMs?: number;
 	intervalMs?: number;
 	parentPid?: number;
@@ -74,6 +86,9 @@ export type DesktopUpdateOptions = {
 const defaultInitialDelayMs = 10_000;
 const defaultIntervalMs = 4 * 60 * 60 * 1000;
 const defaultGhTimeoutMs = 3_000;
+const defaultStallMs = 30_000;
+const defaultRetryMs = 2_000;
+const maxTriesWithoutProgress = 3;
 const maxRedirects = 5;
 
 const githubTokenPattern =
@@ -137,7 +152,6 @@ const GitHubReleaseAsset = z.object({
 	size: z.number().int().nonnegative(),
 	digest: z.string().nullable().optional(),
 });
-type GitHubAsset = z.infer<typeof GitHubReleaseAsset>;
 
 const GitHubRelease = z.object({
 	tag_name: z.string().min(1),
@@ -168,7 +182,7 @@ const fetchWithRedirects = async (
 		headers: Record<string, string>;
 		signal: AbortSignal;
 		stripAuthOnRedirect: boolean;
-		fetchImpl: typeof fetch;
+		fetchImpl: UpdateFetch;
 	},
 ): Promise<Response> => {
 	let currentUrl = new URL(initialUrl);
@@ -232,6 +246,7 @@ const fetchGitHubResource = async (
 	{
 		publicUrl,
 		accept,
+		range,
 		stripAuthOnRedirect,
 		tokenState,
 		resolveToken,
@@ -241,10 +256,11 @@ const fetchGitHubResource = async (
 	}: {
 		publicUrl?: string;
 		accept: string;
+		range?: string;
 		stripAuthOnRedirect: boolean;
 		tokenState: TokenState;
 		resolveToken: () => Promise<string | undefined>;
-		fetchImpl: typeof fetch;
+		fetchImpl: UpdateFetch;
 		signal: AbortSignal;
 		userAgent: string;
 	},
@@ -253,6 +269,7 @@ const fetchGitHubResource = async (
 		accept,
 		"user-agent": userAgent,
 		"x-github-api-version": "2022-11-28",
+		...(range === undefined ? {} : { range }),
 	};
 
 	if (tokenState.token !== undefined) {
@@ -293,140 +310,124 @@ const fetchGitHubResource = async (
 	});
 };
 
-const streamVerifiedArchive = async ({
-	response,
-	destinationPath,
-	expectedAsset,
-	signal,
-}: {
-	response: Response;
-	destinationPath: string;
-	expectedAsset: ReleaseAsset;
-	signal: AbortSignal;
-}): Promise<void> => {
-	if (response.body === null) {
-		throw new Error(
-			t("下载更新包时响应内容为空。", "The update download was empty."),
-		);
-	}
-	const hash = createHash("sha256");
-	let bytesRead = 0;
-	const writer = createWriteStream(destinationPath);
-	const reader = response.body.getReader();
-	let completed = false;
-	try {
-		while (true) {
-			if (signal.aborted) {
-				throw new Error(t("更新已取消。", "Update canceled."));
-			}
-			const { done, value } = await reader.read();
-			if (done) break;
-			if (value.byteLength === 0) continue;
-			bytesRead += value.byteLength;
-			if (bytesRead > expectedAsset.size) {
-				await reader.cancel().catch(() => undefined);
-				throw new UpdateVerificationError(
-					"size-mismatch",
+/** Aborts when nothing refreshes it for `ms`, or when `signal` aborts. */
+const stallSignal = (signal: AbortSignal, ms: number) => {
+	const stalled = new AbortController();
+	const timer = setTimeout(
+		() =>
+			stalled.abort(
+				new Error(
 					t(
-						`下载的更新包超出了预期大小（${expectedAsset.size} 字节）。`,
-						`The update exceeded its expected size of ${expectedAsset.size} bytes.`,
+						"更新服务器太久没有回应，请稍后再试。",
+						"The update server stopped responding. Try again later.",
+					),
+				),
+			),
+		ms,
+	);
+	return {
+		signal: AbortSignal.any([signal, stalled.signal]),
+		refresh: () => void timer.refresh(),
+		clear: () => clearTimeout(timer),
+	};
+};
+
+const sizeOf = (path: string) =>
+	statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+
+/**
+ * Requests the archive until the file at `path` holds `size` bytes. Each request
+ * asks only for what the file still lacks, so an earlier download is continued.
+ */
+const downloadArchive = async ({
+	request,
+	path,
+	size,
+	signal,
+	stallMs,
+	retryMs,
+	onBytes,
+	onInterrupted,
+}: {
+	request: (
+		range: string | undefined,
+		signal: AbortSignal,
+	) => Promise<Response>;
+	path: string;
+	size: number;
+	signal: AbortSignal;
+	stallMs: number;
+	retryMs: number;
+	onBytes: (received: number) => void;
+	onInterrupted: (error: unknown, received: number) => void;
+}): Promise<void> => {
+	const append = async (start: number) => {
+		const stall = stallSignal(signal, stallMs);
+		try {
+			const response = await request(
+				start === 0 ? undefined : `bytes=${start}-`,
+				stall.signal,
+			);
+			if (!response.ok || response.body === null) {
+				await response.body?.cancel().catch(() => undefined);
+				throw new Error(
+					t(
+						`下载更新包失败（HTTP ${response.status}）。`,
+						`Could not download the update (HTTP ${response.status}).`,
 					),
 				);
 			}
-			hash.update(value);
-			if (!writer.write(value)) {
-				await new Promise<void>((resolveDrain, rejectDrain) => {
-					const onError = (error: Error) => {
-						writer.off("drain", onDrain);
-						rejectDrain(error);
-					};
-					const onDrain = () => {
-						writer.off("error", onError);
-						resolveDrain();
-					};
-					writer.once("error", onError);
-					writer.once("drain", onDrain);
-				});
+			const continued = response.status === 206;
+			let received = continued ? start : 0;
+			const file = await open(path, continued ? "a" : "w");
+			try {
+				for await (const chunk of response.body) {
+					received += chunk.byteLength;
+					if (received > size) {
+						throw new UpdateVerificationError(
+							"size-mismatch",
+							t(
+								`下载的更新包超出了预期大小（${size} 字节）。`,
+								`The update exceeded its expected size of ${size} bytes.`,
+							),
+						);
+					}
+					await file.appendFile(chunk);
+					stall.refresh();
+					onBytes(received);
+				}
+			} finally {
+				await file.close();
 			}
+		} finally {
+			stall.clear();
 		}
-		await new Promise<void>((resolveClose, rejectClose) => {
-			writer.once("error", rejectClose);
-			writer.end(() => resolveClose());
-		});
-		completed = true;
-	} finally {
-		reader.releaseLock();
-		if (!completed) {
-			writer.destroy();
-			rmSync(destinationPath, { force: true });
+	};
+
+	let triesWithoutProgress = 0;
+	let start = sizeOf(path);
+	onBytes(start);
+	while (start < size) {
+		let failure: unknown;
+		try {
+			await append(start);
+		} catch (error) {
+			if (signal.aborted || error instanceof UpdateVerificationError) {
+				throw error;
+			}
+			failure = error;
 		}
-	}
-
-	if (bytesRead !== expectedAsset.size) {
-		throw new UpdateVerificationError(
-			"size-mismatch",
-			t(
-				`更新包大小不匹配（预期 ${expectedAsset.size} 字节，实际 ${bytesRead} 字节）。`,
-				`The update size was incorrect. Expected ${expectedAsset.size} bytes and received ${bytesRead}.`,
-			),
+		const received = sizeOf(path);
+		if (received >= size) return;
+		failure ??= new Error(
+			t("更新包没有下载完整。", "The update download ended early."),
 		);
+		onInterrupted(failure, received);
+		triesWithoutProgress = received > start ? 0 : triesWithoutProgress + 1;
+		if (triesWithoutProgress === maxTriesWithoutProgress) throw failure;
+		start = received;
+		await delay(retryMs, undefined, { signal });
 	}
-	const actualSha256 = hash.digest("hex");
-	if (actualSha256 !== expectedAsset.sha256) {
-		throw new UpdateVerificationError(
-			"sha256-mismatch",
-			t(
-				"更新包 SHA-256 校验未通过。",
-				"The update failed SHA-256 verification.",
-			),
-		);
-	}
-};
-
-const downloadVerifiedArchive = async ({
-	asset,
-	destinationPath,
-	expectedAsset,
-	tokenState,
-	resolveToken,
-	fetchImpl,
-	signal,
-	userAgent,
-}: {
-	asset: GitHubAsset;
-	destinationPath: string;
-	expectedAsset: ReleaseAsset;
-	tokenState: TokenState;
-	resolveToken: () => Promise<string | undefined>;
-	fetchImpl: typeof fetch;
-	signal: AbortSignal;
-	userAgent: string;
-}): Promise<void> => {
-	const response = await fetchGitHubResource(asset.url, {
-		publicUrl: asset.browser_download_url,
-		accept: "application/octet-stream",
-		stripAuthOnRedirect: true,
-		tokenState,
-		resolveToken,
-		fetchImpl,
-		signal,
-		userAgent,
-	});
-	if (!response.ok) {
-		await response.body?.cancel().catch(() => undefined);
-		throw new Error(
-			t(
-				`下载更新包失败（HTTP ${response.status}）。`,
-				`Could not download the update (HTTP ${response.status}).`,
-			),
-		);
-	}
-	await streamVerifiedArchive({
-		response,
-		destinationPath,
-		expectedAsset,
-		signal,
-	});
 };
 
 const describeHttpStatus = (status: number, hadToken: boolean): string => {
@@ -465,6 +466,9 @@ export const createDesktopUpdater = ({
 	ghCommand = "gh",
 	ghTimeoutMs = defaultGhTimeoutMs,
 	fetch: fetchImpl = fetch,
+	downloadDir,
+	stallMs = defaultStallMs,
+	retryMs = defaultRetryMs,
 	initialDelayMs = defaultInitialDelayMs,
 	intervalMs = defaultIntervalMs,
 	parentPid = process.pid,
@@ -481,7 +485,11 @@ export const createDesktopUpdater = ({
 	env?: NodeJS.ProcessEnv;
 	ghCommand?: string;
 	ghTimeoutMs?: number;
-	fetch?: typeof fetch;
+	fetch?: UpdateFetch;
+	/** Holds an unfinished download, so that the next check continues it. */
+	downloadDir: string;
+	stallMs?: number;
+	retryMs?: number;
 	initialDelayMs?: number;
 	intervalMs?: number;
 	parentPid?: number;
@@ -505,6 +513,7 @@ export const createDesktopUpdater = ({
 		const tokenState: TokenState = { resolved: false, token: undefined };
 		const abort = new AbortController();
 		activeAbort = abort;
+		const metadata = stallSignal(abort.signal, stallMs);
 
 		try {
 			transition({ kind: "checking" });
@@ -549,7 +558,7 @@ export const createDesktopUpdater = ({
 				tokenState,
 				resolveToken,
 				fetchImpl,
-				signal: abort.signal,
+				signal: metadata.signal,
 				userAgent,
 			});
 
@@ -596,6 +605,7 @@ export const createDesktopUpdater = ({
 					currentVersion: normalizedCurrent,
 					latestVersion: candidateVersion,
 				});
+				rmSync(downloadDir, { recursive: true, force: true });
 				transition({ kind: "idle" });
 				return { kind: "up-to-date", currentVersion: normalizedCurrent };
 			}
@@ -641,7 +651,12 @@ export const createDesktopUpdater = ({
 				return { kind: "error", message };
 			}
 
-			transition({ kind: "downloading", version: candidateVersion });
+			transition({
+				kind: "downloading",
+				version: candidateVersion,
+				percent: 0,
+			});
+			metadata.refresh();
 
 			const manifestResponse = await fetchGitHubResource(
 				manifestGitHubAsset.url,
@@ -652,7 +667,7 @@ export const createDesktopUpdater = ({
 					tokenState,
 					resolveToken,
 					fetchImpl,
-					signal: abort.signal,
+					signal: metadata.signal,
 					userAgent,
 				},
 			);
@@ -723,18 +738,57 @@ export const createDesktopUpdater = ({
 				);
 			}
 
-			const downloadDir = mkdtempSync(join(tmpdir(), "pupa-update-download-"));
+			metadata.clear();
+			const zipName = `${expectedAsset.sha256}.zip`;
+			const zipPath = join(downloadDir, zipName);
+			mkdirSync(downloadDir, { recursive: true });
+			for (const name of readdirSync(downloadDir)) {
+				if (name !== zipName) {
+					rmSync(join(downloadDir, name), { recursive: true, force: true });
+				}
+			}
+			log.info("desktop.update_downloading", {
+				version: candidateVersion,
+				received: sizeOf(zipPath),
+				size: expectedAsset.size,
+			});
 			try {
-				const zipPath = join(downloadDir, expectedAsset.name);
-				await downloadVerifiedArchive({
-					asset: archiveGitHubAsset,
-					destinationPath: zipPath,
-					expectedAsset,
-					tokenState,
-					resolveToken,
-					fetchImpl,
+				await downloadArchive({
+					request: (range, signal) =>
+						fetchGitHubResource(archiveGitHubAsset.url, {
+							publicUrl: archiveGitHubAsset.browser_download_url,
+							accept: "application/octet-stream",
+							range,
+							stripAuthOnRedirect: true,
+							tokenState,
+							resolveToken,
+							fetchImpl,
+							signal,
+							userAgent,
+						}),
+					path: zipPath,
+					size: expectedAsset.size,
 					signal: abort.signal,
-					userAgent,
+					stallMs,
+					retryMs,
+					onBytes: (received) => {
+						const percent = Math.floor((received / expectedAsset.size) * 100);
+						if (
+							currentState.kind === "downloading" &&
+							currentState.percent !== percent
+						) {
+							transition({ ...currentState, percent });
+						}
+					},
+					onInterrupted: (error, received) =>
+						log.warn("desktop.update_download_interrupted", {
+							version: candidateVersion,
+							received,
+							message: redactSecrets(
+								error instanceof Error ? error.message : String(error),
+								tokenState.token,
+							),
+						}),
 				});
 
 				const staged = await stageVerifiedUpdate({
@@ -761,9 +815,13 @@ export const createDesktopUpdater = ({
 					relaunchOnQuit: false,
 				});
 				log.info("desktop.update_staged", { version: candidateVersion });
-				return { kind: "ready", version: candidateVersion };
-			} finally {
 				rmSync(downloadDir, { recursive: true, force: true });
+				return { kind: "ready", version: candidateVersion };
+			} catch (error) {
+				if (error instanceof UpdateVerificationError) {
+					rmSync(zipPath, { force: true });
+				}
+				throw error;
 			}
 		} catch (error) {
 			if (stopped || abort.signal.aborted) {
@@ -792,6 +850,7 @@ export const createDesktopUpdater = ({
 			transition({ kind: "error", message: safeMessage });
 			return { kind: "error", message: safeMessage };
 		} finally {
+			metadata.clear();
 			if (activeAbort === abort) activeAbort = undefined;
 		}
 	};

@@ -41,6 +41,7 @@ import {
 	type MachineStepsRequest,
 	type MachineSyncTask,
 } from "../../../../packages/contract/src/machine-api.ts";
+import { ownerCommandHoldMs as defaultOwnerCommandHoldMs } from "../../../../packages/contract/src/owner-commands.ts";
 import { runPermissions } from "../../../../packages/contract/src/permissions.ts";
 import {
 	type Admission,
@@ -58,7 +59,10 @@ import {
 	version,
 	versionOf,
 } from "../../../../packages/contract/src/version.ts";
-import type { MachinePrograms } from "../../../../packages/contract/src/web-api.ts";
+import type {
+	Delivery,
+	MachinePrograms,
+} from "../../../../packages/contract/src/web-api.ts";
 import {
 	MessageSyncOverride,
 	workspaceSyncFailurePrefix,
@@ -88,6 +92,10 @@ import {
 	resolveReconcileIntervalMs,
 	runMaintenanceCleanup,
 } from "../../maintenance.ts";
+import {
+	createOwnerCommands,
+	type OwnerCommands,
+} from "../../owner-command-runs.ts";
 import type { MachineStateRecord, WorkspaceSyncRecord } from "../../store.ts";
 import {
 	machineJobAssetFields,
@@ -95,10 +103,14 @@ import {
 	prepareServerRunAttachments,
 } from "../images/index.ts";
 import type { Rooms } from "../rooms/index.ts";
-import { agreedChecks, finishRun, type RunEnd } from "../rooms/index.ts";
+import {
+	agreedChecks,
+	finishRun,
+	mayAskOwner,
+	type RunEnd,
+} from "../rooms/index.ts";
 import {
 	classifyWorkspaceSyncError,
-	clearWorkspaceSyncErrorOnRunSuccess,
 	didMachineRunSyncWorkspace,
 	ensureWorkspaceRecord,
 	formatSyncError,
@@ -107,6 +119,7 @@ import {
 	resolveJobArtifactsWithUrls,
 	serverWorkspaceRoot,
 	WorkspaceSyncAbortedError,
+	withRunSyncOutcome,
 	withServerWorkspaceLock,
 	workspaceUpdatedEvent,
 } from "../workspaces/index.ts";
@@ -279,6 +292,7 @@ export type DurableRunCoordinator = {
 		body: MachineResultRequest,
 		contract?: Version,
 	): Promise<boolean>;
+	askOwner: OwnerCommands["ask"];
 	revokeMachine(machineId: MachineId): Promise<void>;
 	connectLegacyStream(
 		machineId: MachineId,
@@ -314,6 +328,7 @@ export const createDurableRunCoordinator = ({
 	dataDir = join(tmpdir(), "pupa-workspaces"),
 	role = "all",
 	graceMs = disconnectGraceMs,
+	ownerCommandHoldMs = defaultOwnerCommandHoldMs,
 	sandboxWakeMs = 0,
 	reconcileIntervalMs,
 	serverSyncLeaseTtlMs,
@@ -330,6 +345,7 @@ export const createDurableRunCoordinator = ({
 	dataDir?: string;
 	role?: CoordinatorRole;
 	graceMs?: number;
+	ownerCommandHoldMs?: number;
 	sandboxWakeMs?: number;
 	reconcileIntervalMs?: number;
 	serverSyncLeaseTtlMs?: number;
@@ -481,17 +497,14 @@ export const createDurableRunCoordinator = ({
 						end,
 						settled.seenContext,
 					);
-					const synced =
-						end.kind === "replied" &&
-						(options?.clearWorkspaceSyncError === true ||
+					if (end.kind !== "replied") return events;
+					return withRunSyncOutcome(state, settled.agentId, events, {
+						syncError: end.syncError,
+						synced:
+							options?.clearWorkspaceSyncError === true ||
 							(settled.hostKind === "machine" &&
-								didMachineRunSyncWorkspace(settled.job, end.reply)));
-					return clearWorkspaceSyncErrorOnRunSuccess(
-						state,
-						settled.agentId,
-						events,
-						synced,
-					);
+								didMachineRunSyncWorkspace(settled.job, end.reply)),
+					});
 				});
 				return settled;
 			}),
@@ -614,6 +627,19 @@ export const createDurableRunCoordinator = ({
 
 	const isWithinGrace = (m: MachineStateRecord | undefined, nowMs = now()) =>
 		graceDeadlineMsOf(m) > nowMs;
+
+	async function isMachineOnline(machineId: MachineId) {
+		return isStateOnline(await store.machineState(machineId));
+	}
+
+	const ownerCommands = createOwnerCommands({
+		store,
+		rooms,
+		log,
+		holdMs: ownerCommandHoldMs,
+		isMachineOnline,
+		now,
+	});
 
 	let drainingOutbox: Promise<number> | undefined;
 	let drainRequestedAgain = false;
@@ -935,6 +961,7 @@ export const createDurableRunCoordinator = ({
 								objectStore,
 								workspace,
 								executionWs,
+								keepUnsent: pushAfterRun,
 								signal: controller.signal,
 								assertActive: assertRunActive,
 							});
@@ -1087,6 +1114,7 @@ export const createDurableRunCoordinator = ({
 				};
 
 				let serverWorkspaceSynced = false;
+				let replied: Extract<RunEnd, { kind: "replied" }> | undefined;
 				const invokePromise = (async (): Promise<RunEnd> => {
 					try {
 						if (workspacePrepError !== undefined) throw workspacePrepError;
@@ -1119,6 +1147,7 @@ export const createDurableRunCoordinator = ({
 									objectStore,
 									workspace,
 									executionWs,
+									keepUnsent: pushAfterRun,
 									signal: controller.signal,
 								});
 								didPrePull = true;
@@ -1182,6 +1211,11 @@ export const createDurableRunCoordinator = ({
 							allowEnv: allowedEnvOf(runPermissions(agent.agent)),
 							signal: controller.signal,
 						});
+						replied = {
+							kind: "replied",
+							reply,
+							...(ranChecks.length === 0 ? {} : { checks: ranChecks }),
+						};
 						const { directive } = parseSyncDirective(reply);
 						const doPublish = directive?.publishOutbox ?? pushAfterRun;
 						const doPush = directive?.pushDesk ?? pushAfterRun;
@@ -1233,17 +1267,16 @@ export const createDurableRunCoordinator = ({
 							});
 						}
 						serverWorkspaceSynced = didPrePull && doPublish && doPush;
-						return {
-							kind: "replied",
-							reply,
-							...(ranChecks.length === 0 ? {} : { checks: ranChecks }),
-						};
+						return replied;
 					} catch (error) {
 						if (
 							error instanceof WorkspaceSyncAbortedError ||
 							controller.signal.aborted
 						) {
 							return { kind: "aborted" };
+						}
+						if (replied !== undefined) {
+							return { ...replied, syncError: formatSyncError(error) };
 						}
 						const classifiedSync = classifyWorkspaceSyncError(error);
 						if (classifiedSync !== undefined && !classifiedSync.superseded) {
@@ -1418,6 +1451,7 @@ export const createDurableRunCoordinator = ({
 							objectStore,
 							workspace: current,
 							executionWs,
+							keepUnsent: sync.direction === "both",
 							signal: syncController.signal,
 							assertActive: assertSyncClaimActive,
 						});
@@ -1637,6 +1671,56 @@ export const createDurableRunCoordinator = ({
 		};
 	};
 
+	async function machineJobFor(
+		run: DurableRunRecord,
+		delivery: Delivery,
+		state: RoomState,
+		{ agent, trigger }: { agent: AgentMember; trigger: Message },
+		rerunning: boolean,
+		epoch: number,
+		contract: Version,
+		readOnly = false,
+	): Promise<{ job: MachineJob; seen: SharedContext }> {
+		const seen =
+			!rerunning && run.seenContext !== undefined
+				? run.seenContext
+				: snapshotContext(state);
+		const assetFields = await machineJobAssetFields({
+			store,
+			objectStore,
+			deliveryId: run.deliveryId,
+			state,
+			attached: imagesOf(trigger),
+			contract,
+		});
+		const prompt = buildRunPrompt({
+			delivery,
+			state: { ...state, context: seen },
+			agent,
+			trigger,
+			run: state.runs.get(run.id),
+			historyAssets: assetFields.historyImages ?? [],
+		});
+		const workspace = await buildMachineJobWorkspace(
+			run.deliveryId,
+			state,
+			agent,
+			run.id,
+			new Date(now()).toISOString(),
+			readOnly,
+		);
+		const job: MachineJob = {
+			runId: run.id,
+			...prompt,
+			workspace,
+			agent: taskOf(agent.agent, run.thinking),
+			epoch,
+			...(mayAskOwner(agent, contract) ? { ownerCommands: true } : {}),
+			...assetFields,
+		};
+		return { job, seen };
+	}
+
 	const previewMachineJobChars = async (
 		candidate: DurableRunRecord,
 		rerunning: boolean,
@@ -1654,41 +1738,16 @@ export const createDurableRunCoordinator = ({
 				candidate.triggerMessageId,
 			);
 			if (found === undefined) return "skip" as const;
-			const seen =
-				!rerunning && candidate.seenContext !== undefined
-					? candidate.seenContext
-					: snapshotContext(state);
-			const assetFields = await machineJobAssetFields({
-				store,
-				objectStore,
-				deliveryId: candidate.deliveryId,
+			const { job } = await machineJobFor(
+				candidate,
+				room.delivery,
 				state,
-				attached: imagesOf(found.trigger),
+				found,
+				rerunning,
+				nextEpoch,
 				contract,
-			});
-			const prompt = buildRunPrompt({
-				delivery: room.delivery,
-				state: { ...state, context: seen },
-				agent: found.agent,
-				trigger: found.trigger,
-				historyAssets: assetFields.historyImages ?? [],
-			});
-			const workspace = await buildMachineJobWorkspace(
-				candidate.deliveryId,
-				state,
-				found.agent,
-				candidate.id,
-				new Date(now()).toISOString(),
 				true,
 			);
-			const job: MachineJob = {
-				runId: candidate.id,
-				...prompt,
-				workspace,
-				agent: taskOf(found.agent.agent, candidate.thinking),
-				epoch: nextEpoch,
-				...assetFields,
-			};
 			return JSON.stringify(job).length;
 		});
 		return size ?? "skip";
@@ -1725,49 +1784,23 @@ export const createDurableRunCoordinator = ({
 					claimed.triggerMessageId,
 				);
 				if (found === undefined) return "missing" as const;
-				const attached = imagesOf(found.trigger);
 				const blocked = machineAttachmentBlock(
 					contract,
 					found.agent.agent.runner,
-					attached,
+					imagesOf(found.trigger),
 					machineName,
 				);
 				if (blocked !== undefined) return { unsupported: blocked };
-				const seen =
-					!rerunning && claimed.seenContext !== undefined
-						? claimed.seenContext
-						: snapshotContext(state);
-				const assetFields = await machineJobAssetFields({
-					store,
-					objectStore,
-					deliveryId: claimed.deliveryId,
+				const { job, seen } = await machineJobFor(
+					claimed,
+					room.delivery,
 					state,
-					attached,
+					found,
+					rerunning,
+					claimed.leaseEpoch,
 					contract,
-				});
-				const prompt = buildRunPrompt({
-					delivery: room.delivery,
-					state: { ...state, context: seen },
-					agent: found.agent,
-					trigger: found.trigger,
-					historyAssets: assetFields.historyImages ?? [],
-				});
-				const startIso = new Date(now()).toISOString();
-				const workspace = await buildMachineJobWorkspace(
-					claimed.deliveryId,
-					state,
-					found.agent,
-					claimed.id,
-					startIso,
 				);
-				const job: MachineJob = {
-					runId: claimed.id,
-					...prompt,
-					workspace,
-					agent: taskOf(found.agent.agent, claimed.thinking),
-					epoch: claimed.leaseEpoch,
-					...assetFields,
-				};
+				const startIso = new Date(now()).toISOString();
 				const okStart = await store.updateDurableRunStart({
 					runId: claimed.id,
 					epoch: claimed.leaseEpoch,
@@ -2210,6 +2243,7 @@ export const createDurableRunCoordinator = ({
 		if (!enableControl || stopping) return Promise.resolve();
 		if (reconciling !== undefined) return reconciling;
 		const work = (async () => {
+			await ownerCommands.queueOwed();
 			await drainOutboxOnce();
 			const nowMs = now();
 			const nowIso = new Date(nowMs).toISOString();
@@ -2793,8 +2827,7 @@ export const createDurableRunCoordinator = ({
 			});
 		},
 		machineView,
-		isMachineOnline: async (machineId) =>
-			isStateOnline(await store.machineState(machineId)),
+		isMachineOnline,
 		isMachineMentionable: async (machineId) => {
 			const state = await store.machineState(machineId);
 			return !isStateOnline(state) && isWithinGrace(state);
@@ -2871,6 +2904,7 @@ export const createDurableRunCoordinator = ({
 				});
 			}
 
+			if (body.register === true) await ownerCommands.queueOwed(machineId);
 			if (body.programs !== undefined) {
 				await drainOutboxOnce();
 			}
@@ -3129,29 +3163,11 @@ export const createDurableRunCoordinator = ({
 							run.graceDeadline ??
 							new Date(previousSeenMs + graceMs).toISOString();
 						if (Date.parse(deadlineIso) <= nowMs) {
-							const settled = await settleRunOutcome(
+							await settleFailureOrAbort(
 								run,
-								{
-									kind: "failed",
-									failure: {
-										reason: "machine-disconnected",
-										machineName: mName,
-									},
-								},
+								disconnectedRun(mName),
 								run.leaseEpoch,
-								undefined,
-								{ requireUncancelled: true },
 							);
-							if (!settled) {
-								const latest = await store.durableRun(run.id);
-								if (
-									latest !== undefined &&
-									latest.status !== "finished" &&
-									latest.cancelRequested
-								) {
-									await settleRunOutcome(latest, { kind: "aborted" });
-								}
-							}
 							continue;
 						}
 						const markedRerun = await store.renewDurableRunLease({
@@ -3595,7 +3611,12 @@ export const createDurableRunCoordinator = ({
 			}
 			const end: RunEnd =
 				body.kind === "replied"
-					? { kind: "replied", reply: body.reply }
+					? {
+							kind: "replied",
+							reply: body.reply,
+							syncError: body.syncError,
+							unpushed: body.unpushed,
+						}
 					: { kind: "failed", failure: body.failure };
 			const finishOptions = {
 				requireUncancelled: true,
@@ -3621,34 +3642,19 @@ export const createDurableRunCoordinator = ({
 			}
 			return true;
 		},
+		askOwner: ownerCommands.ask,
 		revokeMachine: async (machineId) => {
 			await drainOutboxOnce();
 			await store.clearMachineGrace(machineId);
 			const runs = await store.durableRunsOfMachine(machineId);
 			for (const run of runs) {
-				const settled = await settleRunOutcome(
-					run,
-					{
-						kind: "failed",
-						failure: {
-							reason: "machine-revoked",
-							machineName: run.machineName ?? "这台机器",
-						},
+				await settleFailureOrAbort(run, {
+					kind: "failed",
+					failure: {
+						reason: "machine-revoked",
+						machineName: run.machineName ?? "这台机器",
 					},
-					undefined,
-					undefined,
-					{ requireUncancelled: true },
-				);
-				if (!settled) {
-					const latest = await store.durableRun(run.id);
-					if (
-						latest !== undefined &&
-						latest.status !== "finished" &&
-						latest.cancelRequested
-					) {
-						await settleRunOutcome(latest, { kind: "aborted" });
-					}
-				}
+				});
 			}
 			await eventStream.publishControl({
 				kind: "machine.revoked",
@@ -3972,29 +3978,11 @@ export const createDurableRunCoordinator = ({
 					const deadlineIso =
 						run.graceDeadline ?? new Date(nowMs + graceMs).toISOString();
 					if (Date.parse(deadlineIso) <= nowMs) {
-						const settled = await settleRunOutcome(
+						await settleFailureOrAbort(
 							run,
-							{
-								kind: "failed",
-								failure: {
-									reason: "machine-disconnected",
-									machineName: mName,
-								},
-							},
+							disconnectedRun(mName),
 							run.leaseEpoch,
-							undefined,
-							{ requireUncancelled: true },
 						);
-						if (!settled) {
-							const latest = await store.durableRun(run.id);
-							if (
-								latest !== undefined &&
-								latest.status !== "finished" &&
-								latest.cancelRequested
-							) {
-								await settleRunOutcome(latest, { kind: "aborted" });
-							}
-						}
 						continue;
 					}
 					const marked = await store.renewDurableRunLease({

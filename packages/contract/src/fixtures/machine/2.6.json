@@ -1,0 +1,337 @@
+{
+	"requests": {
+		"heartbeat": [
+			{
+				"connectionId": "mcn_clwqk8uhcnqmg16r",
+				"register": true,
+				"contractVersion": "2.6.0",
+				"runs": []
+			},
+			{
+				"connectionId": "mcn_pmluyg1fn6xupg5d",
+				"programs": {
+					"claude-code": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"codex": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null,
+						"models": ["gpt-6.3-astra", "gpt-6.2-sol"]
+					},
+					"cursor": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"antigravity": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					}
+				},
+				"mounts": [
+					{
+						"name": "repo",
+						"label": "主仓库"
+					}
+				],
+				"runs": [
+					{
+						"runId": "run_39xjup9u0lyo8fvz",
+						"epoch": 1,
+						"phase": "alive"
+					}
+				]
+			}
+		],
+		"pull": [
+			{
+				"connectionId": "mcn_42y7pd37452ecsxw",
+				"freeSlots": 8,
+				"waitMs": 4000
+			}
+		],
+		"programs": [
+			{
+				"connectionId": "mcn_43wstyowi005lh0g",
+				"programs": {
+					"claude-code": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"codex": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"cursor": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"antigravity": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					}
+				}
+			},
+			{
+				"connectionId": "mcn_u55u6qm5aeljgl5y",
+				"programs": {
+					"claude-code": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"codex": {
+						"installed": false,
+						"loggedIn": false,
+						"problem": "missing",
+						"hint": "没有安装 Codex。请先安装 Codex CLI，然后重新连接这台机器。"
+					},
+					"cursor": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"antigravity": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					}
+				}
+			}
+		],
+		"steps": [
+			{
+				"batch": 0,
+				"steps": [
+					{
+						"kind": "note",
+						"text": "Reading the request."
+					},
+					{
+						"kind": "tool",
+						"callId": "scripted-1",
+						"tool": "Bash",
+						"summary": "List the workspace"
+					},
+					{
+						"kind": "tool-result",
+						"callId": "scripted-1",
+						"ok": true
+					},
+					{
+						"kind": "note",
+						"text": "从头再看一遍工作目录"
+					}
+				],
+				"epoch": 1
+			}
+		],
+		"held": [
+			{
+				"connectionId": "mcn_b6yvwxue09pnt05j",
+				"runs": [
+					{
+						"runId": "run_39xjup9u0lyo8fvz",
+						"phase": "alive"
+					}
+				]
+			}
+		],
+		"hurry": [{}],
+		"result": [
+			{
+				"kind": "replied",
+				"reply": "工作目录里有 README.md 和 src/。",
+				"epoch": 1
+			},
+			{
+				"kind": "replied",
+				"reply": "写好了，文件在工作区里。",
+				"syncError": "socket hang up",
+				"epoch": 1
+			},
+			{
+				"kind": "replied",
+				"reply": "改好了，还差 git push。",
+				"unpushed": [
+					{
+						"path": "pupa",
+						"branch": "feat/beta",
+						"commits": 2
+					}
+				],
+				"epoch": 1
+			},
+			{
+				"kind": "failed",
+				"failure": {
+					"reason": "agent",
+					"detail": "claude exited with code 1"
+				},
+				"epoch": 1
+			}
+		],
+		"command": [
+			{
+				"command": {
+					"id": "ocm_4jbs9ka0mv89i73t",
+					"command": "git push -u origin feat/beta",
+					"reason": "把分支推上去，好开 PR",
+					"cwd": "pupa"
+				},
+				"epoch": 1
+			},
+			{
+				"command": {
+					"id": "ocm_a23z1f1nwjdp0yj7",
+					"command": "gh pr create --fill",
+					"reason": "开 PR"
+				},
+				"epoch": 1
+			}
+		],
+		"commitWorkspaceManifest": [
+			{
+				"expectedRevision": 0,
+				"files": [
+					{
+						"path": "README.md",
+						"bytes": 46,
+						"sha256": "914bfe0522aff17c13760c6db49fc44034412a3f84cc81e2955bf3edec9d92bc",
+						"mediaType": "text/markdown"
+					}
+				]
+			}
+		],
+		"completeWorkspaceSync": [
+			{
+				"ok": true,
+				"remoteRevision": 1
+			},
+			{
+				"ok": false,
+				"error": "Workspace sync failed: disk full"
+			}
+		],
+		"createWorkspaceBlobUpload": [
+			{
+				"bytes": 46
+			}
+		],
+		"createWorkspaceArtifactUpload": [
+			{
+				"name": "summary.md",
+				"mediaType": "text/markdown",
+				"bytes": 46
+			}
+		],
+		"completeWorkspaceArtifactUpload": [
+			{
+				"name": "summary.md",
+				"mediaType": "text/markdown",
+				"bytes": 46
+			}
+		]
+	},
+	"frames": [
+		{
+			"kind": "job",
+			"job": {
+				"runId": "run_39xjup9u0lyo8fvz",
+				"prompt": "@claude 看一下工作目录",
+				"systemPrompt": "You are an agent in a Pupa delivery room.",
+				"workspace": {
+					"id": "wsp_rz4moll3zsjaywlm",
+					"backing": {
+						"kind": "remote-desk"
+					},
+					"syncMode": "auto",
+					"pullBeforeRun": true,
+					"pushAfterRun": true,
+					"remoteRevision": 0,
+					"artifacts": [
+						{
+							"id": "art_req0ycazgavhl2wm",
+							"lineageKey": "方案.md",
+							"name": "方案.md",
+							"version": 2,
+							"mediaType": "text/markdown",
+							"bytes": 46,
+							"sha256": "914bfe0522aff17c13760c6db49fc44034412a3f84cc81e2955bf3edec9d92bc"
+						}
+					]
+				},
+				"agent": {
+					"runner": "claude-code",
+					"model": "claude-haiku-5-5",
+					"permissions": {
+						"permissionMode": "auto",
+						"permissionPrompts": "none",
+						"allowRead": [],
+						"allowDomains": [],
+						"allowEnv": []
+					}
+				},
+				"images": [
+					{
+						"id": "img_25i1ogxs1oy5q1zp",
+						"name": "点.png",
+						"mediaType": "image/png",
+						"bytes": 70
+					}
+				]
+			}
+		},
+		{
+			"kind": "job",
+			"job": {
+				"runId": "run_zr9sfv3x4r5wfxkx",
+				"prompt": "@laptop-codex 检查仓库状态",
+				"systemPrompt": "You are an agent in a Pupa delivery room.",
+				"workspace": {
+					"id": "wsp_7chvhlf6igzzv39n",
+					"backing": {
+						"kind": "host-mount",
+						"mountName": "repo"
+					},
+					"syncMode": "manual",
+					"pullBeforeRun": false,
+					"pushAfterRun": false,
+					"remoteRevision": 0,
+					"artifacts": []
+				},
+				"agent": {
+					"runner": "codex",
+					"model": "gpt-6.3-astra"
+				},
+				"ownerCommands": true,
+				"historyImages": [
+					{
+						"id": "img_25i1ogxs1oy5q1zp",
+						"name": "点.png",
+						"mediaType": "image/png",
+						"bytes": 70
+					}
+				],
+				"imageHashes": {
+					"img_25i1ogxs1oy5q1zp": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77"
+				}
+			}
+		},
+		{
+			"kind": "cancel",
+			"runId": "run_39xjup9u0lyo8fvz"
+		},
+		{
+			"kind": "replaced"
+		}
+	]
+}

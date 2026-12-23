@@ -5,6 +5,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -46,6 +47,7 @@ import {
 	type WorkspaceFileEntry,
 	type WorkspaceManifest,
 } from "../../packages/contract/src/workspaces.ts";
+import { commitFile, createOrigin, git } from "../runtime/git-test-helpers.ts";
 import { createLogger } from "../runtime/log.ts";
 import {
 	ensureExecutionWorkspace,
@@ -272,7 +274,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		executionWs: ws,
 		fetch: mockFetch,
 	});
-	assert.deepEqual(first, { revision: 1, downloaded: 2 });
+	assert.deepEqual(first, { revision: 1, downloaded: 2, unsent: false });
 	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v1");
 	assert.equal(
 		readFileSync(join(ws.rootPath, "nested/b.txt"), "utf8"),
@@ -287,7 +289,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		executionWs: ws,
 		fetch: mockFetch,
 	});
-	assert.deepEqual(second, { revision: 1, downloaded: 0 });
+	assert.deepEqual(second, { revision: 1, downloaded: 0, unsent: false });
 	assert.equal(downloadedBlobs.length, 2);
 
 	// Revision 2 updates a.txt and deletes nested/b.txt.
@@ -311,7 +313,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		executionWs: ws,
 		fetch: mockFetch,
 	});
-	assert.deepEqual(third, { revision: 2, downloaded: 1 });
+	assert.deepEqual(third, { revision: 2, downloaded: 1, unsent: false });
 	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v2");
 	assert.equal(existsSync(join(ws.rootPath, "nested/b.txt")), false);
 	assert.equal(existsSync(join(ws.rootPath, "nested")), false);
@@ -2781,4 +2783,227 @@ test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories af
 	);
 	assert.equal(blobUploads, 1);
 	assert.equal(readFileSync(secretPath, "utf8"), "top-secret-outside");
+});
+
+// One workspace on the server, and any number of computers that share it.
+function sharedDesk() {
+	const workspaceId = newId.workspace();
+	const blobs = new Map<string, Uint8Array>();
+	const uploads: string[] = [];
+	let revision = 0;
+	let files: WorkspaceFileEntry[] = [];
+	function store(content: string | Uint8Array) {
+		const bytes = Buffer.from(content);
+		blobs.set(sha256(bytes), bytes);
+		return { bytes: bytes.byteLength, sha256: sha256(bytes) };
+	}
+	function manifest() {
+		return Response.json({
+			workspaceId,
+			revision,
+			files,
+			updatedAt: "2026-12-22T10:00:00.000Z",
+		} satisfies WorkspaceManifest);
+	}
+	const fetchDesk: typeof fetch = async (input, init) => {
+		const { pathname } = new URL(String(input));
+		const method = init?.method ?? "GET";
+		const sha = pathname.split("/").at(-1) ?? "";
+		if (pathname === machinePaths.commitWorkspaceManifest(workspaceId)) {
+			if (method === "POST") {
+				files = JSON.parse(String(init?.body)).files;
+				revision += 1;
+			}
+			return manifest();
+		}
+		if (method === "PUT") {
+			store(new Uint8Array(await new Response(init?.body).arrayBuffer()));
+			uploads.push(sha);
+			return Response.json({ sha256: sha, bytes: 0 }, { status: 201 });
+		}
+		const blob = blobs.get(sha);
+		return method === "GET" && blob !== undefined
+			? new Response(Uint8Array.from(blob))
+			: new Response(null, { status: 404 });
+	};
+	function computer() {
+		const executionWs = ensureExecutionWorkspace(
+			executionWorkspace({ id: workspaceId, rootPath: join(tempDir(), "ws") }),
+		);
+		const input = {
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs,
+			fetch: fetchDesk,
+		};
+		return {
+			rootPath: executionWs.rootPath,
+			outboxPath: executionWs.outboxPath,
+			scratchDir: executionWs.scratchDir,
+			pull: () => pullRemoteDesk(input),
+			pullBeforeRun: () => pullRemoteDesk({ ...input, keepUnsent: true }),
+			push: () => pushRemoteDesk(input),
+		};
+	}
+	return {
+		uploads,
+		computer,
+		paths: () => files.map((entry) => entry.path),
+		commit: (contents: Record<string, string | Uint8Array>) => {
+			files = Object.entries(contents).map(([path, content]) => ({
+				path,
+				...store(content),
+				mediaType: "text/plain",
+			}));
+			revision += 1;
+			return revision;
+		},
+	};
+}
+
+function filesIn(root: string): Record<string, Uint8Array> {
+	return Object.fromEntries(
+		readdirSync(root, { recursive: true, withFileTypes: true })
+			.filter((entry) => entry.isFile())
+			.map((entry) => join(entry.parentPath, entry.name))
+			.sort()
+			.map((path) => [path.slice(root.length + 1), readFileSync(path)]),
+	);
+}
+
+function under(prefix: string, contents: Record<string, Uint8Array>) {
+	return Object.fromEntries(
+		Object.entries(contents).map(([path, bytes]) => [
+			`${prefix}/${path}`,
+			bytes,
+		]),
+	);
+}
+
+test("a clone in work/ with one note next to it uploads one file", async () => {
+	const desk = sharedDesk();
+	const { rootPath, push } = desk.computer();
+	mkdirSync(join(rootPath, "work"));
+	const clone = join(rootPath, "work", "app");
+	git(rootPath, "clone", "--quiet", createOrigin(join(tempDir(), "o")), clone);
+	writeFileSync(join(clone, "index.ts"), "export const version = 2;\n");
+	writeFileSync(join(rootPath, "work", "notes.md"), "what I changed");
+
+	assert.deepEqual(await push(), { revision: 1, uploaded: 1 });
+	assert.deepEqual(desk.uploads, [sha256("what I changed")]);
+	assert.deepEqual(desk.paths(), ["work/notes.md"]);
+});
+
+test("a pull leaves a repository alone, whether the manifest still lists its files or no longer does", async () => {
+	const desk = sharedDesk();
+	const synced = createOrigin(join(tempDir(), "app"));
+	const old = under("work/app", filesIn(synced));
+	const oldRevision = desk.commit({ ...old, "work/notes.md": "first" });
+
+	// This computer synced the repository file by file before the change, and an
+	// agent worked in it since.
+	const here = desk.computer();
+	const clone = join(here.rootPath, "work", "app");
+	git(here.rootPath, "clone", "--quiet", synced, clone);
+	writeFileSync(join(here.rootPath, "work", "notes.md"), "first");
+	writeFileSync(
+		join(here.scratchDir, "synced-manifest.json"),
+		JSON.stringify({
+			revision: oldRevision,
+			paths: [...Object.keys(old), "work/notes.md"],
+		}),
+	);
+	commitFile(clone, "index.ts", "export const version = 2;\n");
+	writeFileSync(join(clone, "index.ts"), "export const version = 3;\n");
+	const before = filesIn(clone);
+
+	await here.pull();
+	assert.deepEqual(filesIn(clone), before);
+
+	const there = desk.computer();
+	await there.pull();
+	assert.deepEqual(Object.keys(filesIn(join(there.rootPath, "work"))), [
+		"notes.md",
+	]);
+	writeFileSync(join(there.rootPath, "work", "notes.md"), "second");
+	await there.push();
+	assert.deepEqual(desk.paths(), ["work/notes.md"]);
+
+	await here.pull();
+	assert.deepEqual(filesIn(clone), before);
+	assert.equal(
+		readFileSync(join(here.rootPath, "work", "notes.md"), "utf8"),
+		"second",
+	);
+});
+
+test("a repository made from synced files stays whole when the other computer still syncs them", async () => {
+	const desk = sharedDesk();
+	desk.commit({ "app/a.ts": "a1", "app/b.ts": "b1" });
+	const here = desk.computer();
+	await here.pull();
+	const app = join(here.rootPath, "app");
+	git(app, "init", "--quiet");
+	writeFileSync(join(app, "a.ts"), "a, edited here");
+	const before = filesIn(app);
+
+	desk.commit({ "app/a.ts": "a2" });
+	await here.pull();
+	assert.deepEqual(filesIn(app), before);
+});
+
+test("a pull never writes Git internals, under any spelling", async () => {
+	const desk = sharedDesk();
+	desk.commit({
+		".GIT/config": "[core]",
+		"docs/.Git/hooks/post-checkout": "#!/bin/sh",
+		"docs/plan.md": "plan",
+	});
+	const { rootPath, pull } = desk.computer();
+	await pull();
+	assert.deepEqual(Object.keys(filesIn(rootPath)), [
+		".pupa-scratch/synced-manifest.json",
+		"docs/plan.md",
+	]);
+});
+
+test("a workspace that is itself a repository keeps its files, and neither side loses any", async () => {
+	const desk = sharedDesk();
+	desk.commit({ "notes.md": "first" });
+	const here = desk.computer();
+	await here.pull();
+	git(here.rootPath, "init", "--quiet");
+	writeFileSync(join(here.rootPath, "notes.md"), "edited here");
+
+	assert.deepEqual(await here.push(), { revision: 1, uploaded: 0 });
+	assert.deepEqual(desk.paths(), ["notes.md"]);
+
+	// A plain directory again, with nothing new on the server.
+	await here.pullBeforeRun();
+	rmSync(join(here.rootPath, ".git"), { recursive: true });
+	await here.pullBeforeRun();
+	assert.equal(
+		readFileSync(join(here.rootPath, "notes.md"), "utf8"),
+		"edited here",
+	);
+	assert.deepEqual(await here.push(), { revision: 2, uploaded: 1 });
+
+	git(here.rootPath, "init", "--quiet");
+	desk.commit({ "plan.md": "plan" });
+	assert.deepEqual(await here.pull(), {
+		revision: 3,
+		downloaded: 0,
+		unsent: true,
+	});
+	assert.equal(
+		readFileSync(join(here.rootPath, "notes.md"), "utf8"),
+		"edited here",
+	);
+	assert.equal(existsSync(join(here.rootPath, "plan.md")), false);
+
+	// Once it is a plain directory again, it has to catch up before it pushes.
+	rmSync(join(here.rootPath, ".git"), { recursive: true });
+	await assert.rejects(here.push(), WorkspaceDeskStaleError);
+	assert.deepEqual(desk.paths(), ["plan.md"]);
 });

@@ -1,5 +1,3 @@
-import type { Member } from "@pupa/contract/events.ts";
-import type { MemberId } from "@pupa/contract/ids.ts";
 import {
 	type ArtifactSource,
 	cleanArtifactName,
@@ -34,13 +32,6 @@ export const linkCategories: readonly LinkCategory[] = [
 	"release",
 	"other",
 ];
-
-export function memberDisplayName(
-	memberById: ReadonlyMap<MemberId, Member>,
-	id: MemberId,
-): string {
-	return memberById.get(id)?.displayName ?? t("未知成员", "Unknown member");
-}
 
 export function editionCaption(edition: number, draft: boolean, count: number) {
 	const title = draft

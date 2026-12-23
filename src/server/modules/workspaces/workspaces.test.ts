@@ -46,6 +46,7 @@ import {
 	Sha256,
 	WorkspaceManifest,
 } from "../../../../packages/contract/src/workspaces.ts";
+import { createOrigin, git } from "../../../runtime/git-test-helpers.ts";
 import {
 	executionWorkspace,
 	WorkspaceScanLimitError,
@@ -610,6 +611,58 @@ test("automatic server pre-run pull preserves untracked drafts created with push
 	await readEvents(ana.client, delivery.id, finishedRuns(2));
 
 	assert.equal(sawDraftOnTurn2, "unpushed-local-draft");
+});
+
+test("a repository in a server workspace neither syncs nor changes when the workspace is pulled", async (t) => {
+	let app = "";
+	let root = "";
+	const pupa = await startPupa({
+		dataDir: tempDir(),
+		runner: async ({ workspace }) => {
+			root = workspace.rootPath;
+			app = join(root, "work", "app");
+			if (!existsSync(app)) {
+				mkdirSync(app, { recursive: true });
+				writeFileSync(join(app, "index.ts"), "synced as a plain file");
+				writeFileSync(join(root, "work", "notes.md"), "notes");
+			} else if (!existsSync(join(app, ".git"))) {
+				createOrigin(app);
+				return { reply: 'Done.\n```pupa-sync\n{"pushDesk": false}\n```' };
+			}
+			return { reply: "Done." };
+		},
+	});
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	await addAgent(ana.client, delivery.id, "claude", { kind: "server" });
+	async function runAndList(run: number) {
+		await say(ana.client, delivery.id, "@claude go on");
+		const events = await readEvents(ana.client, delivery.id, finishedRuns(run));
+		const [workspace] = events.reduce(reduceRoom, emptyRoom).workspaces.keys();
+		assert.ok(workspace);
+		const record = await pupa.store.workspace(workspace);
+		return record?.manifest.map((entry) => entry.path);
+	}
+
+	assert.deepEqual(await runAndList(1), ["work/app/index.ts", "work/notes.md"]);
+	assert.deepEqual(await runAndList(2), ["work/app/index.ts", "work/notes.md"]);
+	assert.deepEqual(await runAndList(3), ["work/notes.md"]);
+	assert.equal(
+		readFileSync(join(app, "index.ts"), "utf8"),
+		"export const version = 1;\n",
+	);
+	assert.equal(git(app, "status", "--porcelain"), "");
+
+	git(root, "init", "--quiet");
+	assert.deepEqual(await runAndList(4), ["work/notes.md"]);
+	const notes = join(root, "work", "notes.md");
+	assert.equal(readFileSync(notes, "utf8"), "notes");
+
+	writeFileSync(notes, "edited while it was a repository");
+	rmSync(join(root, ".git"), { recursive: true });
+	assert.deepEqual(await runAndList(5), ["work/notes.md"]);
+	assert.equal(readFileSync(notes, "utf8"), "edited while it was a repository");
 });
 
 test("split control/worker deployment dispatches server workspace syncs to the worker instead of wiping remote desk from control node", async (t) => {

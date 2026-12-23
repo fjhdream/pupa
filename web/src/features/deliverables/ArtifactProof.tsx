@@ -31,6 +31,7 @@ import {
 	Spinner,
 	VersionsIcon,
 } from "../../icons.tsx";
+import { memberDisplayName } from "../../labels.ts";
 import type { Review } from "../../review.ts";
 import {
 	AcceptButton,
@@ -52,7 +53,6 @@ import {
 	externalUrlOf,
 	formatDiffStat,
 	linkCategoryLabel,
-	memberDisplayName,
 	safeHttpUrl,
 } from "./deliverables.ts";
 import "./artifact-proof.css";

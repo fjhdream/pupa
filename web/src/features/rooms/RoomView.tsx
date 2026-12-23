@@ -417,6 +417,7 @@ export const RoomView = ({
 								delivery={delivery}
 								state={state}
 								memberById={memberById}
+								selfId={self?.id}
 								onPreview={selectProof}
 								onOpenEdition={openColophon}
 								followSignal={followSignal}

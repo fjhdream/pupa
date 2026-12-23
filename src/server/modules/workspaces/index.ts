@@ -9,16 +9,16 @@ export {
 	pullServerWorkspace,
 	serverWorkspaceRoot,
 	WorkspaceSyncAbortedError,
-	withServerWorkspaceLock,
 } from "./server-workspace.ts";
+export { withServerWorkspaceLock } from "./server-workspace-lock.ts";
 export type { WorkspacesStore } from "./store.ts";
 export {
 	classifyWorkspaceSyncError,
-	clearWorkspaceSyncErrorOnRunSuccess,
 	didMachineRunSyncWorkspace,
 	formatSyncError,
 	type WorkspaceSyncErrorReason,
 	type WorkspaceSyncFailureRecord,
 	type WorkspaceSyncFailureStatus,
+	withRunSyncOutcome,
 	workspaceUpdatedEvent,
 } from "./sync-errors.ts";

@@ -33,6 +33,7 @@ import {
 	Spinner,
 	VersionsIcon,
 } from "../../icons.tsx";
+import { memberDisplayName } from "../../labels.ts";
 import { reviewLabels, reviewOf } from "../../review.ts";
 import {
 	ArtifactKindIcon,
@@ -51,7 +52,6 @@ import {
 	defaultEditionSummary,
 	editionCaption,
 	externalUrlOf,
-	memberDisplayName,
 } from "./deliverables.ts";
 import "./artifact-proof.css";
 

@@ -22,9 +22,14 @@ import {
 	MachineId,
 	MemberId,
 	MessageId,
+	OwnerCommandId,
 	RunId,
 	WorkspaceId,
 } from "../../packages/contract/src/ids.ts";
+import {
+	OwnerCommand,
+	type RoomCommand,
+} from "../../packages/contract/src/owner-commands.ts";
 import type {
 	AcceptedArtifact,
 	DeliveryEditionRecord,
@@ -44,6 +49,7 @@ import {
 	ArtifactName,
 	MessageSyncOverride,
 	RoomArtifact,
+	UnpushedWork,
 } from "../../packages/contract/src/workspaces.ts";
 
 const SharedContextSnapshot = z.object({
@@ -93,6 +99,8 @@ const RunSnapshot: z.ZodType<Run> = z.object({
 	status: RunStatusSnapshot,
 	thinking: Thinking.optional(),
 	sync: MessageSyncOverride.optional(),
+	continues: OwnerCommandId.optional(),
+	unpushed: UnpushedWork.optional(),
 });
 
 const TimelineItemSnapshot: z.ZodType<TimelineItem> = z.discriminatedUnion(
@@ -191,6 +199,26 @@ const RoomCheckSnapshot: z.ZodType<RoomCheck> = ProposedCheck.extend({
 	lastRun: CheckOutcome.extend({ runId: RunId, at: z.string() }).optional(),
 });
 
+const RoomCommandSnapshot: z.ZodType<RoomCommand> = OwnerCommand.extend({
+	runId: RunId,
+	agentId: MemberId,
+	ownerId: MemberId,
+	requestedAt: z.string(),
+	status: z.discriminatedUnion("kind", [
+		z.object({ kind: z.literal("waiting") }),
+		z.object({ kind: z.literal("parked") }),
+		z.object({ kind: z.literal("withdrawn") }),
+		z.object({
+			kind: z.literal("decided"),
+			allowed: z.boolean(),
+			by: MemberId,
+			at: z.string(),
+			late: z.boolean(),
+		}),
+	]),
+	claim: z.object({ runId: RunId, claimId: OwnerCommandId }).optional(),
+});
+
 const RoomWorkspaceStateSnapshot: z.ZodType<RoomWorkspaceState> =
 	AgentWorkspace.extend({
 		memberId: MemberId,
@@ -232,6 +260,8 @@ const RoomSnapshotPayload = z.object({
 		.default([]),
 	// Absent in snapshots written before checks existed.
 	checks: z.array(z.tuple([CheckId, RoomCheckSnapshot])).default([]),
+	// Absent in snapshots written before agents could ask for a command.
+	commands: z.array(z.tuple([OwnerCommandId, RoomCommandSnapshot])).default([]),
 	workspaces: z
 		.array(z.tuple([WorkspaceId, RoomWorkspaceStateSnapshot]))
 		.default([]),
@@ -259,6 +289,7 @@ export const serializeRoomState = (state: RoomState): string =>
 		artifacts: [...state.artifacts.entries()],
 		acceptedArtifacts: [...state.acceptedArtifacts.entries()],
 		checks: [...state.checks.entries()],
+		commands: [...state.commands.entries()],
 		workspaces: [...state.workspaces.entries()],
 		editions: [...state.editions.entries()],
 		deliveryReview: state.deliveryReview,
@@ -276,6 +307,7 @@ export const deserializeRoomState = (raw: string): RoomState => {
 		artifacts: new Map(parsed.artifacts),
 		acceptedArtifacts: new Map(parsed.acceptedArtifacts),
 		checks: new Map(parsed.checks),
+		commands: new Map(parsed.commands),
 		workspaces: new Map(parsed.workspaces),
 		editions: new Map(parsed.editions),
 		deliveryReview: parsed.deliveryReview,

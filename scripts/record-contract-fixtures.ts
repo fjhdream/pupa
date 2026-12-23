@@ -13,9 +13,13 @@ import type { TimelineEvent } from "../packages/contract/src/events.ts";
 import { fixtureName } from "../packages/contract/src/fixtures/read.ts";
 import { newId } from "../packages/contract/src/ids.ts";
 import { imageNameHeader } from "../packages/contract/src/images.ts";
-import { machineApi } from "../packages/contract/src/machine-api.ts";
+import {
+	machineApi,
+	machinePaths,
+} from "../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../packages/contract/src/permissions.ts";
 import { readyReport } from "../packages/contract/src/programs.ts";
+import { pathOf } from "../packages/contract/src/route.ts";
 import {
 	contractHeader,
 	contractVersion,
@@ -102,8 +106,9 @@ const pupa = await startPupa({
 	dataDir,
 	orgSignup: true,
 	// The sample needs the agent to read as offline. The live grace is two
-	// minutes, which is longer than this script waits.
-	limits: { disconnectGraceMs: 200 },
+	// minutes, which is longer than this script waits. Nor does it wait for an
+	// owner who does not answer.
+	limits: { disconnectGraceMs: 2_000, ownerCommandHoldMs: 0 },
 });
 // The samples go into the repository, so they name a neutral data directory
 // in place of this machine's temporary one.
@@ -650,6 +655,100 @@ try {
 	const change = { current: password, next: `${password} again` };
 	await recorded("changePassword", ana.post(paths.password, change), change);
 
+	// An agent on a member's computer asks for a command. Nobody answers in
+	// time, and the late yes starts the run that uses it.
+	const studio = webApi.createMachine.reply.parse(
+		await json(await ana.post(paths.machines, { name: "studio" })),
+	);
+	const studioConnection = newId.machineConnection();
+	async function asStudio(path: string, body: unknown): Promise<unknown> {
+		const response = await app.request(path, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${studio.token}`,
+				[contractHeader]: contractVersion.machine,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		assert.ok(response.ok, `${path} answered ${response.status}`);
+		return response.status === 204 ? undefined : json(response);
+	}
+	async function studioJob() {
+		const pulled = machineApi.pull.reply.parse(
+			await asStudio(machinePaths.pull, {
+				connectionId: studioConnection,
+				freeSlots: 1,
+				waitMs: 0,
+			}),
+		);
+		const [job] = pulled.jobs;
+		assert.equal(job?.ownerCommands, true);
+		return job;
+	}
+	await asStudio(machinePaths.heartbeat, {
+		connectionId: studioConnection,
+		register: true,
+		contractVersion: contractVersion.machine,
+		programs: readyReport(),
+	});
+	const onStudio = await ana.post(paths.agents(delivery.id), {
+		handle: "studio-claude",
+		displayName: "Studio Claude",
+		model: "claude-haiku-5-5",
+		host: {
+			kind: "machine",
+			machineId: studio.machine.id,
+			acceptsRoomCommands: true,
+		},
+	});
+	assert.equal(onStudio.status, 201);
+	await ana.post(paths.messages(delivery.id), {
+		body: "@studio-claude 改完开个 PR",
+	});
+	const askingJob = await studioJob();
+	const command = {
+		id: newId.ownerCommand(),
+		command: "git push -u origin feat/beta",
+		reason: "把分支推上去，好开 PR",
+		cwd: "pupa",
+	};
+	const unpushed = [{ path: "pupa", branch: "feat/beta", commits: 2 }];
+	async function askStudio(
+		job: Awaited<ReturnType<typeof studioJob>>,
+		asked: typeof command,
+	) {
+		const reply = await asStudio(
+			pathOf(machineApi.command, { runId: job.runId }),
+			{ command: asked, epoch: job.epoch },
+		);
+		return machineApi.command.reply.parse(reply).answer;
+	}
+	assert.equal(await askStudio(askingJob, command), "waiting");
+	assert.equal(await askStudio(askingJob, command), "parked");
+	await asStudio(machinePaths.result(askingJob.runId), {
+		kind: "replied",
+		reply: "改好了，还差 git push。",
+		unpushed,
+		epoch: askingJob.epoch,
+	});
+	const allowed = { allowed: true };
+	await recorded(
+		"decideCommand",
+		ana.post(paths.decideCommand(delivery.id, command.id), allowed),
+		allowed,
+	);
+	const continuingJob = await studioJob();
+	assert.equal(
+		await askStudio(continuingJob, { ...command, id: newId.ownerCommand() }),
+		"allowed",
+	);
+	await asStudio(machinePaths.result(continuingJob.runId), {
+		kind: "replied",
+		reply: "分支推上去了。",
+		epoch: continuingJob.epoch,
+	});
+
 	const askChecks = {
 		body: "@claude 先写下这次交付的验收标准",
 		clientMessageId: newId.clientMessage(),
@@ -691,6 +790,7 @@ try {
 			events.some((event) => event.kind === "check.proposed") &&
 			events.some((event) => event.kind === "check.decided") &&
 			events.some((event) => event.kind === "check.ran") &&
+			events.some((event) => event.kind === "command.claimed") &&
 			events.some((event) => event.kind === "context.patched") &&
 			events.some(
 				(event) =>
@@ -809,8 +909,31 @@ try {
 					epoch: 1,
 				},
 				{
+					kind: "replied",
+					reply: "写好了，文件在工作区里。",
+					syncError: "socket hang up",
+					epoch: 1,
+				},
+				{
+					kind: "replied",
+					reply: "改好了，还差 git push。",
+					unpushed,
+					epoch: 1,
+				},
+				{
 					kind: "failed",
 					failure: { reason: "agent", detail: "claude exited with code 1" },
+					epoch: 1,
+				},
+			],
+			command: [
+				{ command, epoch: 1 },
+				{
+					command: {
+						id: newId.ownerCommand(),
+						command: "gh pr create --fill",
+						reason: "开 PR",
+					},
 					epoch: 1,
 				},
 			],
@@ -905,6 +1028,7 @@ try {
 						runner: "codex",
 						model: "gpt-6.3-astra",
 					},
+					ownerCommands: true,
 					historyImages: [uploaded.image],
 					imageHashes: {
 						[uploaded.image.id]: Sha256.parse(

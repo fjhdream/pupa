@@ -467,8 +467,15 @@ export function mountDirectTransferRoutes(
 				mediaType: "application/octet-stream",
 				bytes: body.value.bytes,
 			});
+			const existing = await objectStore.inspectObject(
+				objectStore.workspaceBlobKey(workspace.id, sha256.data),
+				1,
+			);
 			return c.json(
-				{ upload: upload ?? null } satisfies CreatedWorkspaceBlobUpload,
+				{
+					upload: upload ?? null,
+					...(existing === undefined ? {} : { stored: true }),
+				} satisfies CreatedWorkspaceBlobUpload,
 				201,
 			);
 		}),

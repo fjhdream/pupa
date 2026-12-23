@@ -73,9 +73,9 @@ import {
 	publishRoomArtifact,
 	pullServerWorkspace,
 	serverWorkspaceRoot,
-	tryWithServerWorkspaceLock,
 	WorkspaceSyncAbortedError,
 } from "../server-workspace.ts";
+import { tryWithServerWorkspaceLock } from "../server-workspace-lock.ts";
 import type { WorkspacesStore } from "../store.ts";
 import {
 	createWorkspaceSyncErrorResponder,
@@ -530,6 +530,7 @@ export const workspaceRoutes = (
 										objectStore,
 										workspace: current,
 										executionWs,
+										keepUnsent: body.direction === "both",
 										signal: syncController.signal,
 										assertActive: assertSyncClaimActive,
 									});

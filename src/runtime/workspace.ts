@@ -42,6 +42,7 @@ import {
 	Sha256,
 	WorkspaceSyncDirective,
 } from "../../packages/contract/src/workspaces.ts";
+import { isGitRepository, namesGitInternals } from "./git-repositories.ts";
 
 export type ExecutionWorkspace = {
 	id: WorkspaceId;
@@ -344,7 +345,6 @@ export const guessMediaType = (filePath: string): string =>
 	mediaTypes[extname(filePath).toLowerCase()] ?? "application/octet-stream";
 
 const defaultIgnoreTopLevel = [
-	".git",
 	"node_modules",
 	".pupa-scratch",
 	"inbox",
@@ -444,8 +444,9 @@ export const scanWorkspaceFilesChecked = (
 			truncated ??= { reason: "unreadable", path: prefix || "." };
 			return;
 		}
+		if (isGitRepository(dir)) return;
 		for (const entry of entries) {
-			if (entry === ".DS_Store") continue;
+			if (entry === ".DS_Store" || namesGitInternals(entry)) continue;
 			if (prefix === "" && ignored.has(entry)) continue;
 			const absPath = join(dir, entry);
 			let stat: ReturnType<typeof lstatSync>;

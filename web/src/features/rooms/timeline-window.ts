@@ -1,4 +1,4 @@
-import type { FeedEntry } from "./run-group.ts";
+import type { FeedEntry } from "../runs/index.ts";
 
 export type TimelineView = {
 	top: number | null;

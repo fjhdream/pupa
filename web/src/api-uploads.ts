@@ -1,5 +1,9 @@
 import { extractResponseCorrelation } from "@pupa/contract/diagnostics/index.ts";
-import { type DeliveryId, newId, type TraceId } from "@pupa/contract/ids.ts";
+import {
+	type DeliveryId,
+	newTraceId,
+	type TraceId,
+} from "@pupa/contract/ids.ts";
 import { fillPattern, type ReplyOf } from "@pupa/contract/route.ts";
 import { webApi } from "@pupa/contract/web-api.ts";
 import {
@@ -102,7 +106,7 @@ export async function uploadArtifactDirect(
 	summary?: string,
 	signal?: AbortSignal,
 ): Promise<UploadResult<ReplyOf<typeof webApi.uploadArtifact>>> {
-	const traceId = newId.trace();
+	const traceId = newTraceId();
 	const epoch = getDiagnosticAccountEpoch();
 	const mediaType = file.type || "application/octet-stream";
 	const trimmedSummary = summary?.trim();

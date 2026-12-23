@@ -57,8 +57,8 @@ export const updateMenuItem = ({
 			return {
 				id: updateMenuId,
 				label: t(
-					`正在下载更新 v${state.version}`,
-					`Downloading update v${state.version}`,
+					`正在下载更新 v${state.version}（${state.percent}%）`,
+					`Downloading update v${state.version} (${state.percent}%)`,
 				),
 				enabled: false,
 			};

@@ -420,7 +420,7 @@ test("an agent on the server gets and leaves files as its room, its message and 
 		// Without a pull it does not know what it would overwrite.
 		[
 			{ syncMode: "manual", message: { push: true } },
-			"has a new error, failed: agent",
+			"has a new error, succeeded",
 		],
 		[
 			{ syncMode: "auto", reply: { pushDesk: false } },

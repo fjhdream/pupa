@@ -321,6 +321,7 @@ node scripts/pack-desktop.ts --release --version v0.2.0
 ### 自动更新与本机目录
 
 - 打包后的 `Pupa.app` 在启动后和之后每 4 小时会在后台检查 GitHub Releases，默认仓库是 `fjhdream/pupa`，也可以在菜单栏 **Pupa** 里点 **检查更新…**。仓库为私有时，应用依次读取 `PUPA_GITHUB_TOKEN`、`GH_TOKEN`、`GITHUB_TOKEN` 或 `gh auth token --hostname github.com` 重试，不把令牌写进日志。
+- 检查和下载更新都走 macOS 的系统代理。下载时菜单显示百分比。连接断开，或者 30 秒没有收到数据，应用会重新连接，从断开的地方接着下。连续三次没有进展就停下来，已经下载的部分留在配置目录的 `updates/` 里，下次检查时继续，退出应用也不丢。
 - 下载更新包后，应用核对 `pupa-release.json` 里的 SHA-256、`Info.plist` 和 `codesign` 签名，再把新版本放进 `Pupa.app` 所在目录的隐藏暂存目录，不打断正在运行的 Agent。就绪后在 **Pupa** 菜单点 **重启以更新到 v…** 会退出、原子替换 `Pupa.app` 并重新打开。直接退出应用时只完成替换，不重新打开。在磁盘镜像、隔离目录或无写权限目录里运行时，应用不做原地替换。
 - 连接到服务时，机器令牌保存在 `~/Library/Application Support/Pupa/server-machines/<编码后的服务来源>/<用户 id>.json`，权限为 `0600`，其中目录名是服务来源做 `encodeURIComponent` 的结果，例如 `http%3A%2F%2F127.0.0.1%3A8787`。服务拒绝令牌时，应用会把文件标为已撤销，不再自动重连。点对话框或 **数据** 菜单里的 **重新连接这台电脑** 才会重新领取令牌并连上。
 - 这台电脑上使用远程工作桌的 Agent，工作区存放在 `~/Documents/Pupa/workspaces/` 下。应用的配置目录是 `~/Library/Application Support/Pupa/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`，服务地址记在 `~/Library/Application Support/Pupa/data-choice.json`。

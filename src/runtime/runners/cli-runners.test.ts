@@ -15,8 +15,10 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import type { RunStep } from "../../../packages/contract/src/events.ts";
 import { imageSentences } from "../../../packages/contract/src/images.ts";
 import {
+	CodexSandboxMode,
 	defaultClaudePermissions,
 	defaultCodexPermissions,
 	defaultCursorPermissions,
@@ -62,6 +64,7 @@ const scripted = (
 		args: readonly string[];
 		cwd: string;
 		input: string;
+		env: NodeJS.ProcessEnv | undefined;
 	};
 } => {
 	const captured = {
@@ -69,10 +72,12 @@ const scripted = (
 		args: [] as readonly string[],
 		cwd: "",
 		input: "",
+		env: undefined as NodeJS.ProcessEnv | undefined,
 	};
 	return {
 		seen: captured,
-		run: async ({ command, args, cwd, input, onLine }) => {
+		run: async ({ command, args, cwd, input, env, onLine }) => {
+			captured.env = env;
 			captured.command = command;
 			captured.args = args;
 			captured.cwd = cwd;
@@ -152,6 +157,97 @@ test("codex maps command progress and the final message, and stays inside the wo
 		codex.seen.args.includes("--dangerously-bypass-approvals-and-sandbox"),
 		false,
 	);
+});
+
+test("codex gets the owner tool in every sandbox mode, and its calls are not shown twice", async () => {
+	const call = {
+		id: "item_3",
+		type: "mcp_tool_call",
+		server: "pupa",
+		tool: "run_as_owner",
+		arguments: { command: "git push", reason: "Open the PR" },
+		error: null,
+	};
+	const lookup = { ...call, id: "item_4", server: "docs", tool: "search" };
+	const wrapper = { id: "item_2", type: "tool_call", tool: "exec" };
+	for (const sandbox of CodexSandboxMode.options) {
+		const steps: unknown[] = [];
+		const codex = scripted(
+			[
+				{ type: "item.started", item: wrapper },
+				{ type: "item.started", item: { ...call, status: "in_progress" } },
+				{ type: "item.completed", item: wrapper },
+				{ type: "item.completed", item: { ...call, status: "completed" } },
+				{ type: "item.completed", item: { ...lookup, status: "completed" } },
+				{
+					type: "item.completed",
+					item: { id: "item_5", type: "agent_message", text: "Pushed." },
+				},
+				{ type: "turn.completed" },
+			].map((line) => JSON.stringify(line)),
+		);
+		await createCodexRunner({ run: codex.run })(
+			{
+				...request("gpt-6-luna"),
+				permissions: { runner: "codex", askForApproval: "never", sandbox },
+				ownerTool: { url: "http://127.0.0.1:4100/secret" },
+			},
+			(step) => steps.push(step),
+		);
+		const exec = codex.seen.args.indexOf("exec");
+		assert.deepEqual(codex.seen.args.slice(2, exec), [
+			"-c",
+			'mcp_servers.pupa.url="http://127.0.0.1:4100/"',
+			"-c",
+			'mcp_servers.pupa.bearer_token_env_var="PUPA_OWNER_TOOL_TOKEN"',
+			"-c",
+			"mcp_servers.pupa.tool_timeout_sec=3600",
+			"-c",
+			'mcp_servers.pupa.default_tools_approval_mode="approve"',
+			"-c",
+			'mcp_servers.pupa.omit_tools_from=["code_mode","deferred"]',
+			"-c",
+			'approval_policy="never"',
+			"-c",
+			"features.apps=false",
+		]);
+		assert.equal(codex.seen.args.join(" ").includes("secret"), false);
+		assert.equal(codex.seen.env?.PUPA_OWNER_TOOL_TOKEN, "secret");
+		assert.equal(
+			codex.seen.args[codex.seen.args.indexOf("--sandbox") + 1],
+			sandbox,
+		);
+		assert.deepEqual(steps, [
+			{
+				kind: "tool",
+				callId: "item_4",
+				tool: "search",
+				summary: "docs/search",
+			},
+			{ kind: "tool-result", callId: "item_4", ok: true },
+			{ kind: "note", text: "Pushed." },
+		]);
+	}
+});
+
+test("codex keeps the reply when its connection drops and recovers", async () => {
+	const codex = scripted([
+		JSON.stringify({
+			type: "error",
+			message:
+				"Reconnecting... 2/5 (stream disconnected before completion: Connection reset by peer (os error 54))",
+		}),
+		JSON.stringify({
+			type: "item.completed",
+			item: { id: "msg-1", type: "agent_message", text: "The PR is open." },
+		}),
+		JSON.stringify({ type: "turn.completed" }),
+	]);
+	const reply = await createCodexRunner({ run: codex.run })(
+		request("gpt-6-luna"),
+		() => {},
+	);
+	assert.deepEqual(reply, { reply: "The PR is open." });
 });
 
 test("a codex turn failure becomes the run's error", async () => {
@@ -662,6 +758,78 @@ test("claude maps tool progress and the reply from the CLI on PATH", async () =>
 		assert.ok(
 			settings.sandbox.filesystem.denyRead.includes(dirname(append ?? "")),
 		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("claude reaches the owner tool through a private file and leaves its steps to the machine program", async () => {
+	const root = workspace();
+	const url = "http://127.0.0.1:4871/mcp/secret-token";
+	function use(id: string, name: string, input: unknown) {
+		return JSON.stringify({
+			type: "assistant",
+			message: { content: [{ type: "tool_use", id, name, input }] },
+		});
+	}
+	function used(id: string) {
+		return JSON.stringify({
+			type: "user",
+			message: { content: [{ type: "tool_result", tool_use_id: id }] },
+		});
+	}
+	const claude = scripted([
+		use("toolu_01", "Bash", { command: "git push" }),
+		used("toolu_01"),
+		use("toolu_02", "mcp__pupa__run_as_owner", { command: "git push" }),
+		used("toolu_02"),
+		finished,
+	]);
+	const plain = scripted([finished]);
+	const steps: unknown[] = [];
+	let config: unknown;
+	let configFile = "";
+	const run: CommandRun = async (options) => {
+		configFile = options.args[options.args.indexOf("--mcp-config") + 1] ?? "";
+		config = JSON.parse(readFileSync(configFile, "utf8"));
+		const settings = JSON.parse(
+			readFileSync(
+				options.args[options.args.indexOf("--settings") + 1] ?? "",
+				"utf8",
+			),
+		);
+		assert.ok(
+			settings.sandbox.filesystem.denyRead.includes(dirname(configFile)),
+		);
+		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+		return claude.run(options);
+	};
+	const task = { ...request("claude-haiku-5-5"), workspace: ws(root) };
+	try {
+		await createClaudeCodeRunner(isolation, { run: plain.run })(task, () => {});
+		await createClaudeCodeRunner(isolation, { run })(
+			{ ...task, ownerTool: { url } },
+			(step) => steps.push(step),
+		);
+		assert.deepEqual(config, {
+			mcpServers: { pupa: { type: "http", url, timeout: 3_600_000 } },
+		});
+		assert.equal(existsSync(configFile), false);
+		assert.equal(
+			claude.seen.args.some((arg) => arg.includes("secret-token")),
+			false,
+		);
+		assert.deepEqual(withoutFiles(claude.seen.args), [
+			...withoutFiles(plain.seen.args),
+			"--mcp-config",
+			configFile,
+			"--allowedTools",
+			"mcp__pupa__run_as_owner",
+		]);
+		assert.deepEqual(steps, [
+			{ kind: "tool", callId: "toolu_01", tool: "Bash", summary: "git push" },
+			{ kind: "tool-result", callId: "toolu_01", ok: true },
+		]);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -1803,6 +1971,217 @@ test("codex rejects non-image attachments defensively", async () => {
 		},
 	);
 	assert.equal(ran, false);
+});
+
+interface GrokAcpCall {
+	readonly args: readonly string[];
+	readonly env?: NodeJS.ProcessEnv;
+	readonly sent: Array<Record<string, unknown>>;
+}
+
+// Grok's side of one ACP run: it sends these messages while the prompt is
+// open, then replies "Done.".
+function grokAcp(duringPrompt: ReadonlyArray<Record<string, unknown>>) {
+	const calls: GrokAcpCall[] = [];
+	const acpSpawn: AcpSpawn = ({ args, env }) => {
+		const sent: Array<Record<string, unknown>> = [];
+		calls.push({ args, env, sent });
+		let deliver: ((message: unknown) => void) | undefined;
+		return {
+			send: (message) => {
+				sent.push(message);
+				queueMicrotask(() => {
+					if (message.method === "session/prompt") {
+						for (const step of duringPrompt) {
+							deliver?.(step);
+						}
+						deliver?.({
+							method: "session/update",
+							params: {
+								update: {
+									sessionUpdate: "agent_message_chunk",
+									content: { type: "text", text: "Done." },
+								},
+							},
+						});
+					}
+					if (message.method !== undefined) {
+						deliver?.({ id: message.id, result: { sessionId: "grok-1" } });
+					}
+				});
+			},
+			onMessage: (handler) => {
+				deliver = handler;
+			},
+			onExit: () => {},
+			close: () => {},
+		};
+	};
+	return { acpSpawn, calls };
+}
+
+const ownerToolUrl = "http://127.0.0.1:4100/mcp/run-1";
+
+test("grok gets the owner tool as an ACP server, in the same sandbox and trusted folder", async () => {
+	const grok = grokAcp([]);
+	const reply = await createCursorRunner({ acpSpawn: grok.acpSpawn })(
+		{ ...request("grok-4.7"), ownerTool: { url: ownerToolUrl } },
+		() => {},
+	);
+	assert.deepEqual(reply, { reply: "Done." });
+	const [call] = grok.calls;
+	assert.deepEqual(call?.args, [
+		"--trust",
+		"agent",
+		"--no-leader",
+		"--model",
+		"grok-4.7",
+		"stdio",
+	]);
+	assert.equal(call?.env?.GROK_SANDBOX, "workspace");
+	const session = call?.sent.find((m) => m.method === "session/new");
+	assert.deepEqual(
+		(session?.params as { mcpServers?: unknown } | undefined)?.mcpServers,
+		[{ type: "http", name: "pupa", url: ownerToolUrl, headers: [] }],
+	);
+});
+
+test("grok reaches the owner tool directly when the user has a proxy", async () => {
+	async function proxyBypass(env: NodeJS.ProcessEnv) {
+		const grok = grokAcp([]);
+		await createCursorRunner({ acpSpawn: grok.acpSpawn, env })(
+			{ ...request("grok-4.7"), ownerTool: { url: ownerToolUrl } },
+			() => {},
+		);
+		const child = grok.calls[0]?.env;
+		return [child?.NO_PROXY, child?.no_proxy];
+	}
+	assert.deepEqual(await proxyBypass({}), ["127.0.0.1", undefined]);
+	assert.deepEqual(await proxyBypass({ NO_PROXY: "corp.example" }), [
+		"corp.example,127.0.0.1",
+		undefined,
+	]);
+	assert.deepEqual(await proxyBypass({ no_proxy: "corp.example" }), [
+		undefined,
+		"corp.example,127.0.0.1",
+	]);
+});
+
+test("grok may call the owner tool unasked, and nothing else", async () => {
+	const inputs = [
+		{ variant: "UseTool", tool_name: "pupa__run_as_owner", tool_input: {} },
+		{ variant: "UseTool", tool_name: "pupa__other", tool_input: {} },
+		{ variant: "UseTool", tool_name: "other__run_as_owner", tool_input: {} },
+		{ variant: "Bash", command: "pupa__run_as_owner" },
+		{ variant: "Bash", tool_name: "pupa__run_as_owner", command: "id" },
+	];
+	const grok = grokAcp(
+		inputs.map((rawInput, index) => ({
+			id: `ask-${index}`,
+			method: "session/request_permission",
+			params: {
+				toolCall: { toolCallId: `call-${index}`, rawInput },
+				options: [
+					{ optionId: "always-allow", kind: "allow_always" },
+					{ optionId: "allow-once", kind: "allow_once" },
+					{ optionId: "reject-once", kind: "reject_once" },
+				],
+			},
+		})),
+	);
+	await createCursorRunner({ acpSpawn: grok.acpSpawn })(
+		{ ...request("grok-4.7"), ownerTool: { url: ownerToolUrl } },
+		() => {},
+	);
+	const answers = grok.calls[0]?.sent.flatMap((message) =>
+		message.method === undefined
+			? [(message.result as { outcome: { optionId: string } }).outcome.optionId]
+			: [],
+	);
+	assert.deepEqual(answers, [
+		"allow-once",
+		"reject-once",
+		"reject-once",
+		"reject-once",
+		"reject-once",
+	]);
+});
+
+test("a grok run with the owner tool shows the same steps as one without, minus grok's own steps for the tool", async () => {
+	function call(
+		toolCallId: string,
+		title: string,
+		rawInput: unknown,
+		rawOutput: unknown = {},
+	) {
+		const updates = [
+			{ sessionUpdate: "tool_call", toolCallId, title, rawInput },
+			{
+				sessionUpdate: "tool_call_update",
+				toolCallId,
+				status: "completed",
+				rawOutput,
+			},
+		];
+		return updates.map((update) => ({
+			method: "session/update",
+			params: { update },
+		}));
+	}
+	const grok = grokAcp([
+		...call("look-up", "search_tool", { query: "pupa run_as_owner", limit: 5 }),
+		...call("ask", "use_tool", {
+			tool_input: { command: "git push origin docs", reason: "Publish it." },
+			tool_name: "pupa__run_as_owner",
+		}),
+		...call("other", "use_tool", {
+			tool_name: "docs__search",
+			tool_input: {},
+		}),
+		...call("read", "read_file", { target_file: "README.md" }),
+		...call(
+			"commit",
+			"run_terminal_command",
+			{ command: "git commit -m docs", description: "Commit" },
+			{ type: "Bash", exit_code: 0 },
+		),
+		...call(
+			"push",
+			"run_terminal_command",
+			{ command: "git push origin docs", description: "Push" },
+			{ type: "Bash", exit_code: 128 },
+		),
+	]);
+	const steps: RunStep[] = [];
+	await createCursorRunner({ acpSpawn: grok.acpSpawn })(
+		{ ...request("grok-4.7"), ownerTool: { url: ownerToolUrl } },
+		(step) => steps.push(step),
+	);
+	assert.deepEqual(steps, [
+		{
+			kind: "tool",
+			callId: "other",
+			tool: "use_tool",
+			summary: '{"tool_name":"docs__search","tool_input":{}}',
+		},
+		{ kind: "tool-result", callId: "other", ok: true },
+		{ kind: "tool", callId: "read", tool: "Read", summary: "README.md" },
+		{ kind: "tool-result", callId: "read", ok: true },
+		{
+			kind: "tool",
+			callId: "commit",
+			tool: "Shell",
+			summary: "git commit -m docs",
+		},
+		{ kind: "tool-result", callId: "commit", ok: true },
+		{
+			kind: "tool",
+			callId: "push",
+			tool: "Shell",
+			summary: "git push origin docs",
+		},
+		{ kind: "tool-result", callId: "push", ok: false },
+	]);
 });
 
 test("grok routes PDF and text attachments through ACP with GROK_SANDBOX=workspace or unset when disabled", async () => {

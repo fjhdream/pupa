@@ -45,9 +45,6 @@ test("adding an agent configures that program's own flags", async ({
 	await expect(
 		permissions.getByRole("button", { name: /权限模式/ }),
 	).toContainText("auto");
-	await expect(
-		permissions.getByRole("button", { name: /权限询问/ }),
-	).toContainText("none");
 	await expect(permissions.getByRole("radio")).toHaveCount(0);
 	await dialog.screenshot({
 		path: "e2e/screenshots/permissions-collapsed.png",
@@ -74,24 +71,9 @@ test("adding an agent configures that program's own flags", async ({
 	await expect(
 		permissions.getByRole("radio", { name: /^plan$/ }),
 	).toBeVisible();
-	await expect(permissions.getByRole("radio", { name: /^none/ })).toHaveCount(
-		0,
-	);
 	await dialog.screenshot({
 		path: "e2e/screenshots/permissions-one-row.png",
 	});
-
-	await permissions.getByRole("button", { name: /权限询问/ }).click();
-	await permissions.getByRole("radio", { name: /^host/ }).check();
-	await expect(dialog).toContainText("暂不可用");
-	await expect(dialog).toContainText("房间暂不支持审批");
-	await expect(
-		dialog.getByRole("button", { name: "添加 Agent" }),
-	).toBeDisabled();
-	await dialog.screenshot({
-		path: "e2e/screenshots/permissions-new-capability.png",
-	});
-	await permissions.getByRole("radio", { name: /^none/ }).check();
 
 	await permissions.getByRole("radio", { name: /bypassPermissions/ }).check();
 	await expect(dialog).toContainText("这是高风险选项");
@@ -135,8 +117,11 @@ test("adding an agent configures that program's own flags", async ({
 	await page.keyboard.press("Tab");
 	await expect(risk).toBeFocused();
 	await expect(risk).not.toBeChecked();
+	const asksInRoom = permissions.getByText("Agent 会在房间里问");
+	await expect(asksInRoom).toHaveCount(0);
 	await dialog.getByRole("radio", { name: "权限测试电脑" }).check();
 	await expect(dialog.getByText(/整个 Pupa 数据库/)).toHaveCount(0);
+	await expect(asksInRoom).toBeVisible();
 	await risk.check();
 	await settings.click();
 	await dialog.getByRole("radio", { name: "服务器", exact: true }).check();
@@ -161,9 +146,6 @@ test("adding an agent configures that program's own flags", async ({
 	await expect(
 		permissions.getByRole("button", { name: /权限模式/ }),
 	).toHaveCount(0);
-	await expect(
-		permissions.getByRole("button", { name: /何时要求批准/ }),
-	).toContainText("never");
 	await expect(
 		permissions.getByRole("button", { name: /沙箱范围/ }),
 	).toContainText("workspace-write");
