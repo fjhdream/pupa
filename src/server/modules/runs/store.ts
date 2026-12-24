@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
 	DeliveryId,
-	MachineConnectionId,
 	MachineId,
 	MemberId,
 	RunId,
@@ -28,7 +27,6 @@ export type RunsStore = WorkspacesStore &
 		| "claimServerRun"
 		| "clearMachineGrace"
 		| "completeOutbox"
-		| "connectMachineSession"
 		| "disconnectMachineSession"
 		| "durableRun"
 		| "durableRunsOfMachine"
@@ -48,7 +46,6 @@ export type RunsStore = WorkspacesStore &
 		| "noteMachineGrace"
 		| "peekClaimableMachineRuns"
 		| "recordDurableRunSteps"
-		| "recordMachinePrograms"
 		| "releaseDroppedMachineRun"
 		| "renewDurableRunLease"
 		| "requestDurableRunCancel"
@@ -120,9 +117,7 @@ export const runsStoreOver = ({
 	| "machineState"
 	| "machineByToken"
 	| "revokeMachine"
-	| "connectMachineSession"
 	| "disconnectMachineSession"
-	| "recordMachinePrograms"
 	| "heartbeatMachine"
 	| "requestMachineReconnect"
 	| "takeMachineReconnect"
@@ -947,33 +942,6 @@ export const runsStoreOver = ({
 			WHERE id = $2 AND owner_id = $3 AND revoked_at IS NULL`,
 			[at, id, ownerId],
 		),
-	connectMachineSession: async ({ id, connectionId, contractVersion, at }) =>
-		transaction("machines", async () => {
-			const existing = await one(
-				"SELECT connection_id FROM machines WHERE id = $1 AND revoked_at IS NULL FOR UPDATE",
-				[id],
-				(row) => z.object({ connection_id: z.string().nullable() }).parse(row),
-			);
-			if (existing === undefined) {
-				return { previousConnectionId: null };
-			}
-			await query(
-				`UPDATE machines
-				SET connection_id = $2,
-					contract_version = $3,
-					programs_json = NULL,
-					last_seen_at = $4
-				WHERE id = $1`,
-				[id, connectionId, contractVersion, at],
-			);
-			const previous = existing.connection_id;
-			return {
-				previousConnectionId:
-					previous === null || previous === connectionId
-						? null
-						: (MachineConnectionId.safeParse(previous).data ?? null),
-			};
-		}),
 	disconnectMachineSession: ({
 		id,
 		connectionId,
@@ -1007,13 +975,6 @@ export const runsStoreOver = ({
 			);
 			return { graceUntil };
 		}),
-	recordMachinePrograms: ({ id, connectionId, programs, at }) =>
-		changed(
-			`UPDATE machines
-			SET programs_json = $3, last_seen_at = $4
-			WHERE id = $1 AND connection_id = $2 AND revoked_at IS NULL`,
-			[id, connectionId, JSON.stringify(programs), at],
-		),
 	heartbeatMachine: ({
 		id,
 		connectionId,

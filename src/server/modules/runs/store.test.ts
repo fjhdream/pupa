@@ -249,7 +249,8 @@ async function openMachine(t: TestContext) {
 	}
 	async function connect(id: MachineId) {
 		const connectionId = newId.machineConnection();
-		await store.connectMachineSession({
+		await store.heartbeatMachine({
+			register: true,
 			id,
 			connectionId,
 			contractVersion: String(contractVersion.machine),
@@ -528,6 +529,6 @@ test("of two sessions that connect at once, the later one replaces the earlier",
 		t,
 		({ store, mine }) => connectMachine(store, mine, last),
 	);
-	assert.deepEqual(answer, { previousConnectionId: newcomer });
+	assert.equal(answer?.previousConnectionId, newcomer);
 	assert.equal(connected, last);
 });

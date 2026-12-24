@@ -11,10 +11,8 @@ import type { MessageImage } from "../../../../packages/contract/src/images.ts";
 import type { MachineJob } from "../../../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import type { Thinking } from "../../../../packages/contract/src/thinking.ts";
-import { version } from "../../../../packages/contract/src/version.ts";
 import { MountName } from "../../../../packages/contract/src/workspaces.ts";
 import {
-	createLegacyStreamSpy,
 	type Gateway,
 	gateScope,
 	interrupted,
@@ -26,7 +24,6 @@ import {
 	running,
 	type Scene,
 	type Staged,
-	streamContract,
 } from "../../gateway-testing.ts";
 import { at } from "../../run-queue-testing.ts";
 
@@ -431,18 +428,9 @@ test("a run says it has seen what its machine was told last", async (t) => {
 			seen: -5,
 			machineGrace: 5,
 			connected: "second",
-			contract: streamContract,
 			dispatched: false,
 			rerun: true,
 		});
-		const { connection, events } = createLegacyStreamSpy();
-		await coordinator.connectLegacyStream(
-			machineId,
-			machineName,
-			sessions.second,
-			connection,
-			version(streamContract),
-		);
 		await rooms.withRoom(deliveryId, async (room) => {
 			const author = room.state().members.find(({ kind }) => kind === "human");
 			assert.ok(author);
@@ -451,21 +439,22 @@ test("a run says it has seen what its machine was told last", async (t) => {
 			]);
 		});
 		const claim = once(() =>
-			coordinator.claimLegacyHeld(machineId, sessions.second, [
-				{ runId, phase: "alive" },
-			]),
+			coordinator.heartbeatMachine(machineId, {
+				connectionId: sessions.second,
+				runs: [{ runId, epoch: 1, phase: "alive" }],
+			}),
 		);
-		await gateScope.run(
+		const pulled = await gateScope.run(
 			isClaimLate ? { afterStore: { claimMachineRuns: claim } } : {},
 			() =>
-				coordinator.reportLegacyPrograms(
-					machineId,
-					sessions.second,
-					readyReport(),
-				),
+				coordinator.pullMachineJobs(machineId, machineName, {
+					connectionId: sessions.second,
+					freeSlots: 1,
+					waitMs: 0,
+				}),
 		);
 		await quiet();
-		const job = events.find((event) => event.kind === "job")?.job;
+		const job = pulled?.jobs[0];
 		const run = await store.durableRun(runId);
 		const isTold = `${job?.systemPrompt}${job?.prompt}`.includes(goal);
 		if (!isClaimLate) {

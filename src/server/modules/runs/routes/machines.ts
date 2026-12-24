@@ -10,23 +10,17 @@ import {
 	type MachineCommandAnswer,
 	MachineCommandRequest,
 	MachineHeartbeatRequest,
-	type MachineHeldClaim,
-	MachineHeldReport,
-	MachineProgramsReport,
+	type MachineProgramsReport,
 	MachinePullRequest,
 	MachineResultRequest,
 	MachineStepsRequest,
 	machineApi,
-	machineConnectionHeader,
 } from "../../../../../packages/contract/src/machine-api.ts";
 import {
 	offlinePrograms,
 	programsFromReport,
 } from "../../../../../packages/contract/src/programs.ts";
-import {
-	contractHeader,
-	versionOf,
-} from "../../../../../packages/contract/src/version.ts";
+import { contractHeader } from "../../../../../packages/contract/src/version.ts";
 import {
 	type CreatedMachine,
 	CreateMachineRequest,
@@ -40,7 +34,6 @@ import {
 	mount,
 	notFound,
 	parseBody,
-	streamFrames,
 	unauthenticated,
 	withBody,
 } from "../../../http.ts";
@@ -74,7 +67,6 @@ export const machineRoutes = (
 		sessions,
 		coordinator,
 		objectStore,
-		heartbeatMs,
 		log,
 		closing,
 		dataDir,
@@ -83,7 +75,6 @@ export const machineRoutes = (
 		sessions: Sessions;
 		coordinator: DurableRunCoordinator;
 		objectStore: ObjectStore;
-		heartbeatMs: number;
 		log: Logger;
 		closing: AbortSignal;
 		dataDir: string;
@@ -234,89 +225,6 @@ export const machineRoutes = (
 
 	mount(
 		app,
-		machineApi.jobs,
-		authenticated(async (c, machine, tokenHash) => {
-			log.info("machine.connected", { machineId: machine.id });
-			const connectionId = newId.machineConnection();
-			c.header(machineConnectionHeader, connectionId);
-			return streamFrames(
-				c,
-				{
-					closing,
-					heartbeatMs,
-					alive: async () => {
-						const current = await store.machineByToken(tokenHash);
-						if (current === undefined) return false;
-						await coordinator.touchLegacyStream(current.id, connectionId);
-						return true;
-					},
-				},
-				async ({ push, end, abort }) => {
-					const disconnect = await coordinator.connectLegacyStream(
-						machine.id,
-						machine.name,
-						connectionId,
-						{
-							send: (event) => push({ data: JSON.stringify(event) }),
-							close: end,
-							abort,
-						},
-						versionOf(c.req.header(contractHeader)),
-					);
-					return {
-						replay: [],
-						detach: async () => {
-							await disconnect();
-							log.info("machine.disconnected", { machineId: machine.id });
-						},
-					};
-				},
-			);
-		}),
-	);
-
-	mount(
-		app,
-		machineApi.held,
-		authenticated(async (c, machine) => {
-			const body = await parseBody(c, MachineHeldReport);
-			if (!body.ok) return body.response;
-			const accepted = await coordinator.claimLegacyHeld(
-				machine.id,
-				body.value.connectionId,
-				body.value.runs,
-			);
-			if (accepted === undefined) return notFound(c);
-			return c.json({ runIds: accepted } satisfies MachineHeldClaim);
-		}),
-	);
-
-	mount(
-		app,
-		machineApi.programs,
-		authenticated(async (c, machine) => {
-			const body = await parseBody(c, MachineProgramsReport);
-			if (!body.ok) return body.response;
-			if (
-				!(await coordinator.reportLegacyPrograms(
-					machine.id,
-					body.value.connectionId,
-					body.value.programs,
-				))
-			) {
-				return notFound(c);
-			}
-			logPrograms(
-				machine.id,
-				body.value.programs,
-				c.req.header(contractHeader),
-			);
-			return c.body(null, 204);
-		}),
-	);
-
-	mount(
-		app,
 		machineApi.steps,
 		authenticated(async (c, machine) => {
 			const runId = RunId.safeParse(c.req.param("runId"));
@@ -327,7 +235,6 @@ export const machineRoutes = (
 				machine.id,
 				runId.data,
 				body.value,
-				versionOf(c.req.header(contractHeader)),
 			))
 				? c.body(null, 204)
 				: fenced(c, 404, "steps_fenced");
@@ -346,7 +253,6 @@ export const machineRoutes = (
 				machine.id,
 				runId.data,
 				body.value,
-				versionOf(c.req.header(contractHeader)),
 			))
 				? c.body(null, 204)
 				: fenced(c, 404, "result_fenced");

@@ -72,7 +72,10 @@ test("rejects a foreign origin", () => {
 });
 
 test("leaves the origin of machine routes alone but still checks their host", () => {
-	for (const path of ["/api/machine/jobs", "/api/machine/jobs/run_x/steps"]) {
+	for (const path of [
+		"/api/machine/jobs/pull",
+		"/api/machine/jobs/run_x/steps",
+	]) {
 		assert.equal(codeOf({ path, origin: "https://evil.example" }), null);
 		assert.equal(
 			codeOf({ path, host: "evil.example", origin: "https://evil.example" }),
@@ -138,7 +141,7 @@ test("requires a JSON content type on API writes", () => {
 });
 
 test("refuses HEAD on the API, which would open a stream nobody reads", () => {
-	for (const path of ["/api/deliveries/x/events", "/api/machine/jobs"]) {
+	for (const path of ["/api/deliveries/x/events", "/api/machine/jobs/pull"]) {
 		const head = { method: "HEAD", path, contentType: "application/json" };
 		assert.equal(localGuard(request(head))?.status, 405);
 	}

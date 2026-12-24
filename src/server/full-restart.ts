@@ -145,7 +145,6 @@ export const dispatchMachineJobs = async <
 	graceMs,
 	inFlightClaims,
 	signal,
-	legacyDelivery,
 	settleAborted,
 	settleFailureOrAbort,
 	wakePulls,
@@ -161,10 +160,6 @@ export const dispatchMachineJobs = async <
 	graceMs: number;
 	inFlightClaims: Map<RunId, number>;
 	signal?: AbortSignal;
-	legacyDelivery?: {
-		isCancelled: (runId: RunId) => boolean;
-		deliverJob: (job: Job) => void;
-	};
 	settleAborted: (run: DurableRunRecord) => Promise<unknown>;
 	settleFailureOrAbort: (
 		run: DurableRunRecord,
@@ -198,9 +193,6 @@ export const dispatchMachineJobs = async <
 		(await rooms.withRoom(item.claimed.deliveryId as DeliveryId, (room) =>
 			room.transaction(async () => {
 				if (signal?.aborted) return "aborted" as const;
-				if (legacyDelivery?.isCancelled(item.claimed.id)) {
-					return "cancelled" as const;
-				}
 				const existing = room.state().runs.get(item.claimed.id);
 				if (existing === undefined || existing.status.kind === "finished") {
 					return "finished" as const;
@@ -253,18 +245,9 @@ export const dispatchMachineJobs = async <
 		for (const item of prepared) await release(item, now());
 		return [];
 	}
-	const toDispatch: PreparedMachineJob<Job>[] = [];
-	for (const item of prepared) {
-		if (legacyDelivery?.isCancelled(item.claimed.id)) {
-			await release(item, now());
-		} else {
-			toDispatch.push(item);
-		}
-	}
-	if (toDispatch.length === 0) return [];
 	const dispatchMs = now();
 	const dispatchedIds = await store.markMachineRunsDispatched({
-		runs: toDispatch.map((item) => ({
+		runs: prepared.map((item) => ({
 			runId: item.claimed.id,
 			epoch: item.claimed.leaseEpoch,
 			restarting: item.restarting,
@@ -274,7 +257,7 @@ export const dispatchMachineJobs = async <
 		leaseExpiresAt: new Date(dispatchMs + ttlMs).toISOString(),
 	});
 	const accepted: PreparedMachineJob<Job>[] = [];
-	for (const item of toDispatch) {
+	for (const item of prepared) {
 		if (dispatchedIds.has(item.claimed.id)) {
 			accepted.push(item);
 			continue;
@@ -313,21 +296,19 @@ export const dispatchMachineJobs = async <
 	const jobs: Job[] = [];
 	for (const item of accepted) {
 		if (!item.restarting) {
-			if (signal?.aborted || legacyDelivery?.isCancelled(item.claimed.id)) {
+			if (signal?.aborted) {
 				await release(item, now());
 				continue;
 			}
-			legacyDelivery?.deliverJob(item.job);
 			jobs.push(item.job);
 			continue;
 		}
 		const outcome = await noteDispatchedRestart(item);
 		if (outcome === "noted") {
-			if (signal?.aborted || legacyDelivery?.isCancelled(item.claimed.id)) {
+			if (signal?.aborted) {
 				await release(item, now());
 				continue;
 			}
-			legacyDelivery?.deliverJob(item.job);
 			jobs.push(item.job);
 		} else if (
 			outcome === "aborted" ||

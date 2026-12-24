@@ -123,11 +123,11 @@ const maxModuleBytes = 160 * 1024;
 const longFiles: Record<string, number> = {
 	"src/server/modules/rooms/decisions.test.ts": 1654,
 	"src/server/modules/rooms/decisions.ts": 852,
-	"src/server/distributed-regressions.test.ts": 5440,
+	"src/server/distributed-regressions.test.ts": 4865,
 	"src/server/distributed.test.ts": 872,
-	"src/server/modules/runs/durable-runs-formal-fixes.test.ts": 1333,
-	"src/server/modules/runs/store.ts": 1179,
-	"src/server/modules/runs/durable-runs.ts": 3983,
+	"src/server/modules/runs/durable-runs-formal-fixes.test.ts": 894,
+	"src/server/modules/runs/store.ts": 1049,
+	"src/server/modules/runs/durable-runs.ts": 3317,
 	"src/server/modules/runs/machines.test.ts": 1089,
 	"src/server/membership.test.ts": 948,
 	"src/server/modules/images/object-store.ts": 1028,
@@ -137,12 +137,12 @@ const longFiles: Record<string, number> = {
 	"src/server/modules/runs/run-scheduler.test.ts": 826,
 	"src/server/modules/workspaces/server-workspace.ts": 943,
 	"src/server/store.test.ts": 2244,
-	"src/server/store.ts": 855,
+	"src/server/store.ts": 841,
 	"src/server/modules/workspaces/workspaces.test.ts": 2395,
 };
 
 const largeModules: Record<string, number> = {
-	"src/server/modules/runs": 213708,
+	"src/server/modules/runs": 192882,
 };
 
 const importDeclaration =

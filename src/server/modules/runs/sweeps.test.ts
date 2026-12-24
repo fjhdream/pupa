@@ -12,7 +12,6 @@ import {
 	running,
 	type Scene,
 	type Staged,
-	streamContract,
 	whereabouts,
 } from "../../gateway-testing.ts";
 import { at } from "../../run-queue-testing.ts";
@@ -37,7 +36,6 @@ const queued: Partial<Scene> = {
 	dispatched: false,
 };
 const away: Partial<Scene> = { connected: "none" };
-const stream: Partial<Scene> = { contract: streamContract };
 
 function waits(since: number, until: number) {
 	return {
@@ -83,18 +81,6 @@ const leases: Row[] = [
 		{ answer: "revoked", run: leaseEnded, ...revoked },
 	],
 	[{ cancelled: true }, { answer: "connected", run: leaseEnded, ...cancelled }],
-	[
-		{ ...stream, seen: -74 },
-		{ answer: "connected", run: { leaseExpiresAt: 75 } },
-	],
-	[
-		{ ...stream, seen: -75 },
-		{ answer: "gone until -65", run: leaseEnded, ...lost },
-	],
-	[
-		{ ...stream, connected: "second", dispatched: false },
-		{ answer: "connected", ...waits(-1, 9) },
-	],
 	[{ host: "server", lease: 1 }, { answer: "connected" }],
 	[
 		{ host: "server" },

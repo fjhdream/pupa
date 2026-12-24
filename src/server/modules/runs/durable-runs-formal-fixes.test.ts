@@ -14,16 +14,12 @@ import {
 } from "../../../../packages/contract/src/ids.ts";
 import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
-import {
-	contractVersion,
-	version,
-} from "../../../../packages/contract/src/version.ts";
+import { contractVersion } from "../../../../packages/contract/src/version.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { createLogger } from "../../../runtime/log.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
 import {
 	createGate,
-	createLegacyStreamSpy,
 	flushAsync,
 	gateScope,
 	type PauseGate,
@@ -42,7 +38,6 @@ import {
 
 const silentLog = createLogger(() => {});
 const pullContract = String(contractVersion.machine);
-const legacyContract = version("1.9.0");
 
 type Harness = {
 	rawStore: Store;
@@ -111,7 +106,6 @@ const createHarness = async (t: TestContext): Promise<Harness> => {
 			log: silentLog,
 			role: "control",
 			graceMs,
-			heartbeatMs: 25_000,
 			now: () => clock,
 		});
 		await coordinator.ready();
@@ -476,280 +470,6 @@ test("Bug 2 (NoDuplicateOrUnauthorizedDispatch): replaced conn1 cannot hijack co
 	);
 	assert.equal(runAfterPull?.status, "waiting");
 	assert.equal(runAfterPull?.reranPending, true);
-});
-
-test("Bug 3 (FencedZombieWrite): legacy SSE pre-rerun result paused before settleDurableRun cannot settle newer rerun or reranPending run", async (t) => {
-	await t.test(
-		"fences legacy pre-rerun result after conn2 pumps rerun at epoch=1",
-		async (st) => {
-			const h = await createHarness(st);
-			await h.adoptStartedRun();
-
-			const conn1 = newId.machineConnection();
-			const conn2 = newId.machineConnection();
-			const spy1 = createLegacyStreamSpy();
-			const spy2 = createLegacyStreamSpy();
-
-			const disconnect1 = await h.coordinator.connectLegacyStream(
-				h.machineId,
-				h.machineName,
-				conn1,
-				spy1.connection,
-				legacyContract,
-			);
-			const claimed = await h.coordinator.claimLegacyHeld(h.machineId, conn1, [
-				{ runId: h.runId, phase: "alive" },
-			]);
-			assert.deepEqual(claimed, [h.runId]);
-			await disconnect1();
-
-			const pauseBeforeSettle = h.trackGate(createGate());
-			const staleFinish = h.trackBg(
-				gateScope.run({ beforeWithRoom: pauseBeforeSettle.hook }, () =>
-					h.coordinator.finishMachineRun(
-						h.machineId,
-						h.runId,
-						{ kind: "replied", reply: "stale pre-rerun reply from conn1" },
-						legacyContract,
-					),
-				),
-			);
-			await pauseBeforeSettle.reached;
-
-			await h.coordinator.connectLegacyStream(
-				h.machineId,
-				h.machineName,
-				conn2,
-				spy2.connection,
-				legacyContract,
-			);
-			const reported = await h.coordinator.reportLegacyPrograms(
-				h.machineId,
-				conn2,
-				readyReport(),
-			);
-			assert.equal(reported, true);
-			const rerunJob = await spy2.nextJob;
-			assert.equal(rerunJob.runId, h.runId);
-			assert.equal(rerunJob.epoch, 1);
-
-			const beforeResume = await h.rawStore.durableRun(h.runId);
-			assert.equal(beforeResume?.status, "leased");
-			assert.equal(beforeResume?.leaseHolder, conn2);
-			assert.equal(beforeResume?.leaseEpoch, 1);
-
-			pauseBeforeSettle.release();
-			const staleAccepted = await staleFinish;
-			const afterResume = await h.rawStore.durableRun(h.runId);
-			const finishedEvents = (
-				await h.rawStore.eventsAfter(h.deliveryId, 0)
-			).filter((e) => e.kind === "run.finished" && e.runId === h.runId);
-
-			assert.equal(
-				staleAccepted,
-				false,
-				"legacy pre-rerun result must be fenced after conn2 pumped rerun at epoch=1",
-			);
-			assert.equal(afterResume?.status, "leased");
-			assert.equal(afterResume?.leaseHolder, conn2);
-			assert.equal(afterResume?.leaseEpoch, 1);
-			assert.equal(finishedEvents.length, 0);
-		},
-	);
-
-	await t.test(
-		"fences legacy pre-rerun result while reranPending=true at epoch=0",
-		async (st) => {
-			const h = await createHarness(st);
-			await h.adoptStartedRun();
-
-			const conn1 = newId.machineConnection();
-			const conn2 = newId.machineConnection();
-			const spy1 = createLegacyStreamSpy();
-			const spy2 = createLegacyStreamSpy();
-
-			const disconnect1 = await h.coordinator.connectLegacyStream(
-				h.machineId,
-				h.machineName,
-				conn1,
-				spy1.connection,
-				legacyContract,
-			);
-			await h.coordinator.claimLegacyHeld(h.machineId, conn1, [
-				{ runId: h.runId, phase: "alive" },
-			]);
-			await disconnect1();
-
-			const pauseBeforeSettle = h.trackGate(createGate());
-			const staleFinish = h.trackBg(
-				gateScope.run({ beforeWithRoom: pauseBeforeSettle.hook }, () =>
-					h.coordinator.finishMachineRun(
-						h.machineId,
-						h.runId,
-						{
-							kind: "replied",
-							reply: "stale pre-rerun reply during reranPending",
-						},
-						legacyContract,
-					),
-				),
-			);
-			await pauseBeforeSettle.reached;
-
-			await h.coordinator.connectLegacyStream(
-				h.machineId,
-				h.machineName,
-				conn2,
-				spy2.connection,
-				legacyContract,
-			);
-			const blockPumpClaim = h.trackGate(createGate("persistent"));
-			const reported = await gateScope.run(
-				{ beforeStore: { claimMachineRuns: blockPumpClaim.hook } },
-				() =>
-					h.coordinator.reportLegacyPrograms(h.machineId, conn2, readyReport()),
-			);
-			assert.equal(reported, true);
-			await blockPumpClaim.reached;
-
-			const beforeResume = await h.rawStore.durableRun(h.runId);
-			assert.equal(beforeResume?.status, "waiting");
-			assert.equal(beforeResume?.leaseEpoch, 0);
-			assert.equal(beforeResume?.reranPending, true);
-
-			pauseBeforeSettle.release();
-			const staleAccepted = await staleFinish;
-			const afterResume = await h.rawStore.durableRun(h.runId);
-
-			assert.equal(
-				staleAccepted,
-				false,
-				"legacy pre-rerun result must be fenced while reranPending=true at epoch=0",
-			);
-			assert.equal(afterResume?.status, "waiting");
-			assert.equal(afterResume?.reranPending, true);
-
-			blockPumpClaim.release();
-			await flushAsync();
-		},
-	);
-});
-
-test("Bug 4 (NoDroppedLiveResult): legacy SSE result is accepted during adoption and reconnect handshakes before /held completes", async (t) => {
-	await t.test(
-		"accepts legacy /result for adopted run before claimLegacyHeld completes",
-		async (st) => {
-			const h = await createHarness(st);
-			await h.adoptStartedRun();
-
-			const adopted = await h.rawStore.durableRun(h.runId);
-			assert.equal(adopted?.status, "waiting");
-			assert.equal(adopted?.leaseHolder, "adopted");
-			assert.equal(adopted?.leaseEpoch, 0);
-
-			const conn1 = newId.machineConnection();
-			const spy1 = createLegacyStreamSpy();
-			await h.coordinator.connectLegacyStream(
-				h.machineId,
-				h.machineName,
-				conn1,
-				spy1.connection,
-				legacyContract,
-			);
-
-			const mState = await h.rawStore.machineState(h.machineId);
-			assert.equal(mState?.connectionId, conn1);
-			assert.equal(mState?.programs, null);
-
-			const accepted = await h.coordinator.finishMachineRun(
-				h.machineId,
-				h.runId,
-				{ kind: "replied", reply: "finished before legacy /held" },
-				legacyContract,
-			);
-			const finished = (await h.rawStore.eventsAfter(h.deliveryId, 0)).find(
-				(e) => e.kind === "run.finished" && e.runId === h.runId,
-			);
-
-			assert.equal(
-				accepted,
-				true,
-				"legacy result for adopted run must be accepted before claimLegacyHeld completes",
-			);
-			assert.equal(
-				finished?.kind === "run.finished" ? finished.outcome.kind : undefined,
-				"succeeded",
-			);
-		},
-	);
-
-	await t.test(
-		"accepts legacy /result during normal conn1 -> conn2 reconnect before /held and /programs",
-		async (st) => {
-			const h = await createHarness(st);
-			const conn1 = newId.machineConnection();
-			const conn2 = newId.machineConnection();
-			const spy1 = createLegacyStreamSpy();
-			const spy2 = createLegacyStreamSpy();
-
-			const disconnect1 = await h.coordinator.connectLegacyStream(
-				h.machineId,
-				h.machineName,
-				conn1,
-				spy1.connection,
-				legacyContract,
-			);
-			assert.equal(
-				await h.coordinator.reportLegacyPrograms(
-					h.machineId,
-					conn1,
-					readyReport(),
-				),
-				true,
-			);
-			await h.queueRun();
-
-			const firstJob = await spy1.nextJob;
-			assert.equal(firstJob.runId, h.runId);
-			assert.equal(firstJob.epoch, 1);
-
-			await disconnect1();
-			const afterDisc = await h.rawStore.durableRun(h.runId);
-			assert.equal(afterDisc?.status, "waiting");
-			assert.equal(afterDisc?.leaseHolder, conn1);
-
-			await h.coordinator.connectLegacyStream(
-				h.machineId,
-				h.machineName,
-				conn2,
-				spy2.connection,
-				legacyContract,
-			);
-			const reconnectingMachine = await h.rawStore.machineState(h.machineId);
-			assert.equal(reconnectingMachine?.connectionId, conn2);
-			assert.equal(reconnectingMachine?.programs, null);
-
-			const accepted = await h.coordinator.finishMachineRun(
-				h.machineId,
-				h.runId,
-				{ kind: "replied", reply: "finished during legacy conn2 handshake" },
-				legacyContract,
-			);
-			const finished = (await h.rawStore.eventsAfter(h.deliveryId, 0)).find(
-				(e) => e.kind === "run.finished" && e.runId === h.runId,
-			);
-
-			assert.equal(
-				accepted,
-				true,
-				"legacy result during conn1 -> conn2 reconnect handshake must be accepted before /held and /programs",
-			);
-			assert.equal(
-				finished?.kind === "run.finished" ? finished.outcome.kind : undefined,
-				"succeeded",
-			);
-		},
-	);
 });
 
 test("Bug 5A (TerminalAndCancelHonored): revokeMachine honors concurrently committed cancelRun as cancelled with zero recovery.failed events", async (t) => {

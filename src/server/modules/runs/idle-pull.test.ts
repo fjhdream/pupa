@@ -105,7 +105,6 @@ async function idleMachine(t: TestContext): Promise<IdleMachine> {
 		log,
 		role: "control",
 		graceMs: 10_000,
-		heartbeatMs: 25_000,
 		now: () => clock,
 	});
 	await coordinator.ready();
@@ -321,7 +320,7 @@ test("the idle check refuses another connection, a pending or stale sync, an ope
 test("the idle check minds open entries, and only this machine's open runs and syncs", async (t) => {
 	const world = await openWorld(t);
 	const { store, mine, theirs, connection, room } = world;
-	await store.recordMachinePrograms({
+	await store.heartbeatMachine({
 		id: mine,
 		connectionId: connection,
 		programs: readyReport(),

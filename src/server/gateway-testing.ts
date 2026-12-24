@@ -20,10 +20,6 @@ import {
 	type RunId,
 	type UserId,
 } from "../../packages/contract/src/ids.ts";
-import type {
-	MachineEvent,
-	MachineJob,
-} from "../../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
 import { contractVersion } from "../../packages/contract/src/version.ts";
@@ -174,40 +170,6 @@ function following<T extends object>(
 	});
 }
 
-export interface LegacyStreamSpy {
-	connection: Parameters<DurableRunCoordinator["connectLegacyStream"]>[3];
-	events: MachineEvent[];
-	nextJob: Promise<MachineJob>;
-	ends: Array<"closed" | "aborted">;
-}
-
-export function createLegacyStreamSpy(): LegacyStreamSpy {
-	const events: MachineEvent[] = [];
-	const ends: LegacyStreamSpy["ends"] = [];
-	const jobDeferred = Promise.withResolvers<MachineJob>();
-	let gotJob = false;
-	return {
-		events,
-		ends,
-		nextJob: jobDeferred.promise,
-		connection: {
-			send: (event) => {
-				events.push(event);
-				if (event.kind === "job" && !gotJob) {
-					gotJob = true;
-					jobDeferred.resolve(event.job);
-				}
-			},
-			close: () => {
-				ends.push("closed");
-			},
-			abort: () => {
-				ends.push("aborted");
-			},
-		},
-	};
-}
-
 // The first session claimed the run, unless its epoch is 0: then this database
 // only adopted it. Times are seconds from now.
 export interface Scene extends RunState {
@@ -224,7 +186,6 @@ export interface Scene extends RunState {
 export type Session = "first" | "second";
 
 export const pullContract = String(contractVersion.machine);
-export const streamContract = "1.9.0";
 
 export const running: Scene = {
 	host: "machine",
@@ -538,7 +499,8 @@ export async function openGateway(
 		connectionId: MachineConnectionId,
 		{ contract, reported }: Pick<Scene, "contract" | "reported">,
 	) {
-		await store.connectMachineSession({
+		await store.heartbeatMachine({
+			register: true,
 			id,
 			connectionId,
 			contractVersion: contract,
@@ -546,7 +508,7 @@ export async function openGateway(
 		});
 		if (!reported) return;
 		const programs = readyReport();
-		await store.recordMachinePrograms({
+		await store.heartbeatMachine({
 			id,
 			connectionId,
 			programs,

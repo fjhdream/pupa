@@ -145,7 +145,8 @@ export async function connectMachine(
 	id: MachineId,
 	connectionId: MachineConnectionId,
 ) {
-	return store.connectMachineSession({
+	return store.heartbeatMachine({
+		register: true,
 		id,
 		connectionId,
 		contractVersion: String(contractVersion.machine),

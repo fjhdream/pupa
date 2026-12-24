@@ -5,7 +5,6 @@ import { ApiError } from "../../packages/contract/src/errors.ts";
 import { newId, RequestId, TraceId } from "../../packages/contract/src/ids.ts";
 import {
 	MachineToken,
-	machineApi,
 	machinePaths,
 } from "../../packages/contract/src/machine-api.ts";
 import { type AnyRoute, pathOf } from "../../packages/contract/src/route.ts";
@@ -30,6 +29,7 @@ import {
 	invite,
 	json,
 	password,
+	servedRoutes,
 	setUpAdmin,
 	startPupa,
 } from "./testing.ts";
@@ -39,19 +39,14 @@ const forged = {
 	machine: MachineToken.parse(`pmt_${"c".repeat(43)}`),
 };
 
-test("the server mounts exactly the routes in the contract's route tables", async (t) => {
+test("the server mounts exactly the contract's routes that it still serves", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
-	const key = (route: { method: string; path: string }) =>
-		`${route.method} ${route.path}`;
 	const mounted = pupa.app.routes
 		.filter((route) => route.method !== "ALL" && route.path.startsWith("/api/"))
-		.map(key)
+		.map(({ method, path }) => `${method} ${path}`)
 		.sort();
-	const tabled = [...Object.values(webApi), ...Object.values(machineApi)]
-		.map((route) => key({ method: route.method, path: route.pattern }))
-		.sort();
-	assert.deepEqual(mounted, tabled);
+	assert.deepEqual(mounted, servedRoutes);
 });
 
 test("every route that needs a session answers 401 without a valid one", async (t) => {
@@ -321,6 +316,11 @@ test("the machine routes accept only a live machine token and skip the origin ru
 	const { machine, token } = await createMachine(ana.client);
 	const runId = newId.run();
 	const steps = { batch: 0, steps: [{ kind: "note", text: "hi" }] };
+	const pull = {
+		connectionId: newId.machineConnection(),
+		freeSlots: 1,
+		waitMs: 0,
+	};
 	const asMachine = (authorization: string | undefined) => {
 		const headers = {
 			"content-type": "application/json",
@@ -328,7 +328,11 @@ test("the machine routes accept only a live machine token and skip the origin ru
 			...(authorization === undefined ? {} : { authorization }),
 		};
 		return [
-			pupa.app.request(machinePaths.jobs, { headers }),
+			pupa.app.request(machinePaths.pull, {
+				method: "POST",
+				headers,
+				body: JSON.stringify(pull),
+			}),
 			pupa.app.request(machinePaths.steps(runId), {
 				method: "POST",
 				headers,
@@ -353,7 +357,7 @@ test("the machine routes accept only a live machine token and skip the origin ru
 		}
 	}
 	await expectError(
-		await ana.client.get(machinePaths.jobs),
+		await ana.client.post(machinePaths.pull, pull),
 		401,
 		"unauthenticated",
 	);

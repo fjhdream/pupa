@@ -309,7 +309,6 @@ const build = async (
 		role,
 		graceMs: limits.disconnectGraceMs,
 		ownerCommandHoldMs: limits.ownerCommandHoldMs,
-		heartbeatMs: limits.heartbeatMs,
 		reconcileIntervalMs: options.reconcileIntervalMs,
 		...(sandboxDriver === undefined
 			? {}

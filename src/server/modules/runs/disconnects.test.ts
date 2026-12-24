@@ -2,11 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "../../../../packages/contract/src/ids.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
-import { version } from "../../../../packages/contract/src/version.ts";
 import {
 	checkRows,
-	createLegacyStreamSpy,
-	type Gateway,
 	interrupted,
 	type Moment,
 	machineName,
@@ -14,30 +11,12 @@ import {
 	openGateway,
 	running,
 	type Scene,
-	type Session,
 	type Staged,
-	streamContract,
 	whereabouts,
 } from "../../gateway-testing.ts";
 import { at } from "../../run-queue-testing.ts";
 
 type Row = [Partial<Scene>, Outcome<string>];
-
-async function openStream(
-	{ coordinator }: Gateway,
-	{ machineId, sessions }: Staged,
-	session: Session = "first",
-) {
-	const { connection, events } = createLegacyStreamSpy();
-	const close = await coordinator.connectLegacyStream(
-		machineId,
-		machineName,
-		sessions[session],
-		connection,
-		version(streamContract),
-	);
-	return { close, events };
-}
 
 test("a session that drops leaves its runs waiting for the machine", async (t) => {
 	const gateway = await openGateway(t);
@@ -161,70 +140,6 @@ test("a session that drops leaves its runs waiting for the machine", async (t) =
 		await pulls[1]?.answer;
 		assert.equal(await whereabouts(gateway, staged.machineId), answer);
 	});
-
-	await t.test("an old machine's stream closes", async () => {
-		await checkRows(
-			gateway,
-			{ ...running, contract: streamContract },
-			dropped(false),
-			async (staged) => {
-				const { close } = await openStream(gateway, staged);
-				await gateway.store.touchMachine(staged.machineId, at(-20));
-				await close();
-				return whereabouts(gateway, staged.machineId);
-			},
-		);
-	});
-
-	await t.test(
-		"another session took over before the stream closed",
-		async () => {
-			function streams(staged: Staged) {
-				return openStream(gateway, staged, "second");
-			}
-			function pulls({ machineId, sessions }: Staged) {
-				return gateway.coordinator.heartbeatMachine(machineId, {
-					connectionId: sessions.second,
-					register: true,
-					runs: [],
-				});
-			}
-			for (const takesOver of [streams, pulls]) {
-				await checkRows(
-					gateway,
-					{ ...running, contract: streamContract },
-					[[{ status: "settling" }, { answer: "replaced, connected" }]],
-					async (staged) => {
-						const { close, events } = await openStream(gateway, staged);
-						await takesOver(staged);
-						await close();
-						const place = await whereabouts(gateway, staged.machineId);
-						return [...events.map(({ kind }) => kind), place].join(", ");
-					},
-				);
-			}
-		},
-	);
-});
-
-test("a stream that is still open renews the leases of its own runs", async (t) => {
-	const gateway = await openGateway(t);
-	await checkRows(
-		gateway,
-		{ ...running, contract: streamContract, seen: -20 },
-		[
-			[{}, { answer: 0, run: { leaseExpiresAt: 75 } }],
-			[{ holder: "second" }, { answer: 0 }],
-			[{ connected: "second" }, { answer: 0 }],
-			[{ status: "settling" }, { answer: 0 }],
-			[{ status: "waiting", lease: null, grace: 5 }, { answer: 0 }],
-		],
-		async ({ machineId, sessions }) => {
-			await gateway.coordinator.touchLegacyStream(machineId, sessions.first);
-			const machine = await gateway.store.machineState(machineId);
-			return (Date.parse(machine?.lastSeenAt ?? "") - Date.parse(at(0))) / 1000;
-		},
-	);
 });
 
 test("a revoked machine loses every run it had", async (t) => {
@@ -339,7 +254,8 @@ test("a run claimed for a pull that cannot take it is given back or ended", asyn
 		queued,
 		givenBack,
 		pull("in the room", ({ machineId, sessions }) =>
-			store.connectMachineSession({
+			store.heartbeatMachine({
+				register: true,
 				id: machineId,
 				connectionId: sessions.second,
 				contractVersion: running.contract,
@@ -459,7 +375,8 @@ test("a pull takes the syncs of its machine and gives them back when it hangs up
 		);
 	}
 	function reconnect() {
-		return store.connectMachineSession({
+		return store.heartbeatMachine({
+			register: true,
 			id: here.machineId,
 			connectionId: here.sessions.first,
 			contractVersion: running.contract,

@@ -539,12 +539,6 @@ type CoreStore = MaintenanceStore & {
 	machineState(id: MachineId): Promise<MachineStateRecord | undefined>;
 	machineByToken(tokenHash: string): Promise<MachineRecord | undefined>;
 	revokeMachine(id: MachineId, ownerId: UserId, at: string): Promise<boolean>;
-	connectMachineSession(input: {
-		id: MachineId;
-		connectionId: MachineConnectionId;
-		contractVersion: string;
-		at: string;
-	}): Promise<{ previousConnectionId: MachineConnectionId | null }>;
 	disconnectMachineSession(input: {
 		id: MachineId;
 		connectionId: MachineConnectionId;
@@ -552,12 +546,6 @@ type CoreStore = MaintenanceStore & {
 		graceMs: number;
 		anchorAtDisconnect?: boolean;
 	}): Promise<{ graceUntil: string } | undefined>;
-	recordMachinePrograms(input: {
-		id: MachineId;
-		connectionId: MachineConnectionId;
-		programs: MachineProgramsReport["programs"];
-		at: string;
-	}): Promise<boolean>;
 	heartbeatMachine(input: {
 		id: MachineId;
 		connectionId: MachineConnectionId;
