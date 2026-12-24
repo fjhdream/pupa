@@ -38,7 +38,7 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Enforce JS gzip bundle SLO (<= 208 KiB)
+      - name: Enforce JS gzip bundle SLO (<= 209 KiB)
         run: node scripts/pupa-ctl.ts bench bundle --enforce-bundle-slo --label bundle --out .verify/bench/bundle
       - name: Run web benchmark (advisory report)
         continue-on-error: true

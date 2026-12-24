@@ -63,7 +63,7 @@ test("sanitizeText redacts entry key query parameters and inline pupa_session co
 
 	assert.equal(
 		cleaned,
-		'url="http://127.0.0.1:4000/enter?key=[REDACTED]&next=/room#top" cookie="pupa_session=[REDACTED]; Path=/"',
+		'url="http://127.0.0.1:4000/enter?key=[REDACTED]&next=/room#top" cookie="[REDACTED]"',
 	);
 	assert.deepEqual(findLeakedSecrets(cleaned), []);
 	assert.equal(sanitizeText(cleaned), cleaned);

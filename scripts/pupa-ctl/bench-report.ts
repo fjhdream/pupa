@@ -115,9 +115,11 @@ export type SloTarget = {
 // sums them. Raised from 200 KiB on 2026-12-17, when main measured 206,252 B
 // and the bundle held no waste: react-dom is 202 KiB raw, the markdown stack
 // 105 KiB, zod 26 KiB, and web/vite.config.ts already strips what those ship
-// unused. Raise it again only with the measurement that forces it, and say
-// what the bytes bought.
-export const JS_GZIP_LIMIT_BYTES = 208 * 1024;
+// unused. Raised from 208 KiB on 2026-12-24, when main measured 212,910 B: 629 B
+// more hide the secrets of printed objects and assignments in diagnostics.
+// Raise it again only with the measurement that forces it, and say what the
+// bytes bought.
+export const JS_GZIP_LIMIT_BYTES = 209 * 1024;
 export const REDLINE_REGRESSION_PCT = 5;
 
 export const SLO_TARGETS: readonly SloTarget[] = [
