@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { newId } from "../../packages/contract/src/ids.ts";
 import {
-	type MachineEvent,
 	MachinePullResponse,
 	machinePaths,
 } from "../../packages/contract/src/machine-api.ts";
@@ -11,17 +9,12 @@ import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
 	contractHeader,
 	contractVersion,
-	version,
 } from "../../packages/contract/src/version.ts";
 import {
 	AgentReadinessList,
 	MachineList,
 	paths,
 } from "../../packages/contract/src/web-api.ts";
-import {
-	createMachineHub,
-	MachineNotReadyError,
-} from "./modules/runs/machines.ts";
 import {
 	addAgent,
 	createDelivery,
@@ -244,65 +237,4 @@ test("older 2.0.0 machines are also gated out of Grok CLI", async (t) => {
 		409,
 		"program_not_ready",
 	);
-});
-
-test("MachineHub gates cursor dispatch behind machine contract 2.1.0", async () => {
-	const hub = createMachineHub();
-	const machineId = newId.machine();
-	const sent: MachineEvent[] = [];
-	const connection = {
-		send: (event: MachineEvent) => sent.push(event),
-		close: () => {},
-		abort: () => {},
-	};
-	const job = {
-		runId: newId.run(),
-		prompt: "@grok hi",
-		systemPrompt: "sys",
-		workspace: {
-			id: newId.workspace(),
-			backing: { kind: "remote-desk" as const },
-			syncMode: "auto" as const,
-			pullBeforeRun: false,
-			pushAfterRun: false,
-			remoteRevision: 0,
-			artifacts: [],
-		},
-		agent: {
-			runner: "cursor" as const,
-			model: "grok-4.7" as const,
-			permissions: { sandbox: "enabled" as const, force: false },
-		},
-	};
-	const sink = { record: async () => {}, ended: Promise.resolve() };
-	const host = {
-		kind: "machine" as const,
-		machineId,
-		machineName: "笔记本",
-	};
-
-	const oldId = newId.machineConnection();
-	hub.connect(machineId, oldId, connection, version("2.0.0"));
-	hub.reportPrograms(machineId, oldId, readyReport());
-	assert.equal(hub.status(machineId).programs.cursor.state, "not-ready");
-	await assert.rejects(
-		hub.dispatch(host, job, sink, new AbortController().signal),
-		(error: unknown) =>
-			error instanceof MachineNotReadyError &&
-			error.blocked.problem === "machine-outdated",
-	);
-	assert.equal(sent.length, 0);
-
-	const newIdConn = newId.machineConnection();
-	hub.connect(machineId, newIdConn, connection, version("2.1.0"));
-	hub.reportPrograms(machineId, newIdConn, readyReport());
-	assert.equal(hub.status(machineId).programs.cursor.state, "ready");
-	const pending = hub.dispatch(host, job, sink, new AbortController().signal);
-	await sleep(20);
-	assert.equal(
-		sent.some((event) => event.kind === "job" && event.job.runId === job.runId),
-		true,
-	);
-	await hub.finish(machineId, job.runId, { kind: "replied", reply: "ok" });
-	assert.deepEqual(await pending, { reply: "ok" });
 });

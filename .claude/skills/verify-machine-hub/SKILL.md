@@ -6,8 +6,7 @@ description: Formally verify Pupa's distributed remote-machine run lifecycle, SQ
 
 # Verify DurableRunCoordinator (Machine Run Lifecycle)
 
-`createDurableRunCoordinator` in `src/server/modules/runs/durable-runs.ts` backed by `src/server/full-restart.ts` and the SQL CAS/lease tables in `src/server/modules/runs/store.ts` (`durable_runs`, `machines`, `outbox`) coordinates every agent run that executes on a member's computer across stateless gateway replicas, long polls, monotonic `lease_epoch` fencing, disconnect grace windows, surviving-process reattachment, one restart for interrupted dispatch preparation (PR #84), user stops, and token revocation. (It replaced the legacy in-memory `createMachineHub` in `src/server/modules/runs/machines.ts` in PR #67.)
-
+`createDurableRunCoordinator` in `src/server/modules/runs/durable-runs.ts` backed by `src/server/full-restart.ts` and the SQL CAS/lease tables in `src/server/modules/runs/store.ts` (`durable_runs`, `machines`, `outbox`) coordinates every agent run that executes on a member's computer across stateless gateway replicas, long polls, monotonic `lease_epoch` fencing, disconnect grace windows, surviving-process reattachment, one restart for interrupted dispatch preparation (PR #84), user stops, and token revocation.
 This skill checks reachable multi-gateway interleavings of those steps with **TLA+ / TLC 1.7.4** and replays every counterexample (plus curated concurrency scenarios) directly against the live `createDurableRunCoordinator` + `openPostgresStore` + `openRooms` implementation.
 
 ## Coverage and sync commit
