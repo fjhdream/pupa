@@ -96,6 +96,7 @@ import {
 	createOwnerCommands,
 	type OwnerCommands,
 } from "../../owner-command-runs.ts";
+import { createRecoveryCards } from "../../recovery-cards.ts";
 import type { MachineStateRecord, WorkspaceSyncRecord } from "../../store.ts";
 import {
 	machineJobAssetFields,
@@ -406,58 +407,10 @@ export const createDurableRunCoordinator = ({
 		}
 	>();
 
-	const recoveryBatches = new Map<
-		string,
-		{
-			deliveryId: DeliveryId;
-			machineId: MachineId;
-			machineName: string;
-			runIds: RunId[];
-			cause: "timeout" | "revoked";
-		}
-	>();
-
-	const scheduleRecoveryCard = (
-		deliveryId: DeliveryId,
-		machineId: MachineId,
-		machineName: string,
-		runId: RunId,
-		cause: "timeout" | "revoked",
-	) => {
-		const key = `${deliveryId}:${machineId}:${cause}`;
-		const existing = recoveryBatches.get(key);
-		if (existing !== undefined) {
-			if (!existing.runIds.includes(runId)) existing.runIds.push(runId);
-			return;
-		}
-		recoveryBatches.set(key, {
-			deliveryId,
-			machineId,
-			machineName,
-			runIds: [runId],
-			cause,
-		});
-		queueMicrotask(() => {
-			const card = recoveryBatches.get(key);
-			recoveryBatches.delete(key);
-			if (card === undefined || stopping) return;
-			const events: EventBody[] = [];
-			for (let index = 0; index < card.runIds.length; index += 8) {
-				events.push({
-					kind: "recovery.failed",
-					machineId: card.machineId,
-					machineName: card.machineName,
-					runIds: card.runIds.slice(index, index + 8),
-					cause: card.cause,
-				});
-			}
-			void rooms
-				.withRoom(card.deliveryId, (room) => room.append(events))
-				.catch((error: unknown) => {
-					log.error("recovery.card_failed", { error });
-				});
-		});
-	};
+	const { shareRecoveryCards, addToRecoveryCard } = createRecoveryCards({
+		rooms,
+		log,
+	});
 
 	const settleRunOutcome = async (
 		run: DurableRunRecord,
@@ -527,13 +480,12 @@ export const createDurableRunCoordinator = ({
 						? "timeout"
 						: undefined;
 			if (cause !== undefined && options?.recoveryCard !== false) {
-				scheduleRecoveryCard(
-					settled.deliveryId,
-					settled.machineId,
-					settled.machineName ?? "这台机器",
-					settled.id,
+				addToRecoveryCard(settled.id, {
+					deliveryId: settled.deliveryId,
+					machineId: settled.machineId,
+					machineName: settled.machineName ?? "这台机器",
 					cause,
-				);
+				});
 			}
 		}
 		log.info("run.finished", {
@@ -652,7 +604,7 @@ export const createDurableRunCoordinator = ({
 				stopping ? firstCount : firstCount + (await drainOutboxOnce()),
 			);
 		}
-		const work = (async () => {
+		const work = shareRecoveryCards(async () => {
 			let processed = 0;
 			do {
 				drainRequestedAgain = false;
@@ -787,7 +739,7 @@ export const createDurableRunCoordinator = ({
 				}
 			} while (drainRequestedAgain && !stopping);
 			return processed;
-		})().finally(() => {
+		}).finally(() => {
 			drainingOutbox = undefined;
 		});
 		drainingOutbox = work;
@@ -2252,7 +2204,7 @@ export const createDurableRunCoordinator = ({
 	const reconcileOnce = (forceGc = true): Promise<void> => {
 		if (!enableControl || stopping) return Promise.resolve();
 		if (reconciling !== undefined) return reconciling;
-		const work = (async () => {
+		const work = shareRecoveryCards(async () => {
 			await ownerCommands.queueOwed();
 			await drainOutboxOnce();
 			const nowMs = now();
@@ -2544,7 +2496,7 @@ export const createDurableRunCoordinator = ({
 					isStopping: () => stopping,
 				});
 			}
-		})().finally(() => {
+		}).finally(() => {
 			reconciling = undefined;
 		});
 		reconciling = work;
@@ -2750,7 +2702,7 @@ export const createDurableRunCoordinator = ({
 	};
 	const bootReady = adoptRecoveredOnBoot().then(drainOutboxAndPump);
 
-	return {
+	const coordinator: DurableRunCoordinator = {
 		machineLeaseTtlMs,
 		graceWindowMs: graceMs,
 		sandboxWakeMs,
@@ -4046,6 +3998,13 @@ export const createDurableRunCoordinator = ({
 			await reconciling?.catch(() => undefined);
 			await leaderGate.release();
 		},
+	};
+	return {
+		...coordinator,
+		heartbeatMachine: (machineId, body) =>
+			shareRecoveryCards(() => coordinator.heartbeatMachine(machineId, body)),
+		revokeMachine: (machineId) =>
+			shareRecoveryCards(() => coordinator.revokeMachine(machineId)),
 	};
 };
 export type { MachineEvent };
