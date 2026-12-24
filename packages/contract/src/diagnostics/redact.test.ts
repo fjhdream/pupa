@@ -322,6 +322,14 @@ test("an assignment hides its sensitive value and keeps the rest", () => {
 			'run --password="[REDACTED]" --client-secret="[REDACTED]" C:\\dir "x"',
 		],
 		[
+			`export API_KEY='first\n\n${secret}' next`,
+			"export API_KEY='[REDACTED]' next",
+		],
+		[
+			`password: '${secret}\nit's 'kept'\nand kept`,
+			"password: '[REDACTED]\nit's 'kept'\nand kept",
+		],
+		[
 			`"C:\\dir" "D:\\dir password='${secret}'"`,
 			`"C:\\dir" "D:\\dir password='[REDACTED]'"`,
 		],

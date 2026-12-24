@@ -17,10 +17,11 @@ export function createFieldScrubber(
 		].join(""),
 		"gi",
 	);
-	// A long value may be printed in parts, as 'x' + 'y'.
+	// A value may run over lines, up to a quote that ends a word there, or be
+	// printed in parts, as 'x' + 'y'.
 	const value = new RegExp(
 		[
-			String.raw`(b?(${mark}))(?!\2|,\s|\s+[}\]]|\s*$)(?:(?!\2)(?:\\[^\r\n]|[^\\\r\n]))+(\2?)`,
+			String.raw`(b?(${mark}))(?!\2|,\s|\s+[}\]]|\s*$)(?:(?!\2)(?:\\[^\r\n]|[^\\\r\n]))+(\2|(?:(?!\2)(?:\\[^]|[^\\]))+\2(?![^\s,;)}\]]))?`,
 			String.raw`(?: \+(?:\s|\\+n)+(${mark})(?:(?!\4)(?:\\[^\r\n]|[^\\\r\n]))*\4?)*`,
 			String.raw`|(\[)(?=\s*b?${mark})(?:(["'\x60])(?:\\[^\r\n]|(?!\6)[^\\\r\n])*\6?|[^\]"'\x60])+`,
 			String.raw`|(?!\[+REDACTED)(?:[^\s"'\x60&;,#]|,(?=\S))+`,
@@ -40,15 +41,16 @@ export function createFieldScrubber(
 		}
 		let found = matchAt(fieldOrString, 0);
 		while (found !== null) {
-			const [all, name, body = "", quote] = found;
+			const [all, name, body = "", bodyEnd] = found;
 			let end = found.index + all.length;
 			if (name === undefined) {
 				const safe = scrubString(body);
-				if (safe !== body) show(found.index, `"${safe}${quote}`, end);
+				if (safe !== body) show(found.index, `"${safe}${bodyEnd}`, end);
 			} else if (isSensitiveKey(name)) {
 				const secret = matchAt(value, end);
 				if (secret !== null) {
-					const [hidden, open = "", , close = "", , bracket = ""] = secret;
+					const [hidden, open = "", quote = "", rest, , bracket = ""] = secret;
+					const close = rest === undefined ? "" : quote;
 					const start = end;
 					end += hidden.length;
 					show(start, `${open}${bracket}[REDACTED]${close}`, end);
