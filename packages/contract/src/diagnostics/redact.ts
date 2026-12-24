@@ -1,3 +1,4 @@
+import { createFieldScrubber } from "./redact-fields.ts";
 import { scrubJsonSensitiveValues } from "./redact-json.ts";
 import type {
 	DiagnosticBundle,
@@ -36,6 +37,7 @@ const isSensitiveKey = (key: string): boolean =>
 	SENSITIVE_KEY_RE.test(key.replace(/([a-z0-9])([A-Z])/g, "$1_$2"));
 const isSensitiveHeaderName = (name: string): boolean =>
 	HDR_EXACT_RE.test(name);
+const scrubFields = createFieldScrubber(SENSITIVE_FIELD_BODY, isSensitiveKey);
 
 const PUPA_TOKEN_EXACT_RE = /^(?:pss|pek|pmt|inv)_[A-Za-z0-9_-]{8,}$/;
 const PUPA_TOKEN_RE =
@@ -322,9 +324,11 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 		out = scrubTailnetAddresses(out);
 	}
 	// Last, because these can hide text that the rules above need to see.
-	return out
-		.replace(HEADER_ARG_RE, "$1: [REDACTED]")
-		.replace(HEADER_INLINE_RE, "$1: [REDACTED]");
+	return scrubFields(
+		out
+			.replace(HEADER_ARG_RE, "$1: [REDACTED]")
+			.replace(HEADER_INLINE_RE, "$1: [REDACTED]"),
+	);
 };
 
 export const scrubText = (
