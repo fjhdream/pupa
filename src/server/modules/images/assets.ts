@@ -21,7 +21,7 @@ import { RunnerFailedError } from "../../../runtime/runner-failure.ts";
 import { stageImageFiles } from "../../../runtime/staged-images.ts";
 import type { ExecutionWorkspace } from "../../../runtime/workspace.ts";
 import type { Store } from "../../store.ts";
-import { readImage, sha256OfBytes, sha256OfStream } from "./images.ts";
+import { sha256OfBytes, sha256OfStream } from "./images.ts";
 import type { ObjectStore } from "./object-store.ts";
 
 type AssetStore = Pick<Store, "imageClaim" | "updateImageClaimContent">;
@@ -168,17 +168,6 @@ export const machineJobAssetFields = async ({
 	};
 };
 
-export const compatMachineJob = (
-	contract: Version | undefined,
-	job: MachineJob,
-): MachineJob => {
-	if (contract === undefined || !needsAttachmentVersionCheck(contract)) {
-		return job;
-	}
-	const { historyImages: _history, imageHashes: _hashes, ...compat } = job;
-	return compat;
-};
-
 export const readRoomAssetBytes = async ({
 	store,
 	objectStore,
@@ -301,85 +290,6 @@ export const prepareServerRunAttachments = async ({
 			name: attachment.name,
 			mediaType: attachment.mediaType,
 			bytes,
-		});
-	}
-	return stageImageFiles(files);
-};
-
-export const prepareLegacyServerRunAttachments = async ({
-	dataDir,
-	deliveryId,
-	executionWs,
-	model,
-	trigger,
-	history,
-	signal,
-}: {
-	dataDir: string | undefined;
-	deliveryId: DeliveryId;
-	executionWs: ExecutionWorkspace;
-	model: AgentModel;
-	trigger: readonly MessageImage[];
-	history: readonly MessageImage[];
-	signal?: AbortSignal;
-}): Promise<ReturnType<typeof stageImageFiles>> => {
-	const plan = planAttachmentDelivery({
-		runner: "claude-code",
-		model,
-		trigger,
-		history,
-	});
-	if (plan.blocked[0] !== undefined) {
-		throw new RunnerFailedError({
-			reason: "agent",
-			detail: blockedDeliverySentence("Claude Code", plan.blocked[0]),
-		});
-	}
-	const requiredStageIds = new Set(
-		plan.workspaceStaged
-			.filter((entry) => entry.reason === "large-text")
-			.map((entry) => entry.attachment.id),
-	);
-	if (plan.workspaceStaged.length > 0) {
-		await stageChatAssets({
-			executionWs,
-			assets: plan.workspaceStaged.map((entry) => entry.attachment),
-			fetchBytes: async (asset) => {
-				const stored =
-					dataDir === undefined
-						? undefined
-						: readImage(dataDir, deliveryId, asset.id);
-				if (stored === undefined && requiredStageIds.has(asset.id)) {
-					throw new RunnerFailedError({
-						reason: "agent",
-						detail: "这条消息里的附件读不出来，所以没有运行。",
-					});
-				}
-				return stored?.bytes;
-			},
-			modePolicy: "private",
-			skipMissing: true,
-			signal,
-		});
-	}
-	if (plan.nativeInline.length === 0) return undefined;
-	const files = [];
-	for (const { attachment: image } of plan.nativeInline) {
-		const stored =
-			dataDir === undefined
-				? undefined
-				: readImage(dataDir, deliveryId, image.id);
-		if (stored === undefined) {
-			throw new RunnerFailedError({
-				reason: "agent",
-				detail: "这条消息里的附件读不出来，所以没有运行。",
-			});
-		}
-		files.push({
-			id: image.id,
-			name: image.name,
-			mediaType: stored.image.mediaType,
-			bytes: stored.bytes,
 		});
 	}
 	return stageImageFiles(files);

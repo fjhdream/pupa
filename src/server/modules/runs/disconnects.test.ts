@@ -437,7 +437,7 @@ test("a pull takes the syncs of its machine and gives them back when it hangs up
 	]);
 });
 
-test("runs that fail together share a recovery card", async (t) => {
+test("runs that fail together share recovery cards of at most eight", async (t) => {
 	const gateway = await openGateway(t);
 	const { coordinator, store, deliveryId, ownerId, queueRun } = gateway;
 	const idle: Scene = { ...running, status: "finished" };
@@ -472,12 +472,12 @@ test("runs that fail together share a recovery card", async (t) => {
 	for (const [, scene, fail] of ways) {
 		const staged = await gateway.stage(scene);
 		const { machineId, sessions } = staged;
-		for (let index = 0; index < 3; index += 1) {
+		for (let index = 0; index < 9; index += 1) {
 			await queueRun(machineId, { isDelivered: false });
 		}
 		await coordinator.pullMachineJobs(machineId, machineName, {
 			connectionId: sessions.first,
-			freeSlots: 3,
+			freeSlots: 9,
 			waitMs: 0,
 		});
 		await fail(staged);
@@ -492,6 +492,6 @@ test("runs that fail together share a recovery card", async (t) => {
 	}
 	assert.deepEqual(
 		outcomes,
-		ways.map(([cause]) => [`${cause}: 3`]),
+		ways.map(([cause]) => [`${cause}: 8`, `${cause}: 1`]),
 	);
 });

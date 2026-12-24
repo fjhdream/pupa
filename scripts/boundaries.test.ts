@@ -128,22 +128,18 @@ const longFiles: Record<string, number> = {
 	"src/server/modules/runs/durable-runs-formal-fixes.test.ts": 894,
 	"src/server/modules/runs/store.ts": 1049,
 	"src/server/modules/runs/durable-runs.ts": 3317,
-	"src/server/modules/runs/machines.test.ts": 1089,
 	"src/server/membership.test.ts": 948,
 	"src/server/modules/images/object-store.ts": 1028,
 	"src/server/org-canary.test.ts": 1051,
 	"src/server/modules/rooms/routes/deliveries.ts": 1061,
 	"src/server/modules/workspaces/routes/workspaces.ts": 929,
-	"src/server/modules/runs/run-scheduler.test.ts": 826,
 	"src/server/modules/workspaces/server-workspace.ts": 943,
 	"src/server/store.test.ts": 2244,
 	"src/server/store.ts": 841,
 	"src/server/modules/workspaces/workspaces.test.ts": 2395,
 };
 
-const largeModules: Record<string, number> = {
-	"src/server/modules/runs": 192882,
-};
+const largeModules: Record<string, number> = {};
 
 const importDeclaration =
 	/^(import|export)\s[^;]*?\bfrom\s*["'][^"']+["'];?[ \t]*\r?\n/gm;

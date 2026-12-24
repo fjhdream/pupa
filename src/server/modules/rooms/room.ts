@@ -19,7 +19,7 @@ import type { RoomsStore } from "./store.ts";
 
 const detached = new AsyncResource("pupa-room-notify");
 
-export type EventBodies =
+type EventBodies =
 	| readonly EventBody[]
 	| ((state: RoomState) => readonly EventBody[]);
 

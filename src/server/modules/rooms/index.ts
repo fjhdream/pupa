@@ -22,7 +22,6 @@ export {
 	isWithItsRun,
 	mayAskOwner,
 } from "./owner-commands.ts";
-export type { EventBodies } from "./room.ts";
 export type { Rooms } from "./rooms.ts";
 export { openRooms } from "./rooms.ts";
 export { commandRoutes } from "./routes/commands.ts";
