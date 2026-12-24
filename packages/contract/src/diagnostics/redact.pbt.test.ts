@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inspect } from "node:util";
 import fc from "fast-check";
 import { cpuMsOf } from "../cpu-time.ts";
 import { newId, type TraceId } from "../ids.ts";
@@ -399,6 +400,12 @@ test("P5: ReDoS guard — 32KB-100KB adversarial vectors stay linear under defau
 		`tskey-${"a".repeat(65_536)}`,
 		"fd7a:115c:a1e0:".repeat(5_000),
 		"100.64.".repeat(15_000),
+		`password:${" ".repeat(100_000)}`,
+		`password:['${"a',".repeat(30_000)}`,
+		`password:'${"\\'".repeat(50_000)}`,
+		`SHA256${" ".repeat(100_000)}`,
+		"password".repeat(12_000),
+		`"=${"\\".repeat(100_000)}"`,
 	];
 
 	for (const maxStringChars of [8192, Number.POSITIVE_INFINITY]) {
@@ -2271,6 +2278,47 @@ test("P18: long text keeps its start and end within the limit and says what it l
 		const policy = { identityMode: "strict", maxStringChars } as const;
 		assert.equal(scrubText(words, policy), words);
 	}
+});
+
+// A closing quote looks like an opening one, so a value that starts like the
+// text after a closing quote is not found.
+const printedValueArb = fc
+	.array(fc.constantFrom("SECRET", ..."'\"`\\ ,;:=[]{}\n"), {
+		minLength: 1,
+		maxLength: 6,
+	})
+	.map((parts) => parts.join(""))
+	.filter((value) => !/^(?:\s*$|,\s|\s+[}\]])/.test(value));
+
+test("P26: a printed field hides its whole value, whatever surrounds it", () => {
+	fc.assert(
+		fc.property(
+			fc.constantFrom("password", "dbPassword", "'x-api-key'", "API_KEY"),
+			printedValueArb,
+			fc.constantFrom("kept", "it's", '5" wide', "password:", "C:\\dir\\"),
+			fc.nat({ max: 3 }),
+			(key, value, note, depth) => {
+				function logged(shown: string): string {
+					let text = `{ note: ${inspect(note)}, ${key}: ${shown}, next: 1 }`;
+					for (let i = 0; i < depth; i += 1) {
+						text = JSON.stringify({ text });
+					}
+					return text;
+				}
+				const printed = inspect(value);
+				const quote = printed.slice(0, 1);
+				const policy = {
+					identityMode: "strict",
+					maxStringChars: endless,
+				} as const;
+				assert.equal(
+					scrubText(logged(printed), policy),
+					logged(`${quote}[REDACTED]${quote}`),
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p26-printed-fields", { runs: 2000 }),
+	);
 });
 
 test("sensitive names are recognized in every spelling, and similar names are not", () => {

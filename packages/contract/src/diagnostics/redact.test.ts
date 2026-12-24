@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inspect } from "node:util";
 import { redactValue, scrubText } from "./redact.ts";
 
 const secret = "hunter2SECRETvalue";
@@ -253,6 +254,67 @@ test("text without a secret stays as it is", () => {
 		json({ body: json({ note: json({ size: '5"' }) }) }),
 		"100% of 50%25 done, see https://x.test/a?b=1#c",
 		'5" and 6" screens, "quoted" text',
+	]) {
+		assert.equal(scrubText(text), text);
+	}
+});
+
+test("a printed object hides its sensitive values and keeps the rest", () => {
+	for (const shape of [
+		{ user: "ana", password: secret, port: 5432 },
+		{ user: "ana", auth: { dbPassword: secret }, hasToken: "kept" },
+		{ headers: { "x-api-key": secret, age: "1" } },
+		{ first: "a".repeat(80), privateKey: secret, last: "b".repeat(80) },
+		new Map([["client_secret", secret]]),
+	]) {
+		const text = inspect(shape);
+		const shown = text.replace(secret, "[REDACTED]");
+		assert.equal(scrubText(text), shown);
+		assert.equal(scrubText(json({ text })), json({ text: shown }));
+	}
+	checkAll([
+		[
+			`{ 'set-cookie': [ '${secret}', "it's ]${secret}" ], age: '1' }`,
+			"{ 'set-cookie': [[REDACTED]], age: '1' }",
+		],
+		[
+			`{'user': 'ana', 'password': '${secret}', 'token': b'${secret}'}`,
+			"{'user': 'ana', 'password': '[REDACTED]', 'token': b'[REDACTED]'}",
+		],
+		[`{ password: '${secret}`, "{ password: '[REDACTED]"],
+	]);
+});
+
+test("an assignment hides its sensitive value and keeps the rest", () => {
+	checkAll([
+		[`DB_PASSWORD=${secret} node x`, "DB_PASSWORD=[REDACTED] node x"],
+		[`export API_KEY="${secret} x" y`, 'export API_KEY="[REDACTED]" y'],
+		[
+			`password = '${secret}'\nuser = 'ana'`,
+			"password = '[REDACTED]'\nuser = 'ana'",
+		],
+		[
+			`Server=db;Password=${secret},x;Port=1`,
+			"Server=db;Password=[REDACTED];Port=1",
+		],
+		[
+			json({ a: `TOKEN="${secret}"`, b: 1 }),
+			json({ a: 'TOKEN="[REDACTED]"', b: 1 }),
+		],
+	]);
+});
+
+test("text that only looks like a sensitive field stays as it was", () => {
+	for (const text of [
+		"Unexpected token '}' in JSON",
+		"password: must have 8 characters",
+		"token => run(token), token === 'kept'",
+		"PASSWORD=\nUSER=ana",
+		"{ password: '', token: null, secret: undefined }",
+		"{ note: 'Enter password:', user: 'ana' }",
+		"bypass='kept' maxTokens: '8' secretary: 'Ana'",
+		json({ note: "Enter password:", count: 5, next: "kept" }),
+		json(json({ note: "password=", next: "kept" })),
 	]) {
 		assert.equal(scrubText(text), text);
 	}
