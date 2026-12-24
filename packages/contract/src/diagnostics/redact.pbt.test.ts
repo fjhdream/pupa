@@ -2283,7 +2283,7 @@ test("P18: long text keeps its start and end within the limit and says what it l
 // A closing quote looks like an opening one, so a value that starts like the
 // text after a closing quote is not found.
 const printedValueArb = fc
-	.array(fc.constantFrom("SECRET", ..."'\"`\\ ,;:=[]{}\n"), {
+	.array(fc.constantFrom("SECRET", "x".repeat(70), ..."'\"`\\ ,;:=[]{}\n"), {
 		minLength: 1,
 		maxLength: 6,
 	})
@@ -2298,8 +2298,8 @@ test("P26: a printed field hides its whole value, whatever surrounds it", () => 
 			fc.constantFrom("kept", "it's", '5" wide', "password:", "C:\\dir\\"),
 			fc.nat({ max: 3 }),
 			(key, value, note, depth) => {
-				function logged(shown: string): string {
-					let text = `{ note: ${inspect(note)}, ${key}: ${shown}, next: 1 }`;
+				function logged(shown: string, other: string): string {
+					let text = `{ note: ${inspect(note)}, ${key}: ${shown}, next: 1, token: "${other}" }`;
 					for (let i = 0; i < depth; i += 1) {
 						text = JSON.stringify({ text });
 					}
@@ -2312,8 +2312,8 @@ test("P26: a printed field hides its whole value, whatever surrounds it", () => 
 					maxStringChars: endless,
 				} as const;
 				assert.equal(
-					scrubText(logged(printed), policy),
-					logged(`${quote}[REDACTED]${quote}`),
+					scrubText(logged(printed, "SECRET b"), policy),
+					logged(`${quote}[REDACTED]${quote}`, "[REDACTED]"),
 				);
 			},
 		),

@@ -285,6 +285,22 @@ test("a printed object hides its sensitive values and keeps the rest", () => {
 	]);
 });
 
+test("a long value that is printed in parts is hidden with all its parts", () => {
+	const line = `${secret} it's a "part" ${"x".repeat(60)}\n`;
+	for (const value of [line + line, `it's\n${line}`, `\n${line}end`]) {
+		const text = inspect({ user: "ana", password: value, port: 5432 });
+		const shown = scrubText(text);
+		assert.match(text, / \+\n/);
+		assert.match(
+			shown,
+			/^\{\n {2}user: 'ana',\n {2}password: (["'`])\[REDACTED\]\1,\n {2}port: 5432\n\}$/,
+		);
+		assert.equal(scrubText(json({ text })), json({ text: shown }));
+		const cut = json({ text }).slice('{"text":"'.length);
+		assert.doesNotMatch(scrubText(cut), /SECRET|xxx/);
+	}
+});
+
 test("an assignment hides its sensitive value and keeps the rest", () => {
 	checkAll([
 		[`DB_PASSWORD=${secret} node x`, "DB_PASSWORD=[REDACTED] node x"],
@@ -300,6 +316,25 @@ test("an assignment hides its sensitive value and keeps the rest", () => {
 		[
 			json({ a: `TOKEN="${secret}"`, b: 1 }),
 			json({ a: 'TOKEN="[REDACTED]"', b: 1 }),
+		],
+		[
+			`run --password="a b!" --client-secret="a ${secret}" C:\\dir "x"`,
+			'run --password="[REDACTED]" --client-secret="[REDACTED]" C:\\dir "x"',
+		],
+		[
+			`"C:\\dir" "D:\\dir password='${secret}'"`,
+			`"C:\\dir" "D:\\dir password='[REDACTED]'"`,
+		],
+	]);
+});
+
+test("a sensitive field in the value of a similar name is hidden", () => {
+	checkAll([
+		[`hasToken: "password='a ${secret}'"`, `hasToken: "password='[REDACTED]'"`],
+		[`maxTokens=password='a ${secret}' x`, "maxTokens=password='[REDACTED]' x"],
+		[
+			`tokenCount: [ "password='a ${secret}'" ]`,
+			`tokenCount: [ "password='[REDACTED]'" ]`,
 		],
 	]);
 });
