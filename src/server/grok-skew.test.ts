@@ -213,12 +213,12 @@ test("older 2.0.0 pull machines are not advertised as Grok-ready and cannot add 
 	assert.equal(okPulled.jobs[0]?.agent.runner, "cursor");
 });
 
-test("older 2.0.0 legacy SSE machines are also gated out of Grok CLI", async (t) => {
+test("older 2.0.0 machines are also gated out of Grok CLI", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
-	const { machine, token } = await createMachine(ana.client, "旧流电脑");
+	const { machine, token } = await createMachine(ana.client, "旧电脑");
 	const close = await openReadyMachine(pupa.app, token, { contract: "2.0.0" });
 	t.after(close);
 

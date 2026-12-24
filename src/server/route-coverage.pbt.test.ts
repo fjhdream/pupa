@@ -55,7 +55,7 @@ import {
 } from "../runtime/runners/confine.ts";
 import { createGuard, isMachinePath } from "./guard.ts";
 import { readStoredEvent } from "./stored-event.ts";
-import { startPupa } from "./testing.ts";
+import { servedRoutes, startPupa } from "./testing.ts";
 
 const startupForbiddenList = [...unsandboxedStartupVariables];
 const allForbiddenLower = new Set<string>([
@@ -499,7 +499,7 @@ test("PBT: webApi & machineApi route tables are collision-free, param-consistent
 	);
 });
 
-test("PBT: server mounts every contract route and rejects anonymous session calls (PR #72)", async (t: TestContext) => {
+test("PBT: server mounts every contract route it still serves and rejects anonymous session calls (PR #72)", async (t: TestContext) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const dir = mkdtempSync(join(tmpdir(), "pupa-pbt-routes-"));
 	const server = await startPupa({
@@ -514,12 +514,7 @@ test("PBT: server mounts every contract route and rejects anonymous session call
 				.map(routeKey)
 				.sort();
 
-		assert.deepEqual(
-			mountedOf(server.app.routes),
-			[...Object.values(webApi), ...Object.values(machineApi)]
-				.map((r) => routeKey({ method: r.method, path: r.pattern }))
-				.sort(),
-		);
+		assert.deepEqual(mountedOf(server.app.routes), servedRoutes);
 
 		const sessionRoutes = (
 			Object.entries(webApi) as [keyof typeof webApi, AnyRoute][]

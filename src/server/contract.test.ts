@@ -42,8 +42,10 @@ test("a page or machine from a major the server no longer serves is told it is o
 	);
 
 	const asMachine = (sent: string) =>
-		pupa.app.request(machinePaths.jobs, {
+		pupa.app.request(machinePaths.pull, {
+			method: "POST",
 			headers: {
+				"content-type": "application/json",
 				[contractHeader]: sent,
 				authorization: `Bearer ${forgedToken}`,
 			},
@@ -78,6 +80,7 @@ test("v5 web clients are served by default and pre-v5 or unversioned ones are ou
 		);
 	}
 
+	// A 1.x machine program asks for its stream, which the server no longer has.
 	await expectError(
 		await pupa.app.request(machinePaths.jobs, {
 			headers: { authorization: `Bearer ${forgedToken}` },

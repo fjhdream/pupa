@@ -1,32 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "../../../../packages/contract/src/ids.ts";
-import { version } from "../../../../packages/contract/src/version.ts";
 import {
 	checkRows,
-	createLegacyStreamSpy,
 	interrupted,
 	openGateway,
 	pullContract,
 	running,
 	type Scene,
 	type Staged,
-	streamContract,
 } from "../../gateway-testing.ts";
 import { at } from "../../run-queue-testing.ts";
 
-interface Sender {
-	epoch?: number;
-	contract?: string;
-}
-
-const current: Sender = { epoch: 1, contract: pullContract };
-const oldProgram: Sender = { contract: streamContract };
 const waiting: Partial<Scene> = { status: "waiting", lease: null, grace: 5 };
 
-const taken: Array<[Sender, Array<Partial<Scene>>]> = [
+/** The lease that a machine names, and runs whose report it may still send. */
+type Reports = Array<[number | undefined, Array<Partial<Scene>>]>;
+
+const taken: Reports = [
 	[
-		current,
+		1,
 		[
 			{},
 			waiting,
@@ -34,48 +27,33 @@ const taken: Array<[Sender, Array<Partial<Scene>>]> = [
 			{ connected: "none" },
 			// Nobody else was sent the run, so the replaced session still counts.
 			{ connected: "second" },
-			{ contract: streamContract },
 		],
 	],
 	// This database never handed out the lease that the machine names.
-	[{ ...current, epoch: 3 }, [{ ...waiting, epoch: 0 }]],
-	[{}, [{}]],
-	[
-		oldProgram,
-		[
-			{},
-			{ connected: "none" },
-			// The new session has not said yet which runs it still has.
-			{ connected: "second", reported: false },
-		],
-	],
+	[3, [{ ...waiting, epoch: 0 }]],
 ];
-const refused: Array<[Sender, Array<Partial<Scene>>]> = [
+const refused: Reports = [
 	[
-		current,
+		1,
 		[{ status: "finished" }, { ...waiting, rerun: true }, { host: "server" }],
 	],
-	[{ ...current, epoch: 2 }, [{}, waiting]],
-	[{ contract: pullContract }, [{}]],
-	// The first version that pulls, and so has to name the lease.
-	[{ contract: "1.10.0" }, [{}]],
-	[oldProgram, [{ connected: "second" }, { connected: "revoked" }]],
+	[2, [{}, waiting]],
+	[undefined, [{}]],
 ];
 
 test("a machine's result ends the run it was sent, and no other", async (t) => {
 	const gateway = await openGateway(t);
 
-	function reply({ epoch, contract }: Sender) {
+	function reply(epoch: number | undefined) {
 		return ({ machineId, runId }: Staged) =>
-			gateway.coordinator.finishMachineRun(
-				machineId,
-				runId,
-				{ kind: "replied", reply: `Reply of ${runId}`, epoch },
-				contract === undefined ? undefined : version(contract),
-			);
+			gateway.coordinator.finishMachineRun(machineId, runId, {
+				kind: "replied",
+				reply: `Reply of ${runId}`,
+				epoch,
+			});
 	}
 
-	for (const [sender, scenes] of taken) {
+	for (const [epoch, scenes] of taken) {
 		await checkRows(
 			gateway,
 			running,
@@ -90,15 +68,15 @@ test("a machine's result ends the run it was sent, and no other", async (t) => {
 					story: ["succeeded"],
 				},
 			]),
-			reply(sender),
+			reply(epoch),
 		);
 	}
-	for (const [sender, scenes] of refused) {
+	for (const [epoch, scenes] of refused) {
 		await checkRows(
 			gateway,
 			running,
 			scenes.map((scene) => [scene, { answer: false }]),
-			reply(sender),
+			reply(epoch),
 		);
 	}
 	const cancelled = {
@@ -110,7 +88,7 @@ test("a machine's result ends the run it was sent, and no other", async (t) => {
 		gateway,
 		running,
 		[[{ cancelled: true }, cancelled]],
-		reply(current),
+		reply(1),
 	);
 	await checkRows(
 		gateway,
@@ -120,7 +98,7 @@ test("a machine's result ends the run it was sent, and no other", async (t) => {
 			interrupted(
 				"in the room",
 				() => gateway.store.requestDurableRunCancel(staged.runId, at(0)),
-				() => reply(current)(staged),
+				() => reply(1)(staged),
 			),
 	);
 
@@ -129,7 +107,7 @@ test("a machine's result ends the run it was sent, and no other", async (t) => {
 		await gateway.stage(running),
 	];
 	for (const runId of [theirs.runId, newId.run()]) {
-		assert.equal(await reply(current)({ ...mine, runId }), false);
+		assert.equal(await reply(1)({ ...mine, runId }), false);
 	}
 	assert.deepEqual(await theirs.changes(), { run: {}, story: [] });
 
@@ -143,7 +121,7 @@ test("a machine's result ends the run it was sent, and no other", async (t) => {
 		true,
 	);
 	assert.deepEqual((await mine.changes()).story, ["failed: agent"]);
-	assert.equal(await reply(current)(theirs), true);
+	assert.equal(await reply(1)(theirs), true);
 	const events = await gateway.store.eventsAfter(gateway.deliveryId, 0);
 	assert.ok(
 		events.some(
@@ -157,17 +135,16 @@ test("a machine's result ends the run it was sent, and no other", async (t) => {
 test("a machine's steps reach the room and renew the lease it holds", async (t) => {
 	const gateway = await openGateway(t);
 
-	function step({ epoch, contract }: Sender) {
+	function step(epoch: number | undefined) {
 		return ({ machineId, runId }: Staged) =>
-			gateway.coordinator.recordMachineSteps(
-				machineId,
-				runId,
-				{ batch: 0, steps: [{ kind: "note", text: "Reading" }], epoch },
-				contract === undefined ? undefined : version(contract),
-			);
+			gateway.coordinator.recordMachineSteps(machineId, runId, {
+				batch: 0,
+				steps: [{ kind: "note", text: "Reading" }],
+				epoch,
+			});
 	}
 
-	for (const [sender, scenes] of taken) {
+	for (const [epoch, scenes] of taken) {
 		await checkRows(
 			gateway,
 			running,
@@ -178,29 +155,27 @@ test("a machine's steps reach the room and renew the lease it holds", async (t) 
 					run: {
 						stepCount: 1,
 						nextBatch: 1,
-						...(scene.status === undefined && {
-							leaseExpiresAt: scene.contract === streamContract ? 75 : 4.5,
-						}),
+						...(scene.status === undefined && { leaseExpiresAt: 4.5 }),
 					},
 					story: ["step: note"],
 				},
 			]),
-			step(sender),
+			step(epoch),
 		);
 	}
-	for (const [sender, scenes] of refused) {
+	for (const [epoch, scenes] of refused) {
 		await checkRows(
 			gateway,
 			running,
 			scenes.map((scene) => [scene, { answer: false }]),
-			step(sender),
+			step(epoch),
 		);
 	}
 	await checkRows(
 		gateway,
 		running,
 		[[{ cancelled: true }, { answer: false }]],
-		step(current),
+		step(1),
 	);
 	await checkRows(
 		gateway,
@@ -210,7 +185,7 @@ test("a machine's steps reach the room and renew the lease it holds", async (t) 
 			interrupted(
 				"in the room",
 				() => gateway.store.requestDurableRunCancel(staged.runId, at(0)),
-				() => step(current)(staged),
+				() => step(1)(staged),
 			),
 	);
 	const [mine, theirs] = [
@@ -218,7 +193,7 @@ test("a machine's steps reach the room and renew the lease it holds", async (t) 
 		await gateway.stage(running),
 	];
 	for (const runId of [theirs.runId, newId.run()]) {
-		assert.equal(await step(current)({ ...mine, runId }), false);
+		assert.equal(await step(1)({ ...mine, runId }), false);
 	}
 	assert.deepEqual(await theirs.changes(), { run: {}, story: [] });
 });
@@ -288,7 +263,6 @@ test("a machine is online while its session is fresh, and can be mentioned withi
 		program: "offline",
 	};
 	const away = { ...gone, mentionable: true, admission: "may return" };
-	const stream = { contract: streamContract };
 
 	async function look({ machineId }: Pick<Staged, "machineId">) {
 		const admission = await coordinator.machineAdmission(
@@ -331,8 +305,6 @@ test("a machine is online while its session is fresh, and can be mentioned withi
 					},
 				},
 			],
-			[{ ...stream, seen: -74 }, { answer: { ...online, contract: "1.9" } }],
-			[{ ...stream, seen: -75 }, { answer: { ...gone, ...none } }],
 			[{ connected: "none" }, { answer: { ...away, ...none } }],
 			[{ connected: "none", seen: -10 }, { answer: { ...gone, ...none } }],
 			[
@@ -358,7 +330,7 @@ test("a machine is online while its session is fresh, and can be mentioned withi
 		look,
 	);
 
-	// A pull or a stream that is still open proves the machine is there.
+	// A pull that is still open proves the machine is there.
 	const { machineId, sessions } = await stage(queued);
 	const hangUp = new AbortController();
 	const pull = startPull(machineId, sessions.first, hangUp.signal);
@@ -368,16 +340,4 @@ test("a machine is online while its session is fresh, and can be mentioned withi
 	hangUp.abort();
 	await pull.answer;
 	assert.deepEqual(await look({ machineId }), { ...away, ...none });
-
-	const close = await coordinator.connectLegacyStream(
-		machineId,
-		"Box",
-		sessions.second,
-		createLegacyStreamSpy().connection,
-		version(pullContract),
-	);
-	await store.touchMachine(machineId, at(-20));
-	assert.equal((await look({ machineId })).online, true);
-	await close();
-	assert.equal((await look({ machineId })).online, false);
 });

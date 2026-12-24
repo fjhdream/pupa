@@ -6,13 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Handle } from "../../../../packages/contract/src/events.ts";
 import { newId } from "../../../../packages/contract/src/ids.ts";
-import type { MachineEvent } from "../../../../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
-import {
-	contractVersion,
-	version,
-} from "../../../../packages/contract/src/version.ts";
+import { contractVersion } from "../../../../packages/contract/src/version.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { createLogger } from "../../../runtime/log.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
@@ -25,7 +21,6 @@ import { createDurableRunCoordinator } from "./durable-runs.ts";
 
 const silent = createLogger(() => {});
 const pullContract = String(contractVersion.machine);
-const legacyContract = version("1.9.0");
 
 type GateHooks = {
 	beforeStore?: Partial<Record<keyof Store, () => Promise<void>>>;
@@ -107,7 +102,6 @@ const opened = async () => {
 		log: silent,
 		role: "control",
 		graceMs: 10_000,
-		heartbeatMs: 25_000,
 		now: () => clock,
 	});
 	await coordinator.ready();
@@ -380,7 +374,6 @@ test("restarted run clears stale grace deadline on dispatch so settling survives
 			world.machineId,
 			world.runId,
 			{ kind: "replied", reply: "fresh-result", epoch: 2 },
-			version(pullContract),
 		);
 		assert.equal(accepted, true);
 		const finished = (await world.store.eventsAfter(world.deliveryId, 0)).find(
@@ -389,79 +382,6 @@ test("restarted run clears stale grace deadline on dispatch so settling survives
 		assert.equal(finished?.kind, "run.finished");
 		if (finished?.kind === "run.finished") {
 			assert.equal(finished.outcome.kind, "succeeded");
-		}
-	} finally {
-		await world.close();
-	}
-});
-
-test("legacy SSE cancelRun racing restart dispatch never delivers job after cancel", async () => {
-	const world = await opened();
-	try {
-		const conn1 = newId.machineConnection();
-		await register(world.coordinator, world.machineId, conn1);
-		await world.queue();
-		await interruptBeforeDispatch(world, conn1);
-
-		const conn2 = newId.machineConnection();
-		const sent: MachineEvent[] = [];
-		const detach = await world.coordinator.connectLegacyStream(
-			world.machineId,
-			world.machineName,
-			conn2,
-			{
-				send: (event) => sent.push(event),
-				close: () => {},
-				abort: () => {},
-			},
-			legacyContract,
-		);
-		try {
-			const afterDispatch = createGate();
-			const reported = gateScope.run(
-				{ afterStore: { markMachineRunsDispatched: afterDispatch.hook } },
-				() =>
-					world.coordinator.reportLegacyPrograms(
-						world.machineId,
-						conn2,
-						readyReport(),
-					),
-			);
-			await reported;
-			await afterDispatch.reached;
-
-			await world.coordinator.cancelRun(world.deliveryId, world.runId);
-			afterDispatch.release();
-			const deadline = Date.now() + 5_000;
-			let events = await world.store.eventsAfter(world.deliveryId, 0);
-			while (
-				!events.some((event) => event.kind === "run.finished") &&
-				Date.now() < deadline
-			) {
-				await new Promise<void>((resolve) => setTimeout(resolve, 10));
-				events = await world.store.eventsAfter(world.deliveryId, 0);
-			}
-
-			assert.equal(
-				sent.some((event) => event.kind === "cancel"),
-				true,
-			);
-			assert.equal(
-				sent.some((event) => event.kind === "job"),
-				false,
-			);
-			assert.equal(
-				events.filter((event) => event.kind === "run.resumed" && event.reran)
-					.length,
-				0,
-			);
-			const finished = events.find((event) => event.kind === "run.finished");
-			assert.equal(finished?.kind, "run.finished");
-			if (finished?.kind === "run.finished") {
-				assert.equal(finished.outcome.kind, "cancelled");
-			}
-		} finally {
-			await detach();
 		}
 	} finally {
 		await world.close();

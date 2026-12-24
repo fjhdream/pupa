@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId, type RunId } from "../../../../packages/contract/src/ids.ts";
-import { readyReport } from "../../../../packages/contract/src/programs.ts";
-import { version } from "../../../../packages/contract/src/version.ts";
 import {
-	createLegacyStreamSpy,
 	gateScope,
 	interrupted,
 	machineName,
@@ -12,7 +9,6 @@ import {
 	openGateway,
 	running,
 	type Scene,
-	streamContract,
 	whereabouts,
 } from "../../gateway-testing.ts";
 import { at } from "../../run-queue-testing.ts";
@@ -106,84 +102,6 @@ test("a server that stops takes nothing new, so the next one need not wait for i
 
 	await gateway.coordinator.drainOutboxOnce();
 	assert.equal((await store.durableRun(second))?.status, "queued");
-});
-
-test("a server that stops before a stream gets its job leaves the run in the queue", async (t) => {
-	const gateway = await openGateway(t);
-	const { store, queueRun, quiet, storyOf } = gateway;
-	const { coordinator } = await gateway.startAnother();
-	const { machineId, sessions } = await gateway.stage(idle);
-	const runId = await queueRun(machineId);
-	const { connection, events } = createLegacyStreamSpy();
-	await coordinator.connectLegacyStream(
-		machineId,
-		machineName,
-		sessions.first,
-		connection,
-		version(streamContract),
-	);
-	let stopped: Promise<void> | undefined;
-	await interrupted(
-		"claimMachineRuns",
-		async () => {
-			stopped = coordinator.shutdown();
-		},
-		() =>
-			coordinator.reportLegacyPrograms(
-				machineId,
-				sessions.first,
-				readyReport(),
-			),
-	);
-	await quiet();
-	await stopped;
-	assert.equal((await store.durableRun(runId))?.status, "queued");
-	assert.deepEqual(await storyOf(runId), []);
-	assert.deepEqual(events, []);
-});
-
-test("a server that stops while a stream closes leaves its runs to the sweep of the next one", async (t) => {
-	const gateway = await openGateway(t);
-	const { coordinator, store, queueRun, storyOf } = gateway;
-	const { machineId, sessions } = await gateway.stage(idle);
-	const runIds = [await queueRun(machineId), await queueRun(machineId)];
-	const { connection, events } = createLegacyStreamSpy();
-	const close = await coordinator.connectLegacyStream(
-		machineId,
-		machineName,
-		sessions.first,
-		connection,
-		version(streamContract),
-	);
-	await coordinator.reportLegacyPrograms(
-		machineId,
-		sessions.first,
-		readyReport(),
-	);
-	await gateway.until(() => events.length === 2);
-	let stopped: Promise<void> | undefined;
-	await interrupted(
-		"in the room",
-		async () => {
-			stopped = coordinator.shutdown();
-		},
-		close,
-	);
-	await stopped;
-	async function stories() {
-		return Promise.all(runIds.map((runId) => storyOf(runId)));
-	}
-	const told = ["run.started", "waits from 0 to 10"];
-	assert.deepEqual(await stories(), [told, ["run.started"]]);
-
-	await gateway.startAnother();
-	await gateway.pass(76);
-	for (const [index, runId] of runIds.entries()) {
-		assert.equal((await store.durableRun(runId))?.status, "finished");
-		assert.ok(
-			(await stories())[index]?.includes("failed: machine-disconnected"),
-		);
-	}
 });
 
 test("a pull that waits while its server closes gets nothing and loses nothing", async (t) => {

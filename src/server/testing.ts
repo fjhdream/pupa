@@ -21,17 +21,18 @@ import {
 } from "../../packages/contract/src/events.ts";
 import {
 	type DeliveryId,
-	MachineConnectionId,
 	type MemberId,
+	newId,
 	type OrgId,
 	type RunId,
 } from "../../packages/contract/src/ids.ts";
 import {
 	type MachineToken,
-	machineConnectionHeader,
+	machineApi,
 	machinePaths,
 } from "../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
+import type { AnyRoute } from "../../packages/contract/src/route.ts";
 import {
 	contractHeader,
 	contractVersion,
@@ -49,6 +50,7 @@ import {
 	SignedUp,
 	SignedUpWithInvite,
 	type User,
+	webApi,
 } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
@@ -70,6 +72,22 @@ export const tempDir = () => {
 };
 
 export const quietLog = createLogger(() => {});
+
+// Only 1.x machine programs called these. They leave the contract with 3.0.0.
+const unserved: ReadonlySet<AnyRoute> = new Set<AnyRoute>([
+	machineApi.jobs,
+	machineApi.programs,
+	machineApi.held,
+]);
+
+/** The contract's routes that the server answers, each as "GET /api/session". */
+export const servedRoutes = [
+	...Object.values<AnyRoute>(webApi),
+	...Object.values<AnyRoute>(machineApi),
+]
+	.filter((route) => !unserved.has(route))
+	.map(({ method, pattern }) => `${method} ${pattern}`)
+	.sort();
 
 const LogEntry = z.looseObject({ level: z.string(), event: z.string() });
 export type LogEntry = z.infer<typeof LogEntry>;
@@ -297,64 +315,43 @@ export const createMachine = async (client: Client, name = "laptop") => {
 	return CreatedMachine.parse(await json(response));
 };
 
-export const connectionIdOf = (response: Response) => {
-	const parsed = MachineConnectionId.safeParse(
-		response.headers.get(machineConnectionHeader),
-	);
-	assert.equal(parsed.success, true);
-	if (!parsed.success) throw new Error("missing connection id");
-	return parsed.data;
-};
-
-export const reportReadyPrograms = async (
+/** Keeps a machine online that takes no runs, until the returned function ends it. */
+export const openReadyMachine = async (
 	app: Hono,
 	token: MachineToken,
-	connectionId: MachineConnectionId,
-	contract: string = contractVersion.machine,
+	{ contract = contractVersion.machine }: { contract?: string } = {},
 ) => {
-	await eventually(async () => {
-		const response = await app.request(machinePaths.programs, {
+	const connectionId = newId.machineConnection();
+	const left = new AbortController();
+	const post = async (path: string, body: object) =>
+		app.request(path, {
 			method: "POST",
 			headers: {
 				authorization: `Bearer ${token}`,
 				"content-type": "application/json",
-				...(contract === "" ? {} : { [contractHeader]: contract }),
+				[contractHeader]: contract,
 			},
-			body: JSON.stringify({ connectionId, programs: readyReport() }),
+			body: JSON.stringify({ connectionId, ...body }),
+			signal: left.signal,
 		});
-		await response.body?.cancel();
-		return response.status === 204;
-	}, "the machine reports its programs");
-};
-
-export const openReadyMachine = async (
-	app: Hono,
-	token: MachineToken,
-	options?: { contract?: string },
-) => {
-	const contract = options?.contract ?? contractVersion.machine;
-	const response = await app.request(machinePaths.jobs, {
-		headers: {
-			authorization: `Bearer ${token}`,
-			...(contract === "" ? {} : { [contractHeader]: contract }),
-		},
+	const registered = await post(machinePaths.heartbeat, {
+		register: true,
+		programs: readyReport(),
 	});
-	assert.equal(response.status, 200);
-	assert.ok(response.body);
-	const reader = response.body.getReader();
-	const reading = (async () => {
-		try {
-			while (!(await reader.read()).done) {
-				// Keep the stream open so the machine stays connected.
-			}
-		} catch {
-			// Closing the reader ends the stream.
+	assert.equal(registered.status, 200);
+	const pulling = (async () => {
+		while (!left.signal.aborted) {
+			const pulled = await post(machinePaths.pull, {
+				freeSlots: 0,
+				waitMs: 30_000,
+			});
+			if (pulled.status !== 200) return;
+			await pulled.body?.cancel();
 		}
 	})();
-	await reportReadyPrograms(app, token, connectionIdOf(response), contract);
 	return async () => {
-		await reader.cancel().catch(() => {});
-		await reading;
+		left.abort();
+		await pulling;
 	};
 };
 

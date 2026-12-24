@@ -199,7 +199,7 @@ test("a run that a starting server took over goes on once its machine is back", 
 
 	const back = await returns(working, [worked]);
 	assert.deepEqual([back?.keepRunIds, back?.abortRunIds], [[worked], []]);
-	const result = { kind: "replied", reply: "Done." } as const;
+	const result = { kind: "replied", reply: "Done.", epoch: 1 } as const;
 	const { coordinator } = next;
 	await coordinator.finishMachineRun(working.machineId, worked, result);
 	assert.equal((await storyOf(worked)).at(-1), "succeeded");

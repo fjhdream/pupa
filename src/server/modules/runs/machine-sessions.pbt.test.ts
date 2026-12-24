@@ -142,18 +142,26 @@ test("PBT: a machine's session, grace and requests change only for that machine 
 		const isCurrent = previous === connectionId;
 		switch (kind) {
 			case "connect": {
-				const answer = await store.connectMachineSession({
+				const answer = await store.heartbeatMachine({
+					register: true,
 					id,
 					connectionId,
 					contractVersion: "2.0",
 					at: now,
 				});
-				if (box.revoked) return [answer, { previousConnectionId: null }];
+				if (box.revoked) return [answer, null];
 				box.connectionId = connectionId;
 				box.contractVersion = "2.0";
 				box.programs = null;
 				box.lastSeenAt = now;
-				return [answer, { previousConnectionId: isCurrent ? null : previous }];
+				return [
+					answer,
+					{
+						replaced: false,
+						previousConnectionId: isCurrent ? null : previous,
+						hurry: box.hurry,
+					},
+				];
 			}
 			case "disconnect": {
 				const answer = await store.disconnectMachineSession({
@@ -173,17 +181,21 @@ test("PBT: a machine's session, grace and requests change only for that machine 
 				return [answer, { graceUntil: box.graceUntil }];
 			}
 			case "report programs": {
-				const answer = await store.recordMachinePrograms({
+				const answer = await store.heartbeatMachine({
 					id,
 					connectionId,
 					programs,
 					at: now,
 				});
-				if (isCurrent) {
-					box.programs = programs;
-					box.lastSeenAt = now;
+				if (box.revoked) return [answer, null];
+				const told = { previousConnectionId: null, hurry: false };
+				if (previous === null) {
+					return [answer, { ...told, replaced: false, expired: true }];
 				}
-				return [answer, isCurrent];
+				if (!isCurrent) return [answer, { ...told, replaced: true }];
+				box.programs = programs;
+				box.lastSeenAt = now;
+				return [answer, { ...told, replaced: false, hurry: box.hurry }];
 			}
 			case "ask to reconnect":
 				await store.requestMachineReconnect(id);

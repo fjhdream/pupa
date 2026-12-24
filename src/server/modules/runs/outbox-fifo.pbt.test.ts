@@ -17,10 +17,7 @@ import {
 import { pbtOptions } from "../../../../packages/contract/src/pbt.ts";
 import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
-import {
-	contractVersion,
-	version,
-} from "../../../../packages/contract/src/version.ts";
+import { contractVersion } from "../../../../packages/contract/src/version.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { createLogger } from "../../../runtime/log.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
@@ -37,7 +34,6 @@ import type { DurableRunInsert, DurableRunRecord } from "./rows.ts";
 
 const log = createLogger(() => {});
 const pullContract = String(contractVersion.machine);
-const machineVer = version(contractVersion.machine);
 const baseMs = Date.parse("2026-12-09T00:00:00.000Z");
 const graceMs = 10_000;
 const leaseTtlMs = 4_000;
@@ -356,16 +352,11 @@ const execOp = async (op: Op, m: Model, r: Real) => {
 			const epoch = Math.max(1, pickEpoch(p.b.leaseEpoch, op[2]));
 			const ok =
 				op[0] === "recordStep"
-					? await r.coord.recordMachineSteps(
-							r.machineId,
-							p.t.id,
-							{
-								batch: Math.max(0, p.b.nextBatch + op[3]),
-								steps: [{ kind: "note", text: "step" }],
-								epoch,
-							},
-							machineVer,
-						)
+					? await r.coord.recordMachineSteps(r.machineId, p.t.id, {
+							batch: Math.max(0, p.b.nextBatch + op[3]),
+							steps: [{ kind: "note", text: "step" }],
+							epoch,
+						})
 					: await r.coord.finishMachineRun(
 							r.machineId,
 							p.t.id,
@@ -376,7 +367,6 @@ const execOp = async (op: Op, m: Model, r: Real) => {
 										failure: { reason: "agent", detail: "err" },
 										epoch,
 									},
-							machineVer,
 						);
 			if (isFenced(p.b, epoch)) assert.equal(ok, false);
 			break;
@@ -536,7 +526,6 @@ test("PBT: multi-run per-agent FIFO, cancel finality, stale epoch fencing & reco
 				log,
 				role: "control",
 				graceMs,
-				heartbeatMs: 25_000,
 				now: () => clock,
 			});
 			const model: Model = {

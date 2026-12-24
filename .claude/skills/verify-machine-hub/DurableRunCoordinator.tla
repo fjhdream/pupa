@@ -4,8 +4,6 @@ EXTENDS Integers
 CONSTANTS MaxConn, MaxEpoch, MaxInflight
 
 VARIABLES
-  \* Protocol mode for this machine ("pull" >= 1.10.0 vs "legacy" SSE < 1.10.0)
-  mMode,
   \* Durable `machines` row (src/server/store.ts)
   nextConn,
   mRevoked,
@@ -59,7 +57,6 @@ VARIABLES
   finPhase,
   finConn,
   finEpoch,
-  finOrigEpoch,
   cancelPhase,
   sweepPhase,
   sweepEpoch,
@@ -75,14 +72,14 @@ VARIABLES
   violation
 
 vars == <<
-  mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+  mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
   openPullConn, staleHbUsed, outboxState, rStatus, rHolder, rEpoch, rLeaseSet,
   rLeaseExpired, rGraceSet, rGraceExpired, rStaleGrace, rCancelReq, rStarted,
   rDispatched, rReranPending, rFullRestarts, roomStatus, roomOutcome, roomHasReranNote,
   pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch,
   hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus,
   hbGraceFallback, discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
-  finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
+  cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
   connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts, violation
 >>
 
@@ -101,7 +98,7 @@ ActiveInflight ==
 IsOnline ==
   /\ ~mRevoked
   /\ mConn /= 0
-  /\ (mFresh \/ (mMode = "pull" /\ openPullConn = mConn))
+  /\ (mFresh \/ openPullConn = mConn)
 
 \* graceDeadlineMsOf (durable-runs.ts): the machine's grace, or for a wakeable
 \* sandbox machine now + sandboxWakeMs, which is always ahead.
@@ -168,14 +165,13 @@ ClearHb ==
   /\ hbGraceFallback' = FALSE
 
 Init ==
-  /\ mMode \in {"pull", "legacy"}
   /\ nextConn = 0
   /\ mRevoked = FALSE
   /\ mConn = 0
   /\ mProg = "none"
   /\ mFresh = FALSE
   /\ mGraceActive = FALSE
-  /\ mWakeable \in (IF mMode = "pull" THEN BOOLEAN ELSE {FALSE})
+  /\ mWakeable \in BOOLEAN
   /\ openPullConn = 0
   /\ staleHbUsed = FALSE
   /\ outboxState = "none"
@@ -216,7 +212,6 @@ Init ==
   /\ finPhase = "none"
   /\ finConn = 0
   /\ finEpoch = 0
-  /\ finOrigEpoch = 0
   /\ cancelPhase = "none"
   /\ sweepPhase = "none"
   /\ sweepEpoch = 0
@@ -245,13 +240,13 @@ EnqueueRun ==
   /\ roomStatus' = "queued"
   /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, rStatus, rHolder, rEpoch, rLeaseSet, rLeaseExpired,
        rGraceSet, rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending,
        roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted,
        notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting,
        hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn, discEpoch, finPhase,
-       finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder,
+       finConn, finEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder,
        sweepOrigHolder, connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
@@ -274,13 +269,13 @@ OutboxDrainBegin ==
        /\ outboxState' = "done"
        /\ UNCHANGED rStatus
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, rHolder, rEpoch, rLeaseSet, rLeaseExpired,
        rGraceSet, rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending,
        roomStatus, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted,
        notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting,
        hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn, discEpoch, finPhase,
-       finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder,
+       finConn, finEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder,
        sweepOrigHolder, connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
@@ -309,12 +304,12 @@ OutboxDrainFinish ==
             UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired,
                         roomStatus, roomOutcome>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, rHolder, rEpoch, rStaleGrace, rCancelReq, rStarted, rDispatched,
        rReranPending, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted,
        notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting,
        hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn, discEpoch, finPhase,
-       finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder,
+       finConn, finEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder,
        sweepOrigHolder, connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
@@ -343,11 +338,11 @@ AdoptStarted ==
   /\ UNCHANGED dispatchCredit  \* Epoch-zero adoption has no durable dispatch record.
   /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, openPullConn,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, openPullConn,
        staleHbUsed, rStaleGrace, rCancelReq, roomOutcome, roomHasReranNote, pullPhase,
        pullConn, pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch, hbPhase,
        hbConn, hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback,
-       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase,
+       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, cancelPhase,
        sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch,
        connClaimed, fullRestarts
      >>
@@ -367,7 +362,6 @@ CarryOverEpoch(prevState) ==
 
 \* Register a new pull-consumer connection c = nextConn + 1 (register = true)
 PullRegisterBegin ==
-  /\ mMode = "pull"
   /\ rStatus /= "finished"
   /\ ~mRevoked
   /\ nextConn < MaxConn
@@ -415,11 +409,11 @@ PullRegisterBegin ==
               /\ hbGraceFallback' = (nextHbPhase = "exited")
               /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, mRevoked, staleHbUsed, outboxState, rStatus, rHolder, rEpoch,
+       mWakeable, mRevoked, staleHbUsed, outboxState, rStatus, rHolder, rEpoch,
        rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired, rStaleGrace, rCancelReq, rStarted,
        rDispatched, rReranPending, roomStatus, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase,
        pullConn, pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch, discPhase,
-       discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase,
+       discConn, discEpoch, finPhase, finConn, finEpoch, cancelPhase,
        sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder, connClaimed, dispatchCredit,
        fullRestarts
      >>
@@ -428,7 +422,6 @@ PullRegisterBegin ==
 \* (heartbeatMachine with register = false)
 \* Rejects any !register heartbeat when connection_id /= c.
 PullHeartbeatBegin(c) ==
-  /\ mMode = "pull"
   /\ rStatus /= "finished"
   /\ c \in 1..nextConn
   /\ ~mRevoked
@@ -478,16 +471,16 @@ PullHeartbeatBegin(c) ==
                 (nextHbPhase = "exited" /\ ~(rHolder = c /\ rStatus \in {"leased", "settling"}) /\ hadPriorGrace)
            /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, openPullConn, staleHbUsed, outboxState, rStatus, rHolder,
+       mWakeable, nextConn, mRevoked, openPullConn, staleHbUsed, outboxState, rStatus, rHolder,
        rEpoch, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired, rStaleGrace, rCancelReq,
        rStarted, rDispatched, rReranPending, roomStatus, roomOutcome, rFullRestarts, roomHasReranNote,
        pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch,
-       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch,
+       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
        cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob,
        connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
-\* Second half of heartbeatMachine / claimLegacyHeld / reportLegacyPrograms
+\* Second half of heartbeatMachine
 \* (durable-runs.ts:failMissingDispatch, store.ts:settleDurableRun and renewDurableRunLease)
 HeartbeatApply ==
   /\ hbPhase \notin {"none", "alive_append_resumed"}
@@ -495,8 +488,8 @@ HeartbeatApply ==
          epochMatch == (rEpoch = hbEpoch /\ rStatus /= "finished")
          staleReport == (hbEpoch > 0 /\ hbEpoch /= hbRepEpoch)
      IN
-       IF hbPhase \in {"alive", "legacy_alive"} THEN
-         IF hbSnapCancel \/ (hbPhase = "alive" /\ staleReport) THEN
+       IF hbPhase = "alive" THEN
+         IF hbSnapCancel \/ staleReport THEN
            /\ ClearHb
            /\ IF hbSnapCancel THEN
                 ApplySettle("cancelled", -1, "none", FALSE, FALSE, "none")
@@ -516,7 +509,7 @@ HeartbeatApply ==
            /\ rStaleGrace' = FALSE
            /\ connClaimed' = [connClaimed EXCEPT ![hbConn] = TRUE]
            /\ violation' =
-                IF hbPhase = "alive" /\ hbRepEpoch > 0 /\ hbRepEpoch < rEpoch
+                IF hbRepEpoch > 0 /\ hbRepEpoch < rEpoch
                 THEN "zombie_write" ELSE "none"
            /\ IF hbWasWaiting THEN
                 /\ hbPhase' = "alive_append_resumed"
@@ -527,15 +520,15 @@ HeartbeatApply ==
            /\ UNCHANGED <<rStarted, rDispatched, roomStatus, roomOutcome, dispatchCredit>>
          ELSE
            /\ ClearHb
-           /\ IF hbPhase = "alive" /\ rCancelReq /\ rStatus /= "finished" THEN
+           /\ IF rCancelReq /\ rStatus /= "finished" THEN
                 ApplySettle("cancelled", -1, "none", FALSE, FALSE, "none")
               ELSE
                 /\ violation' = "none"
                 /\ UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, roomStatus, roomOutcome>>
            /\ UNCHANGED <<rHolder, rGraceSet, rGraceExpired, rStaleGrace, rReranPending, rStarted,
                           rDispatched, connClaimed, dispatchCredit>>
-       ELSE IF hbPhase \in {"exited", "legacy_exited"} THEN
-         IF hbSnapCancel \/ (hbPhase = "exited" /\ staleReport) THEN
+       ELSE IF hbPhase = "exited" THEN
+         IF hbSnapCancel \/ staleReport THEN
            /\ ClearHb
            /\ IF hbSnapCancel THEN
                 ApplySettle("cancelled", -1, "none", FALSE, FALSE, "none")
@@ -548,19 +541,19 @@ HeartbeatApply ==
            /\ ClearHb
            /\ rStatus' = "settling"
            /\ rHolder' = hbConn
-           /\ rLeaseSet' = (hbPhase = "exited")
+           /\ rLeaseSet' = TRUE
            /\ rLeaseExpired' = FALSE
            /\ rReranPending' = FALSE
-           /\ rGraceSet' = (rGraceSet \/ hbGraceFallback \/ hbPhase = "legacy_exited")
+           /\ rGraceSet' = (rGraceSet \/ hbGraceFallback)
            /\ rGraceExpired' = (IF rGraceSet THEN rGraceExpired ELSE FALSE)
            /\ connClaimed' = [connClaimed EXCEPT ![hbConn] = TRUE]
            /\ violation' =
-                IF hbPhase = "exited" /\ hbRepEpoch > 0 /\ hbRepEpoch < rEpoch
+                IF hbRepEpoch > 0 /\ hbRepEpoch < rEpoch
                 THEN "zombie_write" ELSE "none"
            /\ UNCHANGED <<rStaleGrace, rStarted, rDispatched, roomStatus, roomOutcome, dispatchCredit>>
          ELSE
            /\ ClearHb
-           /\ IF hbPhase = "exited" /\ rCancelReq /\ rStatus /= "finished" THEN
+           /\ IF rCancelReq /\ rStatus /= "finished" THEN
                 ApplySettle("cancelled", -1, "none", FALSE, FALSE, "none")
               ELSE
                 /\ violation' = "none"
@@ -612,10 +605,10 @@ HeartbeatApply ==
                           rGraceSet, rGraceExpired, dispatchCredit>>
          /\ UNCHANGED <<rStaleGrace, rStarted, rDispatched, roomStatus, roomOutcome, connClaimed>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rEpoch, rCancelReq, rFullRestarts, roomHasReranNote,
        pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch,
-       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch,
+       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
        cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob,
        connJobEpoch, fullRestarts
      >>
@@ -632,168 +625,35 @@ HeartbeatAppendResumed ==
        /\ roomStatus' = "running"
        /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rStatus, rHolder, rEpoch, rLeaseSet,
        rLeaseExpired, rGraceSet, rGraceExpired, rStaleGrace, rCancelReq, rStarted,
        rDispatched, rReranPending, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn,
        pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch, discPhase, discConn,
-       discEpoch, finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase,
+       discEpoch, finPhase, finConn, finEpoch, cancelPhase, sweepPhase,
        sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch, connClaimed,
        dispatchCredit, fullRestarts
      >>
 
 \* ---------------------------------------------------------------------------
-\* 3. Legacy SSE protocol actions (durable-runs.ts:3686-4059)
-\* ---------------------------------------------------------------------------
-
-LegacyConnect ==
-  /\ mMode = "legacy"
-  /\ rStatus /= "finished"
-  /\ ~mRevoked
-  /\ nextConn < MaxConn
-  /\ (nextConn = 0 \/ rStatus /= "none" \/ outboxState /= "none")
-  /\ LET c == nextConn + 1
-     IN /\ nextConn' = c
-        /\ mConn' = c
-        /\ mProg' = "none"
-        /\ mFresh' = TRUE
-        /\ mGraceActive' = TRUE
-        /\ violation' = "none"
-  /\ UNCHANGED <<
-       mMode, mWakeable, mRevoked, openPullConn, staleHbUsed, outboxState, rStatus, rHolder,
-       rEpoch, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired, rStaleGrace, rCancelReq,
-       rStarted, rDispatched, rReranPending, roomStatus, roomOutcome, rFullRestarts, roomHasReranNote,
-       pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch,
-       hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus,
-       hbGraceFallback, discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
-       finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
-       connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
-     >>
-
-LegacyClaimBegin(c) ==
-  /\ mMode = "legacy"
-  /\ c \in 1..nextConn
-  /\ ~mRevoked
-  /\ mConn = c
-  /\ mProg = "none"
-  /\ hbPhase = "none"
-  /\ rStatus \in {"queued", "leased", "waiting", "settling"}
-  /\ ~rCancelReq
-  /\ ActiveInflight < MaxInflight
-  /\ \E rep \in {"alive", "exited"} :
-       /\ (connHasJob[c] = rep \/ CanCarryOver(rep))
-       /\ LET repEp == IF connHasJob[c] = rep THEN connJobEpoch[c] ELSE CarryOverEpoch(rep)
-          IN /\ mFresh' = TRUE
-             /\ mGraceActive' = TRUE
-             /\ connHasJob' = [k \in Conns |-> IF k = c THEN rep ELSE "none"]
-             /\ connJobEpoch' = [connJobEpoch EXCEPT ![c] = repEp]
-             /\ hbPhase' = IF rep = "alive" THEN "legacy_alive" ELSE "legacy_exited"
-             /\ hbConn' = c
-             /\ hbEpoch' = rEpoch
-             /\ hbRepEpoch' = 0
-             /\ hbWasWaiting' = (rep = "alive" /\ rStatus = "waiting")
-             /\ hbSnapCancel' = FALSE
-             /\ hbSnapStatus' = "none"
-             /\ hbGraceFallback' = FALSE
-             /\ violation' = "none"
-  /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, openPullConn, staleHbUsed,
-       outboxState, rStatus, rHolder, rEpoch, rLeaseSet, rLeaseExpired, rGraceSet,
-       rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending,
-       roomStatus, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch,
-       pullWasStarted, notePhase, noteConn, noteEpoch, discPhase, discConn, discEpoch,
-       finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch,
-       sweepHolder, sweepOrigHolder, connClaimed, dispatchCredit, fullRestarts
-     >>
-
-LegacyReportProgramsBegin(c) ==
-  /\ mMode = "legacy"
-  /\ rStatus /= "finished"
-  /\ c \in 1..nextConn
-  /\ ~mRevoked
-  /\ mConn = c
-  /\ mProg = "none"
-  /\ hbPhase = "none"
-  /\ \E progArg \in {"ready", "not_ready"} :
-       LET nextHbPhase ==
-             IF rStatus \in {"none", "finished"} THEN "none"
-             ELSE IF rCancelReq THEN "omit_cancel"
-             ELSE IF rHolder /= c /\ rGraceSet /\ rGraceExpired THEN "omit_expire"
-             ELSE IF rStarted /\ rHolder /= c /\ rStatus /= "settling" THEN
-               IF rDispatched THEN "omit_drop"
-               ELSE "omit_rerun"
-             ELSE "none"
-       IN /\ (nextHbPhase = "none" \/ ActiveInflight < MaxInflight)
-          /\ mProg' = progArg
-          /\ mFresh' = TRUE
-          /\ mGraceActive' = TRUE
-          /\ hbPhase' = nextHbPhase
-          /\ hbConn' = IF nextHbPhase = "none" THEN 0 ELSE c
-          /\ hbEpoch' = IF nextHbPhase = "none" THEN 0 ELSE rEpoch
-          /\ hbRepEpoch' = 0
-          /\ hbWasWaiting' = FALSE
-          /\ hbSnapCancel' = FALSE
-          /\ hbSnapStatus' = IF nextHbPhase = "omit_expire" THEN rStatus ELSE "none"
-          /\ hbGraceFallback' = FALSE
-          /\ violation' = "none"
-  /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, openPullConn, staleHbUsed,
-       outboxState, rStatus, rHolder, rEpoch, rLeaseSet, rLeaseExpired, rGraceSet,
-       rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending,
-       roomStatus, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch,
-       pullWasStarted, notePhase, noteConn, noteEpoch, discPhase, discConn, discEpoch,
-       finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch,
-       sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch, connClaimed,
-       dispatchCredit, fullRestarts
-     >>
-
-LegacyTouch(c) ==
-  /\ mMode = "legacy"
-  /\ rStatus /= "finished"
-  /\ c \in 1..nextConn
-  /\ ~mRevoked
-  /\ mConn = c
-  /\ (~mFresh \/ (rStatus = "leased" /\ rHolder = c /\ rLeaseExpired))
-  /\ mFresh' = TRUE
-  /\ mGraceActive' = TRUE
-  /\ violation' = "none"
-  /\ IF rStatus = "leased" /\ rHolder = c THEN
-       /\ rLeaseSet' = TRUE
-       /\ rLeaseExpired' = FALSE
-     ELSE
-       UNCHANGED <<rLeaseSet, rLeaseExpired>>
-  /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, openPullConn,
-       staleHbUsed, outboxState, rStatus, rHolder, rEpoch, rGraceSet, rGraceExpired,
-       rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending, roomStatus,
-       roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted,
-       notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch, hbRepEpoch,
-       hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn,
-       discEpoch, finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase,
-       sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch, connClaimed,
-       dispatchCredit, fullRestarts
-     >>
-
-\* ---------------------------------------------------------------------------
-\* 4. Pull & dispatch pipeline (durable-runs.ts:1697-2206, 2510-2546, 3221-3536)
+\* 3. Pull & dispatch pipeline (durable-runs.ts:1697-2206, 2510-2546, 3221-3536)
 \* ---------------------------------------------------------------------------
 
 \* Pull consumer stops keeping an open long-poll (e.g. between polls while TTL elapses)
 ClosePull(c) ==
-  /\ mMode = "pull"
   /\ rStatus = "leased"
   /\ rLeaseExpired
   /\ openPullConn = c
   /\ openPullConn' = 0
   /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        staleHbUsed, outboxState, rStatus, rHolder, rEpoch, rLeaseSet, rLeaseExpired,
        rGraceSet, rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched,
        rReranPending, roomStatus, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn,
        pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch, hbPhase, hbConn,
        hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback,
-       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch,
+       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
        cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
        connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
@@ -837,12 +697,12 @@ PullClaim(c) ==
        /\ violation' = "none"
        /\ UNCHANGED <<roomStatus, roomOutcome>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, openPullConn,
+       mWakeable, nextConn, mRevoked, mConn, mProg, openPullConn,
        staleHbUsed, outboxState, rGraceSet, rGraceExpired, rStaleGrace, rCancelReq,
        rStarted, rReranPending, rFullRestarts, roomHasReranNote, notePhase, noteConn, noteEpoch,
        hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus,
        hbGraceFallback, discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
-       finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
+       cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
        connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
@@ -919,11 +779,11 @@ PullBuildStart ==
                              roomStatus, roomOutcome>>
          /\ UNCHANGED rStaleGrace
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rEpoch, rCancelReq, rFullRestarts,
        roomHasReranNote, notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch,
        hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback,
-       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch,
+       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
        cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
        connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
@@ -936,17 +796,17 @@ PullStopRepeatedRestart ==
   /\ pullConn' = 0 /\ pullEpoch' = 0 /\ pullWasStarted' = FALSE
   /\ ApplyFailureOrAbort("failed_disconnected", pullEpoch, "none")
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rHolder, rEpoch, rGraceSet, rGraceExpired,
        rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending, rFullRestarts,
        roomHasReranNote, notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch,
        hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase,
-       discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase,
+       discConn, discEpoch, finPhase, finConn, finEpoch, cancelPhase,
        sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch,
        connClaimed, dispatchCredit, fullRestarts
      >>
 
-\* dispatchMachineJobs -> store.markMachineRunsDispatched (both pull and legacy SSE)
+\* dispatchMachineJobs -> store.markMachineRunsDispatched
 \* Atomically clears grace_since/grace_deadline and increments full_restarts (guarding full_restarts = 0).
 \* (full-restart.ts:244-294, store.ts:579-630)
 PullDispatch ==
@@ -974,7 +834,7 @@ PullDispatch ==
                  ELSE rFullRestarts
             /\ IF pullWasStarted THEN
                  IF notePhase = "none" THEN
-                   /\ notePhase' = IF mMode = "pull" THEN "pull" ELSE "legacy"
+                   /\ notePhase' = "pull"
                    /\ noteConn' = pullConn
                    /\ noteEpoch' = pullEpoch
                    /\ violation' = "none"
@@ -1035,11 +895,11 @@ PullDispatch ==
             /\ UNCHANGED <<rStaleGrace, rFullRestarts, roomHasReranNote, notePhase, noteConn, noteEpoch,
                            connHasJob, connJobEpoch, dispatchCredit, fullRestarts>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rEpoch, rCancelReq,
        hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus,
        hbGraceFallback, discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
-       finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
+       cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
        connClaimed
      >>
 
@@ -1047,7 +907,6 @@ PullDispatch ==
 \* dispatchMachineJobs releases undelivered jobs via releaseUndeliveredMachineJob
 \* (full-restart.ts:68-129, 245-248)
 PullAbortBeforeDispatch ==
-  /\ mMode = "pull"
   /\ pullPhase = "started"
   /\ pullPhase' = "none"
   /\ pullConn' = 0 /\ pullEpoch' = 0 /\ pullWasStarted' = FALSE
@@ -1086,11 +945,11 @@ PullAbortBeforeDispatch ==
        /\ UNCHANGED <<rStatus, rHolder, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired,
                       rStarted, rDispatched, rReranPending, roomStatus, roomOutcome>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rEpoch, rStaleGrace, rCancelReq, rFullRestarts,
        roomHasReranNote, notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch,
        hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback,
-       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch,
+       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
        cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
        connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
@@ -1099,7 +958,6 @@ PullAbortBeforeDispatch ==
 \* dispatchMachineJobs releases the run with undoRestart=true (restoring full_restarts=0 and grace)
 \* without appending run.resumed(reran: true) (full-restart.ts:295-305, 317-335).
 PullAbortAfterDispatch ==
-  /\ mMode = "pull"
   /\ notePhase = "pull"
   /\ notePhase' = "none"
   /\ noteConn' = 0 /\ noteEpoch' = 0
@@ -1127,11 +985,11 @@ PullAbortAfterDispatch ==
        /\ UNCHANGED <<rStatus, rHolder, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired,
                       rDispatched, rReranPending, rFullRestarts, roomStatus, roomOutcome>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rEpoch, rStaleGrace, rCancelReq, rStarted,
        roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted, hbPhase, hbConn,
        hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback,
-       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch,
+       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
        cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
        connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
@@ -1141,7 +999,7 @@ PullAbortAfterDispatch ==
 \* on noteConn before appending [run.recovering, run.resumed(reran: true)] and delivering the job
 \* (full-restart.ts:190-242, 306-336).
 PullNoteRestart ==
-  /\ notePhase \in {"pull", "legacy"}
+  /\ notePhase = "pull"
   /\ LET noteOk ==
            /\ roomStatus /= "finished"
            /\ rStatus = "leased"
@@ -1201,16 +1059,16 @@ PullNoteRestart ==
                  /\ UNCHANGED <<rStatus, rHolder, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired,
                                 rDispatched, rReranPending, rFullRestarts, roomStatus, roomOutcome>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rEpoch, rStaleGrace, rCancelReq, rStarted,
        pullPhase, pullConn, pullEpoch, pullWasStarted, hbPhase, hbConn, hbEpoch, hbRepEpoch,
        hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn,
-       discEpoch, finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase,
+       discEpoch, finPhase, finConn, finEpoch, cancelPhase, sweepPhase,
        sweepEpoch, sweepHolder, sweepOrigHolder, connClaimed
      >>
 
 \* ---------------------------------------------------------------------------
-\* 5. Disconnect & detach (durable-runs.ts:3287-3356, 3715-3786, store.ts:944-976)
+\* 4. Disconnect (durable-runs.ts:3287-3356, 3715-3786, store.ts:944-976)
 \* ---------------------------------------------------------------------------
 
 DisconnectBegin(c) ==
@@ -1234,17 +1092,17 @@ DisconnectBegin(c) ==
        /\ discEpoch' = IF nextDiscPhase = "none" THEN 0 ELSE rEpoch
        /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mFresh, staleHbUsed, outboxState, rStatus, rHolder,
+       mWakeable, nextConn, mRevoked, mFresh, staleHbUsed, outboxState, rStatus, rHolder,
        rEpoch, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired, rStaleGrace, rCancelReq,
        rStarted, rDispatched, rReranPending, roomStatus, roomOutcome, rFullRestarts, roomHasReranNote,
        pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch,
        hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus,
-       hbGraceFallback, finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase,
+       hbGraceFallback, finPhase, finConn, finEpoch, cancelPhase, sweepPhase,
        sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch, connClaimed,
        dispatchCredit, fullRestarts
      >>
 
-\* Second step of disconnectOnClientAbort / connectLegacyStream detach
+\* Second step of disconnectOnClientAbort
 \* (durable-runs.ts:3287-3356, 3715-3786)
 \* Both renewDurableRunLease calls pass expectedLeaseHolder = discConn, and room.append runs only if moved.
 DisconnectApply ==
@@ -1258,10 +1116,9 @@ DisconnectApply ==
          /\ rLeaseSet' = FALSE
          /\ rLeaseExpired' = FALSE
          /\ rGraceSet' = TRUE
-         /\ rGraceExpired' = (IF mMode = "pull" /\ rGraceSet THEN rGraceExpired ELSE FALSE)
-         /\ rStaleGrace' = (IF mMode = "pull" THEN rStaleGrace ELSE FALSE)
+         /\ rGraceExpired' = (IF rGraceSet THEN rGraceExpired ELSE FALSE)
          /\ roomStatus' = IF roomStatus \notin {"waiting", "finished"} THEN "waiting" ELSE roomStatus
-         /\ UNCHANGED roomOutcome
+         /\ UNCHANGED <<rStaleGrace, roomOutcome>>
        ELSE
          /\ violation' = "none"
          /\ UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired,
@@ -1280,17 +1137,17 @@ DisconnectApply ==
          /\ UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired,
                         rStaleGrace, roomStatus, roomOutcome>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rHolder, rEpoch, rCancelReq, rStarted,
        rDispatched, rReranPending, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch,
        pullWasStarted, notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch,
        hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback, finPhase,
-       finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder,
+       finConn, finEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder,
        sweepOrigHolder, connHasJob, connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
 \* ---------------------------------------------------------------------------
-\* 6. Machine execution, steps, and result settlement (durable-runs.ts:3537-3651)
+\* 5. Machine execution, steps, and result settlement (durable-runs.ts:3537-3651)
 \* ---------------------------------------------------------------------------
 
 JobExitsOnMachine(c) ==
@@ -1300,14 +1157,14 @@ JobExitsOnMachine(c) ==
   /\ connHasJob' = [connHasJob EXCEPT ![c] = "exited"]
   /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rStatus, rHolder, rEpoch, rLeaseSet,
        rLeaseExpired, rGraceSet, rGraceExpired, rStaleGrace, rCancelReq, rStarted,
        rDispatched, rReranPending, roomStatus, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase,
        pullConn, pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch, hbPhase,
        hbConn, hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus,
        hbGraceFallback, discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
-       finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
+       cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder,
        connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
 
@@ -1317,37 +1174,30 @@ RecordSteps(c) ==
   /\ ~mRevoked
   /\ connHasJob[c] = "alive"
   /\ LET ep == connJobEpoch[c]
-         legacyBlocked ==
-           (mMode = "legacy") /\
-           (mConn /= 0 /\ mConn /= rHolder /\ mProg /= "none")
          accepted ==
            /\ rStatus \in {"queued", "leased", "waiting", "settling"}
            /\ ~rCancelReq
            /\ ~rReranPending
-           /\ ~legacyBlocked
-           /\ (mMode = "legacy" \/ rEpoch = 0 \/ rEpoch = ep)
+           /\ (rEpoch = 0 \/ rEpoch = ep)
      IN
        /\ accepted
        /\ ( (rStatus = "leased" /\ rLeaseExpired)
-            \/ (mMode = "pull" /\ ep > 0 /\ ep < rEpoch)
-            \/ (mMode = "legacy" /\ rReranPending) )
+            \/ (ep > 0 /\ ep < rEpoch) )
        /\ violation' =
-            IF (mMode = "pull" /\ ep > 0 /\ ep < rEpoch)
-               \/ (mMode = "legacy" /\ rReranPending)
-            THEN "zombie_write" ELSE "none"
+            IF ep > 0 /\ ep < rEpoch THEN "zombie_write" ELSE "none"
        /\ IF rStatus = "leased" THEN
             /\ rLeaseSet' = TRUE
             /\ rLeaseExpired' = FALSE
           ELSE
             UNCHANGED <<rLeaseSet, rLeaseExpired>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rStatus, rHolder, rEpoch, rGraceSet,
        rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending,
        roomStatus, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch,
        pullWasStarted, notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch,
        hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase,
-       discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase,
+       discConn, discEpoch, finPhase, finConn, finEpoch, cancelPhase,
        sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch,
        connClaimed, dispatchCredit, fullRestarts
      >>
@@ -1359,37 +1209,28 @@ FinishBegin(c) ==
   /\ connHasJob[c] = "exited"
   /\ finPhase = "none"
   /\ LET ep == connJobEpoch[c]
-         legacyBlocked ==
-           (mMode = "legacy") /\
-           (mConn /= 0 /\ mConn /= rHolder /\ mProg /= "none")
          liveEligible ==
            /\ rStatus \in {"leased", "waiting", "settling"}
            /\ ~rCancelReq
            /\ ~rReranPending
-           /\ (mMode = "legacy" \/ rEpoch = 0 \/ rEpoch = ep)
-           /\ (mMode = "pull" \/ mConn = 0 \/ mConn = c)
+           /\ (rEpoch = 0 \/ rEpoch = ep)
      IN
        IF rStatus \in {"none", "finished"} \/ rReranPending THEN
          /\ violation' = IF liveEligible THEN "result_dropped" ELSE "none"
          /\ UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, roomStatus, roomOutcome,
-                        finPhase, finConn, finEpoch, finOrigEpoch>>
+                        finPhase, finConn, finEpoch>>
        ELSE IF rCancelReq THEN
          /\ ApplySettle("cancelled", -1, "none", FALSE, FALSE, "none")
-         /\ UNCHANGED <<finPhase, finConn, finEpoch, finOrigEpoch>>
-       ELSE IF legacyBlocked THEN
-         /\ violation' = IF liveEligible THEN "result_dropped" ELSE "none"
-         /\ UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, roomStatus, roomOutcome,
-                        finPhase, finConn, finEpoch, finOrigEpoch>>
+         /\ UNCHANGED <<finPhase, finConn, finEpoch>>
        ELSE
          /\ ActiveInflight < MaxInflight
          /\ finPhase' = "settling"
          /\ finConn' = c
-         /\ finEpoch' = IF mMode = "pull" THEN ep ELSE rEpoch
-         /\ finOrigEpoch' = rEpoch
+         /\ finEpoch' = ep
          /\ violation' = "none"
          /\ UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, roomStatus, roomOutcome>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rHolder, rEpoch, rGraceSet,
        rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending,
        rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase,
@@ -1409,13 +1250,11 @@ FinishApply ==
            /\ ~rReranPending
            /\ ~mRevoked
            /\ (finEpoch = -1 \/ rEpoch = 0 \/ rEpoch = finEpoch)
-           /\ (mMode = "pull" \/ mConn = 0 \/ mConn = finConn)
          isZombie ==
-           (mMode = "pull" /\ finEpoch > 0 /\ finEpoch < rEpoch)
-           \/ (mMode = "legacy" /\ (rEpoch > finOrigEpoch \/ rReranPending))
+           finEpoch > 0 /\ finEpoch < rEpoch
      IN
        /\ finPhase' = "none"
-       /\ finConn' = 0 /\ finEpoch' = 0 /\ finOrigEpoch' = 0
+       /\ finConn' = 0 /\ finEpoch' = 0
        /\ IF accepted THEN
             /\ ApplySettle("replied", finEpoch, "none", TRUE, TRUE,
                            IF isZombie THEN "zombie_write" ELSE "none")
@@ -1429,7 +1268,7 @@ FinishApply ==
                  /\ UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, roomStatus, roomOutcome>>
             /\ UNCHANGED connHasJob
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rHolder, rEpoch, rGraceSet,
        rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending,
        rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase,
@@ -1440,7 +1279,7 @@ FinishApply ==
      >>
 
 \* ---------------------------------------------------------------------------
-\* 7. Time ticks & control sweeper reconcileOnce (durable-runs.ts:2209-2508)
+\* 6. Time ticks & control sweeper reconcileOnce (durable-runs.ts:2209-2508)
 \* ---------------------------------------------------------------------------
 
 TickLeaseTtl ==
@@ -1451,13 +1290,13 @@ TickLeaseTtl ==
        IF rStatus \in {"leased", "settling"} /\ rLeaseSet THEN TRUE ELSE rLeaseExpired
   /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rStatus, rHolder, rEpoch, rLeaseSet,
        rGraceSet, rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched,
        rReranPending, roomStatus, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn,
        pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch, hbPhase, hbConn,
        hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback,
-       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch,
+       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
        cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob,
        connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
@@ -1471,13 +1310,13 @@ TickRunGrace ==
   /\ rGraceExpired' = TRUE
   /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rStatus, rHolder, rEpoch, rLeaseSet,
        rLeaseExpired, rGraceSet, rStaleGrace, rCancelReq, rStarted, rDispatched,
        rReranPending, roomStatus, roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn,
        pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch, hbPhase, hbConn,
        hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback,
-       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch, finOrigEpoch,
+       discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
        cancelPhase, sweepPhase, sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob,
        connJobEpoch, connClaimed, dispatchCredit, fullRestarts
      >>
@@ -1493,13 +1332,13 @@ TickGrace ==
   /\ rGraceExpired' = IF rGraceSet THEN TRUE ELSE rGraceExpired
   /\ violation' = "none"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, openPullConn,
+       mWakeable, nextConn, mRevoked, mConn, mProg, openPullConn,
        staleHbUsed, outboxState, rStatus, rHolder, rEpoch, rLeaseSet, rGraceSet,
        rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending, roomStatus,
        roomOutcome, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted,
        notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch, hbRepEpoch,
        hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn,
-       discEpoch, finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase,
+       discEpoch, finPhase, finConn, finEpoch, cancelPhase, sweepPhase,
        sweepEpoch, sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch, connClaimed,
        dispatchCredit, fullRestarts
      >>
@@ -1524,7 +1363,7 @@ ReconcileBegin ==
              /\ sweepHolder' = 0
              /\ UNCHANGED <<mConn, mProg, mGraceActive, openPullConn>>
            ELSE IF mConn /= 0 /\ mConn = rHolder /\
-                   ((mMode = "pull" /\ openPullConn = mConn) \/ (mMode = "legacy" /\ mFresh)) THEN
+                   openPullConn = mConn THEN
              /\ sweepPhase' = "lease_renew"
              /\ sweepEpoch' = rEpoch
              /\ sweepHolder' = 0
@@ -1533,7 +1372,7 @@ ReconcileBegin ==
              LET staleDisconnect == (mConn /= 0 /\ ~mFresh)
                  nextMConn == IF staleDisconnect THEN 0 ELSE mConn
                  nextMProg == IF staleDisconnect THEN "none" ELSE mProg
-                 undeliveredPull == (mMode = "pull" /\ rEpoch > 0 /\ ~rDispatched)
+                 undeliveredPull == (rEpoch > 0 /\ ~rDispatched)
              IN
                /\ mConn' = nextMConn
                /\ mProg' = nextMProg
@@ -1582,13 +1421,13 @@ ReconcileBegin ==
         /\ sweepOrigHolder' = 0
         /\ UNCHANGED <<mConn, mProg, mGraceActive, openPullConn>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mFresh, staleHbUsed, outboxState, rStatus, rHolder,
+       mWakeable, nextConn, mRevoked, mFresh, staleHbUsed, outboxState, rStatus, rHolder,
        rEpoch, rLeaseSet, rLeaseExpired, rGraceSet, rGraceExpired, rStaleGrace, rCancelReq,
        rStarted, rDispatched, rReranPending, roomStatus, roomOutcome, rFullRestarts, roomHasReranNote,
        pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase, noteConn, noteEpoch,
        hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting, hbSnapCancel, hbSnapStatus,
        hbGraceFallback, discPhase, discConn, discEpoch, finPhase, finConn, finEpoch,
-       finOrigEpoch, cancelPhase, connHasJob, connJobEpoch, connClaimed, dispatchCredit,
+       cancelPhase, connHasJob, connJobEpoch, connClaimed, dispatchCredit,
        fullRestarts
      >>
 
@@ -1677,12 +1516,12 @@ ReconcileApply ==
                                         IF staleGraceKill THEN "stale_disconnect" ELSE "none")
          /\ UNCHANGED <<mGraceActive, rHolder, rGraceSet, rGraceExpired, rReranPending, dispatchCredit>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, openPullConn,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, openPullConn,
        staleHbUsed, outboxState, rEpoch, rStaleGrace, rCancelReq, rStarted, rDispatched,
        rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase,
        noteConn, noteEpoch, hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting,
        hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn, discEpoch,
-       finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase, connHasJob, connJobEpoch,
+       finPhase, finConn, finEpoch, cancelPhase, connHasJob, connJobEpoch,
        connClaimed, fullRestarts
      >>
 
@@ -1708,13 +1547,13 @@ CancelRunBegin ==
        /\ cancelPhase' = IF rStatus \in {"queued", "waiting", "settling"} THEN "settle" ELSE "none"
        /\ UNCHANGED <<rStatus, roomStatus, roomOutcome>>
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rHolder, rEpoch, rLeaseSet,
        rLeaseExpired, rGraceSet, rGraceExpired, rStaleGrace, rStarted, rDispatched,
        rReranPending, rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted,
        notePhase, noteConn, noteEpoch, hbPhase, hbConn, hbEpoch, hbRepEpoch,
        hbWasWaiting, hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn,
-       discEpoch, finPhase, finConn, finEpoch, finOrigEpoch, sweepPhase, sweepEpoch,
+       discEpoch, finPhase, finConn, finEpoch, sweepPhase, sweepEpoch,
        sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch, connClaimed,
        dispatchCredit, fullRestarts
      >>
@@ -1742,13 +1581,13 @@ CancelRunSettle ==
             /\ roomStatus' = "finished"
             /\ roomOutcome' = "cancelled"
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
+       mWakeable, nextConn, mRevoked, mConn, mProg, mFresh, mGraceActive,
        openPullConn, staleHbUsed, outboxState, rHolder, rEpoch, rGraceSet,
        rGraceExpired, rStaleGrace, rStarted, rDispatched, rReranPending,
        rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase,
        noteConn, noteEpoch, hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting,
        hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn, discEpoch,
-       finPhase, finConn, finEpoch, finOrigEpoch, sweepPhase, sweepEpoch, sweepHolder,
+       finPhase, finConn, finEpoch, sweepPhase, sweepEpoch, sweepHolder,
        sweepOrigHolder, connHasJob, connJobEpoch, connClaimed, dispatchCredit,
        fullRestarts
      >>
@@ -1766,12 +1605,12 @@ RevokeMachine ==
   /\ openPullConn' = 0
   /\ ApplyFailureOrAbort("failed_revoked", -1, "none")
   /\ UNCHANGED <<
-       mMode, mWakeable, nextConn, staleHbUsed, outboxState, rHolder, rEpoch, rGraceSet,
+       mWakeable, nextConn, staleHbUsed, outboxState, rHolder, rEpoch, rGraceSet,
        rGraceExpired, rStaleGrace, rCancelReq, rStarted, rDispatched, rReranPending,
        rFullRestarts, roomHasReranNote, pullPhase, pullConn, pullEpoch, pullWasStarted, notePhase,
        noteConn, noteEpoch, hbPhase, hbConn, hbEpoch, hbRepEpoch, hbWasWaiting,
        hbSnapCancel, hbSnapStatus, hbGraceFallback, discPhase, discConn, discEpoch,
-       finPhase, finConn, finEpoch, finOrigEpoch, cancelPhase, sweepPhase, sweepEpoch,
+       finPhase, finConn, finEpoch, cancelPhase, sweepPhase, sweepEpoch,
        sweepHolder, sweepOrigHolder, connHasJob, connJobEpoch, connClaimed,
        dispatchCredit, fullRestarts
      >>
@@ -1789,10 +1628,6 @@ Next ==
   \/ \E c \in Conns : PullHeartbeatBegin(c)
   \/ HeartbeatApply
   \/ HeartbeatAppendResumed
-  \/ LegacyConnect
-  \/ \E c \in Conns : LegacyClaimBegin(c)
-  \/ \E c \in Conns : LegacyReportProgramsBegin(c)
-  \/ \E c \in Conns : LegacyTouch(c)
   \/ \E c \in Conns : ClosePull(c)
   \/ \E c \in Conns : PullClaim(c)
   \/ PullBuildStart
@@ -1862,7 +1697,6 @@ TerminalAndCancelHonored ==
 \*      on a ready connection that omitted or lost them;
 \*    - settling runs have either grace_deadline or lease_expires_at.
 StrandedUndeliveredLease ==
-  /\ mMode = "pull"
   /\ rStatus = "leased"
   /\ pullPhase = "none"
   /\ notePhase = "none"
@@ -1882,7 +1716,7 @@ StrandedWaitingOnReady ==
   /\ hbPhase = "none"
   /\ discPhase = "none"
   /\ rHolder = mConn
-  /\ (mMode = "legacy" \/ connHasJob[mConn] = "none")
+  /\ connHasJob[mConn] = "none"
 
 NoStrandedRun ==
   /\ (rStatus = "leased" => (rLeaseSet /\ ~StrandedUndeliveredLease))

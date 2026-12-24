@@ -377,7 +377,9 @@ export const MachinePullResponse = z.object({
 });
 export type MachinePullResponse = z.infer<typeof MachinePullResponse>;
 
-// Every route the machine program calls, with its token as the credential.
+// Every route the machine program calls, with its token as the credential. The
+// server no longer serves jobs, programs and held, which only 1.x used. The
+// recorded 2.x samples still name them, so they leave with contract 3.0.0.
 export const machineApi = {
 	jobs: route({
 		method: "GET",

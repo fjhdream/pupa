@@ -1,5 +1,4 @@
 type Vars = {
-	mMode: string;
 	mRevoked: boolean;
 	mConn: number;
 	mProg: string;
@@ -41,7 +40,6 @@ export const group = (v: Vars) => {
 };
 
 export const state = (v: Vars) => {
-	const mode = v.mMode === "legacy" ? "legacy" : "pull";
 	const conn = v.mRevoked
 		? "revoked"
 		: v.mConn === 0
@@ -58,25 +56,25 @@ export const state = (v: Vars) => {
 
 	switch (v.violation) {
 		case "stale_disconnect":
-			return `Stale disconnect overwrote or killed live run (${mode}, ${conn})`;
+			return `Stale disconnect overwrote or killed live run (${conn})`;
 		case "claimed_resent":
-			return `Claimed run resent (${mode}, ${conn})`;
+			return `Claimed run resent (${conn})`;
 		case "dup_dispatch":
-			return `Duplicate run dispatched (${mode}, ${conn})`;
+			return `Duplicate run dispatched (${conn})`;
 		case "repeated_full_restart":
-			return `Second full restart dispatched (${mode}, ${conn})`;
+			return `Second full restart dispatched (${conn})`;
 		case "dispatched_cancelled":
-			return `Cancelled run dispatched (${mode}, ${conn})`;
+			return `Cancelled run dispatched (${conn})`;
 		case "dispatched_stopped":
-			return `Stopped machine received run (${mode}, ${conn})`;
+			return `Stopped machine received run (${conn})`;
 		case "zombie_write":
-			return `Stale write accepted (${mode}, ${conn})`;
+			return `Stale write accepted (${conn})`;
 		case "result_dropped":
-			return `Live result rejected 404 (${mode}, ${conn})`;
+			return `Live result rejected 404 (${conn})`;
 		case "cancel_overridden":
-			return `Cancelled run settled as ${v.roomOutcome} (${mode})`;
+			return `Cancelled run settled as ${v.roomOutcome}`;
 		case "post_finish_event":
-			return `Post-finish recovery event appended (${mode})`;
+			return `Post-finish recovery event appended`;
 		default:
 			break;
 	}
@@ -86,8 +84,8 @@ export const state = (v: Vars) => {
 	}
 	if (v.rStatus === "none") {
 		return v.outboxState === "pending"
-			? `Queued in outbox (${mode}, ${conn})`
-			: `No run (${mode}, ${conn})`;
+			? `Queued in outbox (${conn})`
+			: `No run (${conn})`;
 	}
 	const cancelTag = v.rCancelReq ? ", cancelling" : "";
 	if (v.rStatus === "leased") {
@@ -97,17 +95,17 @@ export const state = (v: Vars) => {
 				: v.pullPhase === "started"
 					? " awaiting dispatch"
 					: "";
-		return `Leased ep ${v.rEpoch} on conn ${v.rHolder}${phase}${cancelTag} (${mode}, ${conn})`;
+		return `Leased ep ${v.rEpoch} on conn ${v.rHolder}${phase}${cancelTag} (${conn})`;
 	}
 	if (v.rStatus === "waiting") {
 		return v.rReranPending
-			? `Waiting for rerun${cancelTag} (${mode}, ${conn})`
-			: `Waiting in grace${cancelTag} (${mode}, ${conn})`;
+			? `Waiting for rerun${cancelTag} (${conn})`
+			: `Waiting in grace${cancelTag} (${conn})`;
 	}
 	if (v.rStatus === "settling") {
-		return `Settling exited run${cancelTag} (${mode}, ${conn})`;
+		return `Settling exited run${cancelTag} (${conn})`;
 	}
-	return `Queued in DB${cancelTag} (${mode}, ${conn})`;
+	return `Queued in DB${cancelTag} (${conn})`;
 };
 
 export const step = (action: string, from: Vars, to: Vars) => {
@@ -121,11 +119,11 @@ export const step = (action: string, from: Vars, to: Vars) => {
 		case "AdoptStarted":
 			return "server restarts and adopts started run";
 		case "PullRegisterBegin":
-			return `pull machine registers conn ${to.mConn}`;
+			return `machine registers conn ${to.mConn}`;
 		case "PullHeartbeatBegin":
 			return to.violation === "stop_resurrect"
 				? "in-flight heartbeat resurrects stopped machine"
-				: "pull machine sends heartbeat";
+				: "machine sends heartbeat";
 		case "HeartbeatApply":
 			if (
 				from.hbPhase === "omit_drop" &&
@@ -139,14 +137,6 @@ export const step = (action: string, from: Vars, to: Vars) => {
 			return to.violation === "post_finish_event"
 				? "heartbeat appends resumed after finish"
 				: "heartbeat appends resumed note";
-		case "LegacyConnect":
-			return `legacy SSE opens conn ${to.mConn}`;
-		case "LegacyClaimBegin":
-			return "legacy SSE claims held run";
-		case "LegacyReportProgramsBegin":
-			return "legacy SSE reports programs";
-		case "LegacyTouch":
-			return "legacy SSE refreshes lease";
 		case "ClosePull":
 			return "pull long-poll closes between requests";
 		case "PullClaim":

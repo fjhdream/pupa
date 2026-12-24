@@ -11,10 +11,7 @@ import {
 } from "../../packages/contract/src/events.ts";
 import { newId, RunId } from "../../packages/contract/src/ids.ts";
 import { MessageImage } from "../../packages/contract/src/images.ts";
-import {
-	machineConnectionHeader,
-	machinePaths,
-} from "../../packages/contract/src/machine-api.ts";
+import { machinePaths } from "../../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
@@ -72,6 +69,7 @@ import {
 	inviteToJoin,
 	json,
 	listen,
+	openReadyMachine,
 	outcomeOf,
 	queuedRunIds,
 	quietLog,
@@ -1028,111 +1026,6 @@ test("8. zombie machine holders are fenced when omitting epoch or immediately up
 		}),
 	});
 	assert.equal(replacedResult.status, 404);
-});
-
-test("9. legacy SSE machine clients stay online past machineLeaseTtlMs and exited held claims settle on grace expiry", async (t) => {
-	const databaseUrl = await createTestDatabase();
-	const pupa = await startPupa({
-		databaseUrl,
-		limits: { disconnectGraceMs: 600, heartbeatMs: 2_000 },
-		contract: {
-			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
-		},
-	});
-	const store = await openPostgresStore(databaseUrl);
-	t.after(async () => {
-		await pupa.close();
-		await store.close();
-	});
-
-	const ana = await setUpAdmin(pupa.app);
-	const delivery = await createDelivery(ana.client, { title: "Legacy SSE" });
-	const machine = await createMachine(ana.client, "Old Box");
-	const legacyHeaders = {
-		[contractHeader]: "1.9.0",
-		authorization: `Bearer ${machine.token}`,
-	};
-
-	const openLegacySse = async () => {
-		const res = await pupa.app.request(machinePaths.jobs, {
-			headers: legacyHeaders,
-		});
-		assert.equal(res.status, 200);
-		const connectionId = res.headers.get(machineConnectionHeader);
-		assert.ok(connectionId);
-		assert.ok(res.body);
-		const reader = res.body.getReader();
-		const pump = (async () => {
-			try {
-				while (!(await reader.read()).done) {}
-			} catch {}
-		})();
-		const close = async () => {
-			await reader.cancel().catch(() => {});
-			await pump;
-		};
-		t.after(close);
-		return { connectionId, close };
-	};
-
-	const sse1 = await openLegacySse();
-	await eventually(async () => {
-		const res = await pupa.app.request(machinePaths.programs, {
-			method: "POST",
-			headers: { ...legacyHeaders, "content-type": "application/json" },
-			body: JSON.stringify({
-				connectionId: sse1.connectionId,
-				programs: readyReport(),
-			}),
-		});
-		return res.status === 204;
-	}, "legacy SSE reports programs");
-
-	await addAgent(ana.client, delivery.id, "oldbot", {
-		kind: "machine",
-		machineId: machine.machine.id,
-		acceptsRoomCommands: true,
-	});
-
-	await say(ana.client, delivery.id, "@oldbot quiet work");
-	await eventually(async () => {
-		const evs = await store.eventsAfter(delivery.id, 0);
-		return evs.some((e) => e.kind === "run.started");
-	}, "legacy SSE job started");
-
-	await sleep(450);
-	const list = MachineList.parse(
-		await json(await ana.client.get(paths.machines)),
-	);
-	assert.equal(list.machines[0]?.online, true);
-	const midEvents = await store.eventsAfter(delivery.id, 0);
-	assert.equal(
-		midEvents.some((e) => e.kind === "run.waiting"),
-		false,
-	);
-
-	const runId = queuedRunIds(midEvents)[0];
-	assert.ok(runId);
-	await sse1.close();
-
-	const sse2 = await openLegacySse();
-	await eventually(async () => {
-		const res = await pupa.app.request(machinePaths.held, {
-			method: "POST",
-			headers: { ...legacyHeaders, "content-type": "application/json" },
-			body: JSON.stringify({
-				connectionId: sse2.connectionId,
-				runs: [{ runId, phase: "exited" }],
-			}),
-		});
-		return res.status === 200;
-	}, "legacy SSE claims held exited run");
-	await sse2.close();
-
-	await eventually(async () => {
-		const dr = await store.durableRun(runId);
-		return dr?.status === "finished";
-	}, "exited legacy run settles after grace expires");
 });
 
 test("10. cancelling a run while its outbox row is claimed by another node never resurrects or executes the run", async (t) => {
@@ -2119,42 +2012,11 @@ test("18. legacy pre-1.10 machine clients receive 200 image bytes instead of 307
 	const delivery = await createDelivery(client, { title: "Legacy S3 image" });
 	const createdMachine = await createMachine(client, "LegacyMac");
 
-	const legacyHeaders = {
-		authorization: `Bearer ${createdMachine.token}`,
-		[contractHeader]: "1.9.0",
-	};
-	const sseRes = await gateway.app.request(machinePaths.jobs, {
-		headers: legacyHeaders,
-	});
-	assert.equal(sseRes.status, 200);
-	const connectionId = sseRes.headers.get(machineConnectionHeader);
-	assert.ok(connectionId);
-	assert.ok(sseRes.body);
-	const reader = sseRes.body.getReader();
-	const pump = (async () => {
-		try {
-			while (!(await reader.read()).done) {}
-		} catch {}
-	})();
-	t.after(async () => {
-		await reader.cancel().catch(() => {});
-		await pump;
-	});
-
-	await eventually(async () => {
-		const progRes = await gateway.app.request(machinePaths.programs, {
-			method: "POST",
-			headers: {
-				...legacyHeaders,
-				"content-type": "application/json",
-			},
-			body: JSON.stringify({
-				connectionId,
-				programs: readyReport(),
-			}),
-		});
-		return progRes.status === 204;
-	}, "legacy SSE reports programs");
+	t.after(
+		await openReadyMachine(gateway.app, createdMachine.token, {
+			contract: "1.9.0",
+		}),
+	);
 
 	await addAgent(client, delivery.id, "mac", {
 		kind: "machine",
@@ -2739,7 +2601,8 @@ test("24. restarting during machine grace keeps a started waiting run recoverabl
 	assert.ok(recovered?.startedAt);
 	assert.equal(recovered?.graceDeadline, deadline);
 	const laterConn = newId.machineConnection();
-	await store.connectMachineSession({
+	await store.heartbeatMachine({
+		register: true,
 		id: machineId,
 		connectionId: laterConn,
 		contractVersion: String(contractVersion.machine),
@@ -2855,7 +2718,8 @@ test("23. an offline sweep does not fail a queued run a reconnecting pull alread
 							run.status === "queued"
 						) {
 							const reconnectedConn = newId.machineConnection();
-							await target.connectMachineSession({
+							await target.heartbeatMachine({
+								register: true,
 								id: machineId,
 								connectionId: reconnectedConn,
 								contractVersion: String(contractVersion.machine),
@@ -5080,147 +4944,4 @@ test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot
 		},
 	);
 	assert.deepEqual(pulled2?.jobs, []);
-});
-
-test("40. legacy SSE client reconnecting after abrupt gateway failure cannot rerun a dispatched job omitted by the new connection", async (t) => {
-	const databaseUrl = await createTestDatabase();
-	const sharedDir = tempDir();
-
-	const gatewayA = await startPupa({
-		databaseUrl,
-		dataDir: sharedDir,
-		limits: { disconnectGraceMs: 4_000, heartbeatMs: 25_000 },
-		contract: {
-			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
-		},
-		role: "control",
-	});
-	const gatewayB = await startPupa({
-		databaseUrl,
-		dataDir: sharedDir,
-		limits: { disconnectGraceMs: 4_000, heartbeatMs: 25_000 },
-		contract: {
-			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
-		},
-		role: "control",
-	});
-	const directStore = await openPostgresStore(databaseUrl);
-
-	t.after(async () => {
-		await gatewayA.close();
-		await gatewayB.close();
-		await directStore.close();
-	});
-
-	const ana = await setUpAdmin(gatewayA.app);
-	const delivery = await createDelivery(ana.client, {
-		title: "Legacy SSE abrupt crash recovery",
-	});
-	const machine = await createMachine(ana.client, "Legacy-Crash-Box");
-	const legacyHeaders = {
-		[contractHeader]: "1.9.0",
-		authorization: `Bearer ${machine.token}`,
-	};
-
-	const openLegacyStreamOn = async (app: Hono) => {
-		const res = await app.request(machinePaths.jobs, {
-			headers: legacyHeaders,
-		});
-		assert.equal(res.status, 200);
-		const connectionId = res.headers.get(machineConnectionHeader);
-		assert.ok(connectionId);
-		assert.ok(res.body);
-		const reader = res.body.getReader();
-		const decoder = new TextDecoder();
-		const receivedRunIds: string[] = [];
-		let buffer = "";
-		const pump = (async () => {
-			try {
-				for (;;) {
-					const chunk = await reader.read();
-					if (chunk.done) break;
-					buffer += decoder.decode(chunk.value, { stream: true });
-					const lines = buffer.split("\n");
-					buffer = lines.pop() ?? "";
-					for (const line of lines) {
-						if (!line.startsWith("data: ")) continue;
-						const parsed = JSON.parse(line.slice(6)) as {
-							kind?: string;
-							job?: { runId: string };
-						};
-						if (parsed.kind === "job" && parsed.job !== undefined) {
-							receivedRunIds.push(parsed.job.runId);
-						}
-					}
-				}
-			} catch {}
-		})();
-		const close = async () => {
-			await reader.cancel().catch(() => {});
-			await pump;
-		};
-		t.after(close);
-		return { connectionId, receivedRunIds, close };
-	};
-
-	const sse1 = await openLegacyStreamOn(gatewayA.app);
-	await eventually(async () => {
-		const prog1 = await gatewayA.app.request(machinePaths.programs, {
-			method: "POST",
-			headers: { ...legacyHeaders, "content-type": "application/json" },
-			body: JSON.stringify({
-				connectionId: sse1.connectionId,
-				programs: readyReport(),
-			}),
-		});
-		return prog1.status === 204;
-	}, "sse1 reports programs");
-
-	await addAgent(ana.client, delivery.id, "oldbot", {
-		kind: "machine",
-		machineId: machine.machine.id,
-		acceptsRoomCommands: true,
-	});
-	await say(ana.client, delivery.id, "@oldbot survive abrupt crash");
-
-	await eventually(
-		() => sse1.receivedRunIds.length === 1,
-		"sse1 received initial job",
-	);
-	const runId = RunId.parse(sse1.receivedRunIds[0]);
-	const leasedBefore = await directStore.durableRun(runId);
-	assert.equal(leasedBefore?.status, "leased");
-	assert.equal(leasedBefore?.leaseHolder, sse1.connectionId);
-
-	const sse2 = await openLegacyStreamOn(gatewayB.app);
-	await eventually(async () => {
-		const prog2 = await gatewayB.app.request(machinePaths.programs, {
-			method: "POST",
-			headers: { ...legacyHeaders, "content-type": "application/json" },
-			body: JSON.stringify({
-				connectionId: sse2.connectionId,
-				programs: readyReport(),
-			}),
-		});
-		return prog2.status === 204;
-	}, "sse2 reports programs");
-
-	await eventually(
-		async () => (await directStore.durableRun(runId))?.status === "finished",
-		"missing dispatch is settled",
-	);
-	assert.deepEqual(sse2.receivedRunIds, []);
-
-	const resFinish = await gatewayB.app.request(machinePaths.result(runId), {
-		method: "POST",
-		headers: { ...legacyHeaders, "content-type": "application/json" },
-		body: JSON.stringify({
-			kind: "replied",
-			reply: "recovered cleanly on sse2",
-		}),
-	});
-	assert.equal(resFinish.status, 404);
-
-	const events = await directStore.eventsAfter(delivery.id, 0);
-	assert.equal(outcomeOf(events, runId)?.kind, "failed");
 });

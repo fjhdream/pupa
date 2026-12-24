@@ -15,16 +15,12 @@ import {
 	type RunId,
 } from "../../../../packages/contract/src/ids.ts";
 import type {
-	MachineEvent,
 	MachineJob,
 	MachineProgramsReport,
 } from "../../../../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
-import {
-	contractVersion,
-	version,
-} from "../../../../packages/contract/src/version.ts";
+import { contractVersion } from "../../../../packages/contract/src/version.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../../src/runtime/log.ts";
 import { createLocalEventStream } from "../../../../src/server/event-stream.ts";
@@ -120,10 +116,6 @@ type ActionName =
 	| "PullHeartbeatBegin"
 	| "HeartbeatApply"
 	| "HeartbeatAppendResumed"
-	| "LegacyConnect"
-	| "LegacyClaimBegin"
-	| "LegacyReportProgramsBegin"
-	| "LegacyTouch"
 	| "ClosePull"
 	| "PullClaim"
 	| "PullBuildStart"
@@ -148,7 +140,6 @@ type ActionName =
 	| "RevokeMachine";
 
 type TlcStateVars = {
-	mMode: "pull" | "legacy";
 	mWakeable: boolean;
 	nextConn: number;
 	mConn: number;
@@ -304,7 +295,6 @@ const parseTupleInts = (block: string, name: string) => {
 };
 
 const parseStateBlock = (block: string): TlcStateVars => ({
-	mMode: parseStringVar(block, "mMode", "pull") as "pull" | "legacy",
 	mWakeable: parseBoolVar(block, "mWakeable"),
 	nextConn: parseIntVar(block, "nextConn"),
 	mConn: parseIntVar(block, "mConn"),
@@ -498,7 +488,6 @@ type ScopeContext = {
 	preGate?: PauseGate;
 	postGate?: PauseGate;
 	noteGate?: PauseGate;
-	legacyPumpClaimGate?: PauseGate;
 };
 
 const gateScope = new AsyncLocalStorage<ScopeContext>();
@@ -524,21 +513,6 @@ const wrapStoreWithGates = (rawStore: Store): Store =>
 					) {
 						ctx.preGate.markReached();
 						await ctx.preGate.wait;
-					}
-					const fn = target[prop] as (...a: unknown[]) => Promise<unknown>;
-					return fn.apply(target, args);
-				};
-			}
-			if (prop === "claimMachineRuns") {
-				return async (...args: unknown[]) => {
-					const ctx = gateScope.getStore();
-					if (
-						ctx !== undefined &&
-						ctx.legacyPumpClaimGate !== undefined &&
-						!ctx.legacyPumpClaimGate.released
-					) {
-						ctx.legacyPumpClaimGate.markReached();
-						await ctx.legacyPumpClaimGate.wait;
 					}
 					const fn = target[prop] as (...a: unknown[]) => Promise<unknown>;
 					return fn.apply(target, args);
@@ -610,8 +584,6 @@ type ConnRecord = {
 	index: number;
 	id: MachineConnectionId;
 	claimed: boolean;
-	legacyDisconnect?: () => Promise<void>;
-	legacyEvents: MachineEvent[];
 	openPullAbort?: AbortController;
 	openPullPromise?: Promise<unknown>;
 };
@@ -653,7 +625,6 @@ const replayTraceOnRealCode = async (
 			role: "control",
 			graceMs,
 			sandboxWakeMs: wakeable ? graceMs : 0,
-			heartbeatMs: 25_000,
 			now: () => clock,
 		});
 		await coordinator.ready();
@@ -758,14 +729,8 @@ const replayTraceOnRealCode = async (
 		note?: {
 			gate: PauseGate;
 			connIndex: number;
-			mode: "pull" | "legacy";
 			abort: AbortController;
 			promise: Promise<unknown>;
-		};
-		legacyPump?: {
-			ctx: ScopeContext;
-			claimGate: PauseGate;
-			connIndex: number;
 		};
 		disc?: {
 			gate: PauseGate;
@@ -775,8 +740,7 @@ const replayTraceOnRealCode = async (
 		fin?: {
 			gate: PauseGate;
 			connIndex: number;
-			origEpoch: number;
-			sentEpoch: number | undefined;
+			sentEpoch: number;
 			promise: Promise<boolean>;
 		};
 		cancel?: { gate: PauseGate; promise: Promise<unknown> };
@@ -797,7 +761,6 @@ const replayTraceOnRealCode = async (
 				index: idx,
 				id: newId.machineConnection(),
 				claimed: false,
-				legacyEvents: [],
 			};
 			conns.set(idx, rec);
 		}
@@ -818,7 +781,7 @@ const replayTraceOnRealCode = async (
 		);
 	};
 
-	const checkDbInvariants = async (mMode: "pull" | "legacy") => {
+	const checkDbInvariants = async () => {
 		const run = await rawStore.durableRun(runId);
 		const mState = await rawStore.machineState(machineId);
 		if (run !== undefined) {
@@ -852,7 +815,6 @@ const replayTraceOnRealCode = async (
 				broken.add("NoStrandedRun");
 			}
 			if (
-				mMode === "pull" &&
 				run.status === "leased" &&
 				inflight.pull === undefined &&
 				inflight.note === undefined &&
@@ -887,10 +849,7 @@ const replayTraceOnRealCode = async (
 				const holderRec = [...conns.values()].find(
 					(c) => c.id === mState.connectionId,
 				);
-				if (
-					mMode === "legacy" ||
-					(holderRec !== undefined && !connJobState.has(holderRec.index))
-				) {
+				if (holderRec !== undefined && !connJobState.has(holderRec.index)) {
 					broken.add("NoStrandedRun");
 				}
 			}
@@ -936,7 +895,6 @@ const replayTraceOnRealCode = async (
 		}
 	};
 
-	const mode: "pull" | "legacy" = steps[0]?.from.mMode ?? "pull";
 	const hasTickRunGrace = steps.some((s) => s.action === "TickRunGrace");
 
 	try {
@@ -1131,12 +1089,7 @@ const replayTraceOnRealCode = async (
 							item.ctx.preGate = resumedGate;
 							item.preGate.release();
 							await flushAsync();
-							if (
-								item.phase === "alive" ||
-								item.phase === "legacy_alive" ||
-								item.phase === "exited" ||
-								item.phase === "legacy_exited"
-							) {
+							if (item.phase === "alive" || item.phase === "exited") {
 								const runAfter = await rawStore.durableRun(runId);
 								if (
 									runAfter !== undefined &&
@@ -1153,10 +1106,7 @@ const replayTraceOnRealCode = async (
 							inflight.hb = undefined;
 							const runAfter = await rawStore.durableRun(runId);
 							if (
-								(item.phase === "alive" ||
-									item.phase === "legacy_alive" ||
-									item.phase === "exited" ||
-									item.phase === "legacy_exited") &&
+								(item.phase === "alive" || item.phase === "exited") &&
 								runAfter !== undefined &&
 								(runAfter.status === "leased" ||
 									runAfter.status === "settling") &&
@@ -1186,116 +1136,6 @@ const replayTraceOnRealCode = async (
 					}
 					break;
 				}
-				case "LegacyConnect": {
-					const cIdx = to.nextConn;
-					const rec = ensureConn(cIdx);
-					if (hasTickRunGrace && from.rGraceSet && !from.rGraceExpired) {
-						const curRun = await rawStore.durableRun(runId);
-						if (
-							curRun?.graceDeadline !== null &&
-							curRun?.graceDeadline !== undefined
-						) {
-							const targetMs =
-								Date.parse(curRun.graceDeadline) -
-								Math.floor(coordinator.machineLeaseTtlMs / 2);
-							if (targetMs > clock) clock = targetMs;
-						}
-					}
-					rec.legacyDisconnect = await coordinator.connectLegacyStream(
-						machineId,
-						machineName,
-						rec.id,
-						{
-							send: (event) => {
-								rec.legacyEvents.push(event);
-								if (event.kind === "job") {
-									dispatchCount += 1;
-									if (sawCancelRequested) {
-										broken.add("NoDuplicateOrUnauthorizedDispatch");
-									}
-									lastDispatchedRunEpoch = event.job.epoch ?? 0;
-									connJobState.set(cIdx, {
-										phase: "alive",
-										epoch: event.job.epoch ?? 0,
-									});
-									if (rec.claimed) {
-										broken.add("NoDuplicateOrUnauthorizedDispatch");
-									}
-								}
-							},
-							close: () => {},
-							abort: () => {},
-						},
-						version("1.9.0"),
-					);
-					await flushAsync();
-					break;
-				}
-				case "LegacyClaimBegin": {
-					const cIdx = to.hbConn;
-					const rec = ensureConn(cIdx);
-					const phase: "alive" | "exited" =
-						to.hbPhase === "legacy_exited" ? "exited" : "alive";
-					const ep = to.connJobEpoch[cIdx - 1] ?? 0;
-					connJobState.clear();
-					connJobState.set(cIdx, { phase, epoch: ep });
-					const preGate = newGate();
-					const ctx: ScopeContext = { kind: "hb", preGate };
-					const promise = track(
-						gateScope.run(ctx, () =>
-							coordinator.claimLegacyHeld(machineId, rec.id, [
-								{ runId, phase },
-							]),
-						),
-					);
-					await flushAsync();
-					inflight.hb = {
-						ctx,
-						preGate,
-						connIndex: cIdx,
-						phase: to.hbPhase,
-						promise,
-					};
-					break;
-				}
-				case "LegacyReportProgramsBegin": {
-					const cIdx = to.mConn;
-					const rec = ensureConn(cIdx);
-					const prog = programsFor(to.mProg) ?? readyReport();
-					const preGate = newGate();
-					const claimGate = newGate();
-					const ctx: ScopeContext = {
-						kind: "hb",
-						preGate,
-						legacyPumpClaimGate: claimGate,
-					};
-					inflight.legacyPump?.claimGate.release();
-					inflight.legacyPump = { ctx, claimGate, connIndex: cIdx };
-					const promise = track(
-						gateScope.run(ctx, () =>
-							coordinator.reportLegacyPrograms(machineId, rec.id, prog),
-						),
-					);
-					await flushAsync();
-					if (to.hbPhase !== "none") {
-						inflight.hb = {
-							ctx,
-							preGate,
-							connIndex: cIdx,
-							phase: to.hbPhase,
-							promise,
-						};
-					} else {
-						preGate.release();
-						await promise;
-					}
-					break;
-				}
-				case "LegacyTouch": {
-					const rec = ensureConn(to.mConn);
-					await coordinator.touchLegacyStream(machineId, rec.id);
-					break;
-				}
 				case "ClosePull": {
 					const rec = ensureConn(from.openPullConn);
 					rec.openPullAbort?.abort();
@@ -1307,76 +1147,36 @@ const replayTraceOnRealCode = async (
 					const cIdx = to.pullConn !== 0 ? to.pullConn : to.mConn;
 					const rec = ensureConn(cIdx);
 					const wasStarted = from.rStarted;
-					if (
-						mode === "legacy" &&
-						inflight.legacyPump !== undefined &&
-						inflight.legacyPump.connIndex === cIdx &&
-						!inflight.legacyPump.claimGate.hit
-					) {
-						await flushAsync(40);
-					}
-					if (
-						mode === "legacy" &&
-						inflight.legacyPump !== undefined &&
-						inflight.legacyPump.connIndex === cIdx &&
-						inflight.legacyPump.claimGate.hit
-					) {
-						const pump = inflight.legacyPump;
-						inflight.legacyPump = undefined;
-						const preGate = newGate();
-						const postGate = newGate();
-						pump.ctx.kind = "pull";
-						pump.ctx.preGate = preGate;
-						pump.ctx.postGate = postGate;
-						pump.claimGate.release();
-						await flushAsync();
-						if (to.pullPhase === "claimed") {
-							inflight.pull = {
-								ctx: pump.ctx,
-								preGate,
-								postGate,
-								connIndex: cIdx,
-								wasStarted,
-								abort: new AbortController(),
-								promise: Promise.resolve(undefined),
-							};
-						} else {
-							preGate.release();
-							postGate.release();
-							await flushAsync();
-						}
-					} else {
-						const preGate = newGate();
-						const postGate = newGate();
-						const abort = new AbortController();
-						const ctx: ScopeContext = { kind: "pull", preGate, postGate };
-						const promise = track(
-							gateScope.run(ctx, () =>
-								coordinator.pullMachineJobs(
-									machineId,
-									machineName,
-									{ connectionId: rec.id, freeSlots: 1, waitMs: 0 },
-									{ signal: abort.signal },
-								),
+					const preGate = newGate();
+					const postGate = newGate();
+					const abort = new AbortController();
+					const ctx: ScopeContext = { kind: "pull", preGate, postGate };
+					const promise = track(
+						gateScope.run(ctx, () =>
+							coordinator.pullMachineJobs(
+								machineId,
+								machineName,
+								{ connectionId: rec.id, freeSlots: 1, waitMs: 0 },
+								{ signal: abort.signal },
 							),
-						);
-						// Read the lease after the claim commits, before job preparation.
-						await Promise.race([preGate.reached, promise]);
-						if (to.pullPhase === "claimed") {
-							inflight.pull = {
-								ctx,
-								preGate,
-								postGate,
-								connIndex: cIdx,
-								wasStarted,
-								abort,
-								promise,
-							};
-						} else {
-							preGate.release();
-							postGate.release();
-							await promise;
-						}
+						),
+					);
+					// Read the lease after the claim commits, before job preparation.
+					await Promise.race([preGate.reached, promise]);
+					if (to.pullPhase === "claimed") {
+						inflight.pull = {
+							ctx,
+							preGate,
+							postGate,
+							connIndex: cIdx,
+							wasStarted,
+							abort,
+							promise,
+						};
+					} else {
+						preGate.release();
+						postGate.release();
+						await promise;
 					}
 					break;
 				}
@@ -1414,7 +1214,6 @@ const replayTraceOnRealCode = async (
 							inflight.note = {
 								gate: noteGate,
 								connIndex: item.connIndex,
-								mode: to.notePhase === "legacy" ? "legacy" : "pull",
 								abort: item.abort,
 								promise: item.promise,
 							};
@@ -1425,7 +1224,7 @@ const replayTraceOnRealCode = async (
 								| undefined;
 							await flushAsync();
 							inflight.pull = undefined;
-							if (mode === "pull" && res !== undefined && res.jobs.length > 0) {
+							if (res !== undefined && res.jobs.length > 0) {
 								const job = res.jobs[0];
 								if (job !== undefined) {
 									const rec = ensureConn(item.connIndex);
@@ -1480,11 +1279,7 @@ const replayTraceOnRealCode = async (
 							| undefined;
 						await flushAsync();
 						inflight.note = undefined;
-						if (
-							item.mode === "pull" &&
-							res !== undefined &&
-							res.jobs.length > 0
-						) {
+						if (res !== undefined && res.jobs.length > 0) {
 							const job = res.jobs[0];
 							if (job !== undefined) {
 								const rec = ensureConn(item.connIndex);
@@ -1512,29 +1307,22 @@ const replayTraceOnRealCode = async (
 					const rec = ensureConn(cIdx);
 					const gate = newGate();
 					const ctx: ScopeContext = { kind: "disc", preGate: gate };
-					let promise: Promise<unknown>;
-					if (mode === "legacy" && rec.legacyDisconnect !== undefined) {
-						const disc = rec.legacyDisconnect;
-						rec.legacyDisconnect = undefined;
-						promise = track(gateScope.run(ctx, () => disc()));
-					} else {
-						// Abort a long-poll pull inside the disc gate scope so disconnectOnClientAbort pauses at renewDurableRunLease
-						const abort = new AbortController();
-						rec.openPullAbort?.abort();
-						rec.openPullAbort = undefined;
-						promise = track(
-							gateScope.run(ctx, () =>
-								coordinator.pullMachineJobs(
-									machineId,
-									machineName,
-									{ connectionId: rec.id, freeSlots: 0, waitMs: 60_000 },
-									{ signal: abort.signal },
-								),
+					// Abort a long-poll pull inside the disc gate scope so disconnectOnClientAbort pauses at renewDurableRunLease
+					const abort = new AbortController();
+					rec.openPullAbort?.abort();
+					rec.openPullAbort = undefined;
+					const promise = track(
+						gateScope.run(ctx, () =>
+							coordinator.pullMachineJobs(
+								machineId,
+								machineName,
+								{ connectionId: rec.id, freeSlots: 0, waitMs: 60_000 },
+								{ signal: abort.signal },
 							),
-						);
-						await flushAsync();
-						abort.abort();
-					}
+						),
+					);
+					await flushAsync();
+					abort.abort();
 					await flushAsync();
 					if (to.discPhase !== "none") {
 						inflight.disc = { gate, connIndex: cIdx, promise };
@@ -1594,19 +1382,14 @@ const replayTraceOnRealCode = async (
 								{
 									batch: 0,
 									steps: [{ kind: "note", text: "step" }],
-									...(mode === "pull" ? { epoch: job.epoch } : {}),
+									epoch: job.epoch,
 								},
-								mode === "pull"
-									? version(contractVersion.machine)
-									: version("1.9.0"),
 							);
 							if (
 								ok &&
 								before !== undefined &&
-								((mode === "pull" &&
-									job.epoch > 0 &&
-									job.epoch < before.leaseEpoch) ||
-									(mode === "legacy" && before.reranPending))
+								job.epoch > 0 &&
+								job.epoch < before.leaseEpoch
 							) {
 								broken.add("FencedZombieWrite");
 							}
@@ -1637,29 +1420,17 @@ const replayTraceOnRealCode = async (
 						!before.cancelRequested &&
 						!before.reranPending &&
 						mBefore !== undefined &&
-						(mode === "legacy" ||
-							before.leaseEpoch === 0 ||
-							before.leaseEpoch === job.epoch) &&
-						(mode === "pull" ||
-							mBefore.connectionId === null ||
-							mBefore.connectionId === ensureConn(cIdx).id);
+						(before.leaseEpoch === 0 || before.leaseEpoch === job.epoch);
 					const gate = newGate();
 					const ctx: ScopeContext = { kind: "fin", preGate: gate };
-					const sentEpoch = mode === "pull" ? job.epoch : undefined;
+					const sentEpoch = job.epoch;
 					const promise = track(
 						gateScope.run(ctx, () =>
-							coordinator.finishMachineRun(
-								machineId,
-								runId,
-								{
-									kind: "replied",
-									reply: "ok",
-									...(sentEpoch === undefined ? {} : { epoch: sentEpoch }),
-								},
-								mode === "pull"
-									? version(contractVersion.machine)
-									: version("1.9.0"),
-							),
+							coordinator.finishMachineRun(machineId, runId, {
+								kind: "replied",
+								reply: "ok",
+								epoch: sentEpoch,
+							}),
 						),
 					);
 					await flushAsync();
@@ -1667,7 +1438,6 @@ const replayTraceOnRealCode = async (
 						inflight.fin = {
 							gate,
 							connIndex: cIdx,
-							origEpoch: before?.leaseEpoch ?? 0,
 							sentEpoch,
 							promise,
 						};
@@ -1694,20 +1464,11 @@ const replayTraceOnRealCode = async (
 							!before.cancelRequested &&
 							!before.reranPending &&
 							mBefore !== undefined &&
-							(item.sentEpoch === undefined ||
-								before.leaseEpoch === 0 ||
-								before.leaseEpoch === item.sentEpoch) &&
-							(mode === "pull" ||
-								mBefore.connectionId === null ||
-								mBefore.connectionId === ensureConn(item.connIndex).id);
+							(before.leaseEpoch === 0 || before.leaseEpoch === item.sentEpoch);
 						const isZombie =
 							before !== undefined &&
-							((mode === "pull" &&
-								item.sentEpoch !== undefined &&
-								item.sentEpoch > 0 &&
-								item.sentEpoch < before.leaseEpoch) ||
-								(mode === "legacy" &&
-									(before.leaseEpoch > item.origEpoch || before.reranPending)));
+							item.sentEpoch > 0 &&
+							item.sentEpoch < before.leaseEpoch;
 						item.gate.release();
 						const ok = await item.promise;
 						inflight.fin = undefined;
@@ -1721,8 +1482,7 @@ const replayTraceOnRealCode = async (
 					break;
 				}
 				case "TickLeaseTtl": {
-					clock +=
-						(mode === "pull" ? coordinator.machineLeaseTtlMs : 75_000) + 50;
+					clock += coordinator.machineLeaseTtlMs + 50;
 					break;
 				}
 				case "TickRunGrace": {
@@ -1736,7 +1496,7 @@ const replayTraceOnRealCode = async (
 					break;
 				}
 				case "TickGrace": {
-					clock += Math.max(graceMs, mode === "legacy" ? 75_000 : graceMs) + 50;
+					clock += graceMs + 50;
 					break;
 				}
 				case "ReconcileBegin": {
@@ -1821,13 +1581,13 @@ const replayTraceOnRealCode = async (
 					return _exhaustive;
 				}
 			}
-			await checkDbInvariants(mode);
+			await checkDbInvariants();
 		}
 
 		// Capture snapshot before releasing cleanup gates
 		const finalRun = await rawStore.durableRun(runId);
 		const finalMachine = await rawStore.machineState(machineId);
-		const summary = `mode=${mode}, run=${finalRun?.status ?? "none"}(ep=${finalRun?.leaseEpoch ?? 0},cancel=${finalRun?.cancelRequested ?? false},dispatched=${finalRun?.dispatchedAt !== null && finalRun?.dispatchedAt !== undefined}), machineConn=${finalMachine?.connectionId === null || finalMachine === undefined ? "null" : "live"}`;
+		const summary = `run=${finalRun?.status ?? "none"}(ep=${finalRun?.leaseEpoch ?? 0},cancel=${finalRun?.cancelRequested ?? false},dispatched=${finalRun?.dispatchedAt !== null && finalRun?.dispatchedAt !== undefined}), machineConn=${finalMachine?.connectionId === null || finalMachine === undefined ? "null" : "live"}`;
 
 		return { broken, summary };
 	} finally {
@@ -1842,7 +1602,6 @@ const replayTraceOnRealCode = async (
 		inflight.pull?.postGate.release();
 		inflight.pull?.ctx.noteGate?.release();
 		inflight.note?.gate.release();
-		inflight.legacyPump?.claimGate.release();
 		inflight.disc?.gate.release();
 		inflight.fin?.gate.release();
 		inflight.cancel?.gate.release();
@@ -1911,7 +1670,6 @@ const runDirectLiveScenario = async (
 		log: silentLog,
 		role: "control",
 		graceMs,
-		heartbeatMs: 25_000,
 		now: () => clock,
 	});
 	await coordinator.ready();
@@ -2287,15 +2045,13 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 						machineId,
 						runId,
 						{ kind: "replied", reply: "done", epoch },
-						version(contractVersion.machine),
 					);
 					if (!finishedOk) broken.add("NoDroppedLiveResult");
-					const staleOk = await coordinator.finishMachineRun(
-						machineId,
-						runId,
-						{ kind: "replied", reply: "stale", epoch },
-						version(contractVersion.machine),
-					);
+					const staleOk = await coordinator.finishMachineRun(machineId, runId, {
+						kind: "replied",
+						reply: "stale",
+						epoch,
+					});
 					if (staleOk) broken.add("FencedZombieWrite");
 					const events = await rawStore.eventsAfter(deliveryId, 0);
 					const finCount = events.filter(
