@@ -115,7 +115,7 @@ export type SloTarget = {
 // sums them. Raised from 200 KiB on 2026-12-17, when main measured 206,252 B
 // and the bundle held no waste: react-dom is 202 KiB raw, the markdown stack
 // 105 KiB, zod 26 KiB, and web/vite.config.ts already strips what those ship
-// unused. Raised from 208 KiB on 2026-12-24, when main measured 212,910 B: 574 B
+// unused. Raised from 208 KiB on 2026-12-24, when main measured 212,910 B: 612 B
 // more hide the secrets of printed objects and assignments in diagnostics.
 // Raise it again only with the measurement that forces it, and say what the
 // bytes bought.

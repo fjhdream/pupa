@@ -304,6 +304,7 @@ test("a long value that is printed in parts is hidden with all its parts", () =>
 test("an assignment hides its sensitive value and keeps the rest", () => {
 	checkAll([
 		[`DB_PASSWORD=${secret} node x`, "DB_PASSWORD=[REDACTED] node x"],
+		[`API_KEY=a#${secret} # note`, "API_KEY=[REDACTED] # note"],
 		[`export API_KEY="${secret} x" y`, 'export API_KEY="[REDACTED]" y'],
 		[
 			`password = '${secret}'\nuser = 'ana'`,
