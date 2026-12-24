@@ -2,7 +2,8 @@
  * Hides the value of a sensitive field that is not JSON, such as
  * { password: 'x' }, 'token' => "x" or DB_PASSWORD=x. The credential of an AWS
  * signature has its own rule. Text in double quotes is read on its own, without
- * its escapes, so that a value ends at a quote of its own level.
+ * its escapes, so that a value ends at a quote of its own level. JSON itself is
+ * left to its own rule.
  */
 export function createFieldScrubber(
 	names: string,
@@ -12,8 +13,8 @@ export function createFieldScrubber(
 	const fieldOrString = new RegExp(
 		[
 			String.raw`(?<![\w-])(?=[\w-])(?<!SHA256\s+)([\w-]*(?:${names}))`,
-			String.raw`['\x60]?\s*(?:(?:=>|[:=])\s*(?=(?:\[\s*)?b?${mark})|=(?![=>])[ \t]*)`,
-			String.raw`|(?<!\w)"((?:\\[^\r\n]|[^"\\\r\n])*)("?)`,
+			String.raw`(?!"\s*:\s*[^\s'\x60])["'\x60]?\s*(?:(?:=>|[:=])\s*(?=(?:\[\s*)?b?${mark})|=(?![=>])[ \t]*)`,
+			String.raw`|(?<!\w)"(?![\w-]*(?:${names})"\s*(?:=|:\s*['\x60]))((?:\\[^\r\n]|[^"\\\r\n])*)("?)`,
 		].join(""),
 		"gi",
 	);

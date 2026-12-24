@@ -282,6 +282,14 @@ test("a printed object hides its sensitive values and keeps the rest", () => {
 			"{'user': 'ana', 'password': '[REDACTED]', 'token': b'[REDACTED]'}",
 		],
 		[`{ password: '${secret}`, "{ password: '[REDACTED]"],
+		[
+			`{"user" => "ana", "client_secret" => "${secret}", "age" => 1}`,
+			'{"user" => "ana", "client_secret" => "[REDACTED]", "age" => 1}',
+		],
+		[
+			`{"it's": 1, "password": 'a "${secret}"', "ok": "kept"}`,
+			`{"it's": 1, "password": '[REDACTED]', "ok": "kept"}`,
+		],
 	]);
 });
 
@@ -358,6 +366,7 @@ test("text that only looks like a sensitive field stays as it was", () => {
 		"{ note: 'Enter password:', user: 'ana' }",
 		"bypass='kept' maxTokens: '8' secretary: 'Ana'",
 		json({ note: "Enter password:", count: 5, next: "kept" }),
+		`"Enter password": 'kept' "password" 'kept'`,
 		json(json({ note: "password=", next: "kept" })),
 	]) {
 		assert.equal(scrubText(text), text);
