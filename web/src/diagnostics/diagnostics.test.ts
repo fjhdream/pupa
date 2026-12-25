@@ -129,7 +129,7 @@ const makeFakeDom = (execResult: boolean) => {
 	return { doc, body, dialog, mountedTo };
 };
 
-test("D1: hides inline and banner buttons on expected validation errors, shows on system errors and menu", () => {
+test("D1: hides inline, banner, and menu buttons on expected validation errors, shows on system errors", () => {
 	const validationFault: DiagnosticFault = {
 		kind: "http",
 		visibility: "ui-visible",
@@ -143,7 +143,7 @@ test("D1: hides inline and banner buttons on expected validation errors, shows o
 	};
 	assert.equal(shouldShowCopyDiagnostics(validationFault, "inline"), false);
 	assert.equal(shouldShowCopyDiagnostics(validationFault, "banner"), false);
-	assert.equal(shouldShowCopyDiagnostics(validationFault, "menu"), true);
+	assert.equal(shouldShowCopyDiagnostics(validationFault, "menu"), false);
 
 	const workspaceConflictFault = makeSystemFault({
 		route: "/api/deliveries/dlv_1/workspaces/wsp_1/sync",
@@ -159,6 +159,7 @@ test("D1: hides inline and banner buttons on expected validation errors, shows o
 		shouldShowCopyDiagnostics(workspaceConflictFault, "banner"),
 		true,
 	);
+	assert.equal(shouldShowCopyDiagnostics(workspaceConflictFault, "menu"), true);
 });
 
 test("clipboard sink tier 1 uses desktop preload IPC and emits redacted <=16KB Format C text", async () => {

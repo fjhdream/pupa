@@ -256,8 +256,8 @@ export const useManualCopyText = (): string | null =>
 
 export const shouldShowCopyDiagnostics = (
 	fault: DiagnosticFault,
-	variant: "inline" | "banner" | "menu" = "inline",
-): boolean => variant === "menu" || fault.faultClass !== "expected-validation";
+	_variant: "inline" | "banner" | "menu" = "inline",
+): boolean => fault.faultClass !== "expected-validation";
 
 export const deriveRenderCrashFault = (
 	error: unknown,

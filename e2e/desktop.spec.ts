@@ -1316,7 +1316,7 @@ test("an update downloaded through the system proxy is staged, and Pupa -> 重�
 	}
 });
 
-test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rejects oversized payloads, and copies redacted diagnostics from Account and Pupa menus", async () => {
+test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rejects oversized payloads, and hides routine diagnostics actions", async () => {
 	await window.goto(origin);
 	await expect(readyButton(window)).toBeVisible();
 
@@ -1433,38 +1433,18 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	await machinesDialog.getByRole("button", { name: "完成" }).click();
 	await expect(machinesDialog).toBeHidden();
 
-	await clearClipboard();
 	await openAccountMenu(window);
-	const copyBtn = accountMenu(window).locator('button[data-diag-copy="menu"]');
-	await expect(copyBtn).toBeVisible();
-	await copyBtn.click();
-	await expect(copyBtn).toHaveText("已复制");
+	await expect(
+		accountMenu(window).locator('button[data-diag-copy="menu"]'),
+	).toHaveCount(0);
 	await window.keyboard.press("Escape");
 
-	const accountReport = await readClipboard();
-	expect(accountReport).toContain("=== PUPA DIAGNOSTIC REPORT v1 ===");
-	expect(Buffer.byteLength(accountReport, "utf8")).toBeLessThanOrEqual(16_384);
-	expect(findLeakedSecrets(accountReport)).toEqual([]);
-	expect(accountReport).toContain("[slice:desktop]");
-	expect(accountReport).toContain("shellEnvMode:");
-	expect(accountReport).toContain("pathEntries:");
-
-	await clearClipboard();
-	expect(await menuItem(desktop, copyDiagnosticsMenuId)).toEqual({
-		checked: false,
-		enabled: true,
-	});
-	await choose(desktop, copyDiagnosticsMenuId);
-	await expect
-		.poll(readClipboard)
-		.toContain("=== PUPA DIAGNOSTIC REPORT v1 ===");
-	const menuReport = await readClipboard();
-	expect(Buffer.byteLength(menuReport, "utf8")).toBeLessThanOrEqual(16_384);
-	expect(findLeakedSecrets(menuReport)).toEqual([]);
-	expect(menuReport).toContain("surface: desktop");
-	expect(menuReport).toContain("[slice:desktop PRIMARY]");
-	expect(menuReport).toContain("shellEnvMode:");
-	expect(menuReport).toContain("pathEntries:");
+	expect(
+		await desktop.app.evaluate(
+			({ Menu }, id) => Boolean(Menu.getApplicationMenu()?.getMenuItemById(id)),
+			copyDiagnosticsMenuId,
+		),
+	).toBe(false);
 
 	const snapshotPair = z
 		.object({

@@ -20,6 +20,65 @@ const assertValidReport = (text: string) => {
 	expect(findLeakedSecrets(text)).toEqual([]);
 };
 
+test("account menu hides copy diagnostics when healthy and survives async capture on silent errors", async ({
+	page,
+	request,
+}) => {
+	const healthy = await createDelivery(request, "正常状态诊断隐藏");
+	await page.goto(`/d/${healthy.id}`);
+	await openAccountMenu(page);
+	await expect(
+		accountMenu(page).locator('button[data-diag-copy="menu"]'),
+	).toHaveCount(0);
+	await page.keyboard.press("Escape");
+
+	const failing = await createDelivery(request, "异步采集诊断保留");
+	const asyncTrace = "trc_e2easyncmenu503";
+	let failedOnce = false;
+	await page.route(
+		`**/api/deliveries/${failing.id}/agent-readiness`,
+		async (route) => {
+			if (failedOnce) {
+				await route.continue();
+				return;
+			}
+			failedOnce = true;
+			await route.fulfill({
+				status: 503,
+				contentType: "application/json",
+				headers: { [traceIdHeader]: asyncTrace },
+				body: JSON.stringify({
+					error: { code: "internal", message: "Delayed readiness failure" },
+				}),
+			});
+		},
+	);
+	await page.goto(`/d/${failing.id}`);
+	await page.evaluate(`(() => {
+		window.pupaDesktopDiag = {
+			getDesktopDiagnostics: async () => {
+				await new Promise((resolve) => setTimeout(resolve, 150));
+				return { shellEnvMode: "inherited" };
+			},
+		};
+	})()`);
+
+	await openAccountMenu(page);
+	const copyBtn = accountMenu(page).locator('button[data-diag-copy="menu"]');
+	await expect(copyBtn).toBeVisible();
+	await expect(copyBtn).toHaveAttribute("data-silent-alert", "true");
+
+	await copyBtn.click();
+	await expect(copyBtn).toHaveText("已复制");
+	await expect(copyBtn).not.toHaveAttribute("data-silent-alert", "true");
+
+	const copied = await readClipboard(page);
+	assertValidReport(copied);
+	expect(copied).toContain(asyncTrace);
+
+	await expect(copyBtn).toHaveCount(0, { timeout: 5000 });
+});
+
 test("silent background failure lights the account menu dot, copies redacted diagnostics, and clears the dot", async ({
 	page,
 	request,
@@ -55,8 +114,19 @@ test("silent background failure lights the account menu dot, copies redacted dia
 
 test("denied clipboard falls back to execCommand and then to ManualCopyDialog when both fail", async ({
 	page,
+	request,
 }) => {
-	await page.goto("/");
+	const delivery = await createDelivery(request, "剪贴板降级诊断");
+	await page.route("**/api/deliveries/*/agent-readiness", async (route) => {
+		await route.fulfill({
+			status: 503,
+			contentType: "application/json",
+			body: JSON.stringify({
+				error: { code: "internal", message: "Readiness store unavailable" },
+			}),
+		});
+	});
+	await page.goto(`/d/${delivery.id}`);
 	await page.evaluate(`(() => {
 		navigator.clipboard.writeText = () =>
 			Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
@@ -108,6 +178,13 @@ test("malformed SSE frame sends ?trace=, shows broken banner copy button, and co
 
 	const copyBtn = banner.locator('button[data-diag-copy="banner"]');
 	await expect(copyBtn).toBeVisible();
+
+	await openAccountMenu(page);
+	await expect(
+		accountMenu(page).locator('button[data-diag-copy="menu"]'),
+	).toHaveCount(0);
+	await page.keyboard.press("Escape");
+
 	await copyBtn.click();
 	await expect(copyBtn).toHaveText("已复制");
 
@@ -282,13 +359,29 @@ test("signing out and signing into another account without reload clears previou
 	const bobCopy = accountMenu(alice.page).locator(
 		'button[data-diag-copy="menu"]',
 	);
-	await expect(bobCopy).not.toHaveAttribute("data-silent-alert", "true");
+	await expect(bobCopy).toHaveCount(0);
+
+	await alice.page.route(
+		`**/api/deliveries/${deliveryB.id}/agent-readiness`,
+		async (route) => {
+			await route.fulfill({
+				status: 503,
+				contentType: "application/json",
+				body: JSON.stringify({
+					error: { code: "internal", message: "Bob readiness fault" },
+				}),
+			});
+		},
+	);
+	await alice.page.goto(`/d/${deliveryB.id}`);
+	await openAccountMenu(alice.page);
+	await expect(bobCopy).toHaveAttribute("data-silent-alert", "true");
 	await bobCopy.click();
 	await expect(bobCopy).toHaveText("已复制");
 
 	const copied = await readClipboard(alice.page);
 	assertValidReport(copied);
-	expect(copied).toContain("code=manual_snapshot");
+	expect(copied).toContain("Bob readiness fault");
 	expect(copied).not.toContain(silentTrace);
 	expect(copied).not.toContain(deliveryA.id);
 	expect(copied).not.toContain("Alice readiness fault");
