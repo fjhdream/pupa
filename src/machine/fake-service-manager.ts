@@ -103,6 +103,8 @@ export function createFakeServiceManager(home: string) {
 		},
 		/** Fails every call from now on, as in a container. */
 		breakDown: () => writeFileSync(join(state, "broken"), ""),
+		/** Leaves only ssh to this Mac, with nobody at its desktop. */
+		logOut: () => writeFileSync(join(state, "logged-out"), ""),
 		/** Refuses to let a program outlive the login, as without polkit. */
 		denyLinger: () => writeFileSync(join(state, "no-linger"), ""),
 		/** The process of every program that runs now. */
@@ -300,10 +302,13 @@ async function serve(state: string, command: string, args: string[]) {
 
 	const [verb = "", target = "", definition = ""] = args;
 	const name = basename(target);
-	const domains = [`gui/${uid}`, `user/${uid}`];
 	if (command === "launchctl") {
-		if (verb === "print" && domains.includes(target)) return;
-		if (verb === "bootstrap" && domains.includes(target)) {
+		const domain = `gui/${uid}`;
+		if (existsSync(join(state, "logged-out"))) {
+			fail(125, "Domain does not support specified action");
+		}
+		if (verb === "print" && target === domain) return;
+		if (verb === "bootstrap" && target === domain) {
 			const label = basename(definition, ".plist");
 			if (find(state, label)) {
 				fail(5, "Bootstrap failed: 5: Input/output error");
@@ -321,9 +326,9 @@ async function serve(state: string, command: string, args: string[]) {
 		const service = find(state, name);
 		if (
 			["print", "bootout", "kickstart"].includes(verb) &&
-			domains.includes(target.slice(0, -name.length - 1))
+			target === `${domain}/${name}`
 		) {
-			if (service === undefined || target !== `${service.domain}/${name}`) {
+			if (service === undefined) {
 				return fail(113, "Could not find service");
 			}
 			if (verb === "bootout") stopProgram(state, name, service);

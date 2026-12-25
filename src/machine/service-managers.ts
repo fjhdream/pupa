@@ -98,35 +98,32 @@ export function launchdDefinitionPath(server: string): string {
 
 const stopTimeoutMs = 30_000;
 
-// Over ssh to a Mac nobody is logged in to, only the user domain exists.
-function launchdDomains(): [gui: string, user: string] {
-	const { uid } = userInfo();
-	return [`gui/${uid}`, `user/${uid}`];
+// Exists while this user is logged in to the desktop. A program outside of it
+// could not read the keychain, where Claude Code keeps its login.
+function launchdDomain(): string {
+	return `gui/${userInfo().uid}`;
 }
 
-async function loadedServices(server: string) {
-	const targets = launchdDomains().map(
-		(domain) => `${domain}/${serviceName(server)}`,
-	);
-	const found: string[] = [];
-	for (const target of targets) {
-		if ((await run("launchctl", ["print", target])).ok) found.push(target);
-	}
-	return found;
+function launchdTarget(server: string): string {
+	return `${launchdDomain()}/${serviceName(server)}`;
+}
+
+async function isLoaded(server: string): Promise<boolean> {
+	return (await run("launchctl", ["print", launchdTarget(server)])).ok;
 }
 
 async function stopLaunchd(server: string) {
-	for (const target of await loadedServices(server)) {
-		await run("launchctl", ["bootout", target]);
-		// bootout returns while the program is still ending, and loading the
-		// same service again fails until it is gone.
-		const deadline = Date.now() + stopTimeoutMs;
-		while ((await run("launchctl", ["print", target])).ok) {
-			if (Date.now() > deadline) {
-				throw new Error(`${target} did not stop in ${stopTimeoutMs} ms.`);
-			}
-			await sleep(100);
+	if (!(await isLoaded(server))) return;
+	const target = launchdTarget(server);
+	await run("launchctl", ["bootout", target]);
+	// bootout returns while the program is still ending, and loading the same
+	// service again fails until it is gone.
+	const deadline = Date.now() + stopTimeoutMs;
+	while (await isLoaded(server)) {
+		if (Date.now() > deadline) {
+			throw new Error(`${target} did not stop in ${stopTimeoutMs} ms.`);
 		}
+		await sleep(100);
 	}
 }
 
@@ -135,28 +132,24 @@ export const launchd: ServiceManager & {
 	recheckPrograms(server: string): Promise<boolean>;
 } = {
 	async usable() {
-		const [, user] = launchdDomains();
-		return (await run("launchctl", ["print", user])).ok;
+		return (await run("launchctl", ["print", launchdDomain()])).ok;
 	},
 	async start(installation) {
 		const path = launchdDefinitionPath(installation.server);
 		writeDefinition(path, launchdDefinition(installation));
-		const [loaded] = await loadedServices(installation.server);
-		if (loaded !== undefined) {
-			await mustRun("launchctl", ["kickstart", loaded]);
-			return { outlivesLogin: true };
+		if (await isLoaded(installation.server)) {
+			await mustRun("launchctl", [
+				"kickstart",
+				launchdTarget(installation.server),
+			]);
+		} else {
+			await mustRun("launchctl", ["bootstrap", launchdDomain(), path]);
 		}
-		const [gui, user] = launchdDomains();
-		const domain = (await run("launchctl", ["print", gui])).ok ? gui : user;
-		await mustRun("launchctl", ["bootstrap", domain, path]);
 		return { outlivesLogin: true };
 	},
 	async recheckPrograms(server) {
-		const [loaded] = await loadedServices(server);
-		return (
-			loaded !== undefined &&
-			(await run("launchctl", ["kill", "SIGHUP", loaded])).ok
-		);
+		const target = launchdTarget(server);
+		return (await run("launchctl", ["kill", "SIGHUP", target])).ok;
 	},
 	stop: stopLaunchd,
 	async remove(server) {

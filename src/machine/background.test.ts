@@ -346,6 +346,24 @@ test("a computer without a service manager says so and stays connected in the te
 	assert.match(output, /^This computer cannot keep a program running/);
 });
 
+test("a Mac nobody is logged in to installs nothing and stays connected in the terminal", {
+	skip: process.platform !== "darwin",
+}, async (t) => {
+	const { services, client, server, token, resident, start } = await setUp(t);
+	services.logOut();
+	const { program, exited } = start(
+		process.execPath,
+		[entry, "--server", server.url, "--background"],
+		{ env: { PUPA_MACHINE_TOKEN: token } },
+	);
+	await until(isOnline(client), "the machine is online");
+	assert.equal(existsSync(resident), false);
+	program.kill("SIGTERM");
+	const { code, output } = await exited;
+	assert.equal(code, 0);
+	assert.match(output, /^This computer cannot keep a program running/);
+});
+
 test("a token the server rejects installs nothing", async (t) => {
 	const { client, machine, token, connect, resident } = await setUp(t);
 	await client.delete(paths.machine(machine.id));

@@ -172,6 +172,7 @@ Pupa 把账号、会话、交付、事件、邀请和机器记录在 PostgreSQL 
 - 再运行一次启动命令，机器程序会重新启动，并重新检查电脑上的 Claude Code、Codex 等程序。新装或新登录了其中一个以后，就这样做。没做完的任务会中断，所以先等它们结束。没写的参数沿用上次的值。提示里写着 `press Enter to use the saved one` 时，直接按 Enter 就用已存的令牌。
 - Linux 账号没有权限在退出登录后保留程序时，机器程序会随退出登录停止。终端最后会写明这一点，并给出要运行的命令 `sudo loginctl enable-linger <用户名>`。
 - 不想让它留在后台时，加 `--foreground`，它就只在这个终端里运行，关掉终端就断开。没有 launchd 或 systemd 的电脑，例如容器，只能这样运行，机器程序会自己改用这种方式并说明。
+- 在 Mac 上，后台的机器程序在你登录桌面后才运行，因为 Claude Code 等程序的登录存在钥匙串里，没登录桌面时读不到。只用 ssh 连着、没人登录桌面的 Mac 装不了后台程序，机器程序会留在终端里运行。
 - 要停掉后台的机器程序，并删掉它的设置和已存的令牌，运行 `curl -fsSL https://pupa.example.com/connect.sh | sh -s -- --uninstall`。这台机器仍在 **我的机器** 里，要另外撤销。
 - 要传参数时，在启动命令末尾加 `-s --`，再写参数，例如 `curl -fsSL https://pupa.example.com/connect.sh | sh -s -- --help`。
 - 令牌不放在命令行参数里，避免留在 shell 历史和进程列表里。在非交互环境里启动时，用 `PUPA_MACHINE_TOKEN` 环境变量传令牌，例如 `curl -fsSL https://pupa.example.com/connect.sh | PUPA_MACHINE_TOKEN="$(cat token.txt)" sh`。传入 `--token` 会报 `machine.token_on_command_line` 并退出。
