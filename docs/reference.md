@@ -79,7 +79,12 @@
 | `PUPA_AGENT_ALLOW_ENV`       | 无                                                           | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                                                                                                     |
 | `PUPA_UPDATE_URL`            | `https://api.github.com/repos/fjhdream/pupa/releases/latest` | 桌面应用检查更新时请求的发布接口地址。                                                                                                                                                                                            |
 | `PUPA_GITHUB_TOKEN`          | 无                                                           | 桌面应用访问私有 GitHub Release 用的令牌。未设置时依次读 `GH_TOKEN`、`GITHUB_TOKEN` 和 `gh auth token --hostname github.com`。不写进日志。                                                                                        |
-| `PUPA_CODESIGN_IDENTITY`     | `-`                                                          | `scripts/pack-desktop.ts` 调用 `codesign --sign` 时的签名身份。                                                                                                                                                                   |
+| `PUPA_CODESIGN_IDENTITY`     | `-`                                                          | 打包 macOS 应用时的签名身份，例如 `Developer ID Application`。`-` 表示临时签名。使用正式身份时启用强化运行时，`--release` 还会提交 Apple 公证。                                                                                   |
+| `PUPA_NOTARY_KEY_FILE`       | 无                                                           | App Store Connect 团队 API 密钥 `.p8` 文件的路径。使用正式身份运行 `scripts/pack-desktop.ts --release` 时必填。                                                                                                                   |
+| `PUPA_NOTARY_KEY_ID`         | 无                                                           | 上面这个 API 密钥的 Key ID。必填条件相同。                                                                                                                                                                                        |
+| `PUPA_NOTARY_ISSUER_ID`      | 无                                                           | 上面这个 API 密钥的 Issuer ID。必填条件相同。                                                                                                                                                                                     |
+
+发布工作流需要的仓库密钥见[配置发布用的签名和公证密钥](how-to.md#配置发布用的签名和公证密钥)。
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](how-to.md#让其他电脑访问)。
 

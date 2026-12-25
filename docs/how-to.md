@@ -313,7 +313,7 @@ pnpm app
 pnpm app:pack
 ```
 
-产物生成在 `dist/desktop/Pupa.app`，再次打包会覆盖它。默认使用临时签名，设置 `PUPA_CODESIGN_IDENTITY` 可以指定签名身份。
+产物生成在 `dist/desktop/Pupa.app`，再次打包会覆盖它。默认使用临时签名。把 `PUPA_CODESIGN_IDENTITY` 设为钥匙串里 Developer ID Application 证书的名称，就会改用正式签名。这样打出的包已签名，但没有经过 Apple 公证。
 
 要构建发布到 GitHub Releases 的双架构压缩包和更新清单，先运行 `pnpm build`，再运行：
 
@@ -321,7 +321,43 @@ pnpm app:pack
 node scripts/pack-desktop.ts --release --version v0.2.0
 ```
 
-产物输出在 `dist/release/` 下，包含 `Pupa-0.2.0-darwin-arm64.zip`、`Pupa-0.2.0-darwin-x64.zip` 和 `pupa-release.json`。推送 `v*` 标签、在 GitHub 上发布 Release 或手动运行 `.github/workflows/release.yml` 时，GitHub Actions 会自动构建并上传这些文件。
+产物输出在 `dist/release/` 下，包含 `Pupa-0.2.0-darwin-arm64.zip`、`Pupa-0.2.0-darwin-x64.zip` 和 `pupa-release.json`。
+
+设置了 `PUPA_CODESIGN_IDENTITY` 时，`--release` 还会把两个架构的应用提交给 Apple 公证。Apple 接受后，脚本把公证票据附在应用里，再生成压缩包和 SHA-256。这时还要设置 `PUPA_NOTARY_KEY_FILE`、`PUPA_NOTARY_KEY_ID` 和 `PUPA_NOTARY_ISSUER_ID`，缺少任何一个，脚本会在构建前停止。Apple 拒绝时，脚本输出 Apple 的公证日志并失败，不生成压缩包。
+
+推送 `v*` 标签、在 GitHub 上发布 Release 或手动运行 `.github/workflows/release.yml` 时，GitHub Actions 会自动构建、签名、公证并上传这些文件。
+
+### 配置发布用的签名和公证密钥
+
+GitHub Actions 只发布已签名并公证的应用。缺少下面任何一个仓库密钥，工作流会在构建前失败，并列出缺少的名称。
+
+| 仓库密钥                     | 内容                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------- |
+| `PUPA_CODESIGN_P12`          | 从**钥匙串访问**导出的 `.p12` 文件的 base64，包含 Developer ID Application 证书和私钥 |
+| `PUPA_CODESIGN_P12_PASSWORD` | 导出 `.p12` 时设置的密码                                                              |
+| `PUPA_NOTARY_KEY`            | App Store Connect 团队 API 密钥的 `.p8` 文件内容                                      |
+| `PUPA_NOTARY_KEY_ID`         | 这个 API 密钥的 Key ID                                                                |
+| `PUPA_NOTARY_ISSUER_ID`      | 这个 API 密钥的 Issuer ID                                                             |
+
+不要把 `.p12` 和 `.p8` 文件放进仓库目录。在仓库目录里运行下面的命令，把路径换成你的文件：
+
+```sh
+base64 -i ~/keys/developer-id.p12 | gh secret set PUPA_CODESIGN_P12
+gh secret set PUPA_CODESIGN_P12_PASSWORD
+gh secret set PUPA_NOTARY_KEY < ~/keys/AuthKey.p8
+gh secret set PUPA_NOTARY_KEY_ID
+gh secret set PUPA_NOTARY_ISSUER_ID
+```
+
+没有指定输入的三条命令会提示你粘贴值。不要用 `--body` 传值，否则值会留在 shell 历史里。
+
+出现下面的情况时，需要更新密钥：
+
+- **证书到期前。** 在**钥匙串访问**里查看证书的到期日期。用同一个团队的新证书重新设置 `PUPA_CODESIGN_P12` 和 `PUPA_CODESIGN_P12_PASSWORD`，用户给过的文件夹权限才会保留。已经发布的应用在证书到期后仍能安装和运行，但新版本不能再用旧证书签名。
+- **证书被撤销后。** 换新证书并重新发布。用旧证书签名的应用不能再安装。
+- **API 密钥被撤销后。** 新建团队 API 密钥，重新设置三个 `PUPA_NOTARY_*` 密钥。
+
+公证还要求 Apple Developer Program 会员资格有效，并且已接受 Apple 的最新协议。
 
 ### 自动更新与本机目录
 
