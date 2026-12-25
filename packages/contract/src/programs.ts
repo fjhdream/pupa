@@ -127,7 +127,8 @@ export const readyReport = (): MachineProgramsReport["programs"] => ({
 });
 
 // A sandbox machine the server can wake is never offline: it is preparing
-// until its program first connects, and asleep whenever it is not connected.
+// until its program first connects, asleep whenever it is not connected, and
+// preparing again while a connected program has not reported what it can run.
 export type MachinePresence =
 	| "online"
 	| "offline"
