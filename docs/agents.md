@@ -112,7 +112,7 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 - shell 命令能写的是工作目录、Pupa 给这个工作目录的临时目录，以及 Claude Code 自己的临时目录。往主目录和其他交付的工作目录里写会被沙箱挡住。
 - git 和 npm 的用户设置，以及 npm、pnpm、Yarn 和 pip 的缓存，都放在这个临时目录里，不用你主目录里的配置。仓库没有设置署名时，Agent 的 git 提交署名是 `Pupa Agent <agent@pupa.invalid>`。
 - shell 命令读不到运行服务或机器程序的用户的主目录。例外是工作目录本身、主目录里已经装好的工具（`~/.nvm`、`~/.volta`、`~/.bun`、`~/.deno`、`~/.cargo`、`~/.rustup`、`~/.local`、`~/.pyenv`、`~/.rbenv`、`~/.asdf`、`~/Library/pnpm`），以及你允许读的路径。
-- 机器令牌存在主目录的 `~/.pupa/machine-tokens/` 里。Claude Code 的命令读不到它，添加 Agent 时填的 `--allow-read` 也放不开它。机器程序自己的 `--allow-read` 和 `--mount` 不要写 `~/.pupa` 或包含它的目录，否则令牌也跟着放开。Codex 和 Grok CLI 的命令读得到它，也读得到主目录里的其他登录凭证，所以能 @ 它们的人都可能让它们读出令牌，冒充这台机器。Antigravity CLI 按同样的风险对待。在 **我的机器** 里撤销后，令牌立即失效。
+- 机器令牌存在主目录的 `~/.pupa/machine-tokens/` 里，桌面应用连接的电脑也一样。后台机器程序的设置和日志在 `~/.pupa/resident/` 里。Claude Code 的命令读不到这两个目录，添加 Agent 时填的 `--allow-read` 也放不开它们。机器程序自己的 `--allow-read` 和 `--mount` 不要写 `~/.pupa` 或包含它的目录，否则令牌也跟着放开。Codex 和 Grok CLI 的命令读得到令牌，也读得到主目录里的其他登录凭证，所以能 @ 它们的人都可能让它们读出令牌，冒充这台机器。Antigravity CLI 按同样的风险对待。在 **我的机器** 里撤销后，令牌立即失效。
 - 在服务器上，shell 命令也读不到数据目录，所以读不到其他 Agent 的远程工作桌。数据库不在数据目录里。
 - `DATABASE_URL` 不能放行。它是服务自己的数据库地址。添加 Agent 时写上它、在 `--allow-env` 里写上它，或在 `PUPA_AGENT_ALLOW_ENV` 里写上它，都会被拒绝。已经点过风险确认的也不行。已经存进交付的旧名单在读取时会去掉这个名字，shell 命令也读不到它。
 - shell 命令只能连软件包仓库和 GitHub 的一组域名。完整列表是 `src/runtime/runners/confine.ts` 里的 `agentDomains`。

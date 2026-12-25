@@ -95,7 +95,7 @@
 
 开启云端沙箱时，服务的环境里不能有 `RAILWAY_TOKEN` 或 `RAILWAY_API_TOKEN`，否则服务拒绝启动。只设了一部分云端沙箱变量时，服务也拒绝启动，并写出缺哪一个。
 
-机器程序的 `--exit-when-idle <秒数>` 让它在这么多秒里没有运行、没有工作区同步、也没有没交出去的结果时以状态 0 退出，不管服务连不连得上。秒数只能是正整数。服务器在云端沙箱里启动机器程序时传 `--exit-when-idle 120`。其余参数见[机器程序的常用参数与运行行为](how-to.md#机器程序的常用参数与运行行为)。
+机器程序的 `--exit-when-idle <秒数>` 让它在这么多秒里没有运行、没有工作区同步、也没有没交出去的结果时以状态 0 退出，不管服务连不连得上。秒数只能是正整数。带上它时，机器程序在当前终端里运行，不装后台服务。服务器在云端沙箱里启动机器程序时传 `--exit-when-idle 120`。其余参数见[机器程序的常用参数与运行行为](how-to.md#机器程序的常用参数与运行行为)。
 
 桌面应用只连接 HTTP(S) 服务，不读取服务器的数据库或对象存储配置。`data-choice.json` 只保存 `serverUrl`。没有指定地址时使用 `https://app.pupa-ai.com`。登录会话按服务来源隔离，机器令牌再按账号隔离。见[使用 macOS 桌面应用](how-to.md#使用-macos-桌面应用)和[升级已有部署](how-to.md#升级已有部署)。
 
@@ -218,9 +218,9 @@ Machine 2.7 加了 `GET /api/machine/self`。机器程序或桌面应用带上�
 - `src/runtime/` 是服务和机器程序共用的 Agent 运行时。`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI，命令为 `claude`。`runners/codex.ts`、`runners/cursor.ts` 和 `runners/antigravity.ts` 对接机器上的 Codex CLI、Grok CLI 和 Antigravity CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
 - `src/server/start.ts` 的 `startServer` 是服务和测试共用的启动入口。`config.ts` 读取并校验服务配置。`app.ts` 的 `createApp` 组装网关、虚拟 Actor、事件流、对象存储和持久运行协调器。
 - `src/server/connect-script.ts` 提供 `GET /connect.sh`，把机器程序编译成 JavaScript，打包进一段 shell 脚本，成员的电脑不用拿到代码就能连上。那台电脑没有 Node.js 24 时，脚本下载 `src/server/node-release.ts` 里写定版本和校验值的那一份。它和 `/healthz` 一样不在 `/api` 下，因为 `curl` 不带契约版本。
-- `src/machine/` 是在成员电脑上运行 Agent 的机器程序。它按本地空闲槽位主动拉取任务，并通过心跳汇报存活运行与重连状态。`link.ts` 的 `linkLocalMachine` 供桌面应用将本机连接为当前登录用户的远程机器。
+- `src/machine/` 是在成员电脑上运行 Agent 的机器程序。它按本地空闲槽位主动拉取任务，并通过心跳汇报存活运行与重连状态。`main.ts` 是它的入口。`background.ts` 把它装成后台服务，`service-managers.ts` 对接 macOS 的 launchd 和 Linux 的 systemd，`resident.ts` 定义安装记录 `~/.pupa/resident/` 的形状和位置。后台服务用 `--service` 启动同一个 `main.ts`，从安装记录里读参数。`link.ts` 的 `linkLocalMachine` 供桌面应用在装不了后台服务时从应用里连接。
 - `web/` 是 pnpm workspace 里的 `@pupa/web` 包，也就是 React 界面。它自己声明依赖，只通过 `@pupa/contract` 和服务端打交道。`web/src/features/` 按业务模块组织（`accounts`、`orgs`、`rooms`、`machines`），对外只暴露各自的 `index.ts`，共享组件与基础设施留在 `web/src/` 根目录。`pnpm build` 把它构建到代码目录的 `dist/web`，服务、桌面应用和 e2e 都从那里取。房间状态全部来自事件流。 提示语由界面自己写：机器上的程序为什么还不能用、Agent 为什么不能 @，都由 `web/src/labels.ts` 按服务给的事实（状态、机器名、程序、`problem`）拼成句子。服务和机器程序另外附带 `hint`，给 1.2.0 之前的页面和更早存进库的事件用，契约升到 2.0.0 时停发。
-- `src/desktop/` 是 macOS 桌面应用（纯远程客户端，不依赖 `src/server/`），从应用自带的 `dist/web` 读取界面。`config.ts` 读写服务地址。`bundled-ui.ts` 只在所选服务的持久化会话分区内处理 HTTP(S)：页面和资源由安装包提供，缺失资源返回 404；`/api/`（含事件流）和 `/object-transfer/` 走服务，签名上传和图片重定向可访问对象存储。窗口保留服务原本的来源和 HttpOnly 登录 Cookie，不向其他来源转交凭证，也不允许其他来源写入服务 Cookie。登录之后 `remote-machine.ts` 用现有的机器接口把这台电脑连上去。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装桌面应用与机器程序要用的依赖，服务端和界面的依赖不进 `Pupa.app`。
+- `src/desktop/` 是 macOS 桌面应用（纯远程客户端，不依赖 `src/server/`），从应用自带的 `dist/web` 读取界面。`config.ts` 读写服务地址。`bundled-ui.ts` 只在所选服务的持久化会话分区内处理 HTTP(S)：页面和资源由安装包提供，缺失资源返回 404；`/api/`（含事件流）和 `/object-transfer/` 走服务，签名上传和图片重定向可访问对象存储。窗口保留服务原本的来源和 HttpOnly 登录 Cookie，不向其他来源转交凭证，也不允许其他来源写入服务 Cookie。登录之后 `remote-machine.ts` 选出这台电脑的机器令牌，`resident-machine.ts` 把应用自带的机器程序装成后台服务，退出应用后仍保持连接。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装桌面应用与机器程序要用的依赖，服务端和界面的依赖不进 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `scripts/load-test.ts` 和 `scripts/load-test/` 是压测，见[压测](#压测)。

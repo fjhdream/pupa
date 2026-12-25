@@ -160,17 +160,22 @@ Pupa 把账号、会话、交付、事件、邀请和机器记录在 PostgreSQL 
    curl -fsSL https://pupa.example.com/connect.sh | sh
    ```
 
-4. 终端显示 `Machine token (input hidden):` 时，粘贴令牌并按 Enter。输入内容不会显示在屏幕上。连上后，令牌会存在这台电脑上。
-5. 以后重启这台电脑或机器程序，再运行同一条命令。提示里写着 `press Enter to use the saved one` 时，直接按 Enter。要换成另一台机器的令牌，就粘贴新的。
+4. 终端显示 `Machine token (input hidden):` 时，粘贴令牌并按 Enter。输入内容不会显示在屏幕上。显示 `Connected as` 和机器名称后，令牌已经存在这台电脑上，机器程序留在后台运行，可以关掉终端。
+5. 以后不用再运行命令，也不用再输令牌。重启电脑并登录后，它会自动连上。要换成另一台机器的令牌，再运行同一条命令，粘贴新的。
 6. 连上后，**我的机器** 里这台机器会显示 **在线**。等要使用的程序显示 **可用** 后，再添加 Agent，见[连接门禁](agents.md#连接门禁)。
 
 ### 机器程序的常用参数与运行行为
 
-- `/connect.sh` 由 Pupa 服务提供，里面带着和服务同一版本的机器程序。它把程序放进 `~/.pupa/program/`，连接的地址是 `PUPA_PUBLIC_URL`，没设时是你访问它用的本机地址。再次启动时运行同一条命令，有新版本就会换上。旧版本不会自动删除，停掉机器程序后可以删掉整个 `~/.pupa/program/`。
+- `/connect.sh` 由 Pupa 服务提供，里面带着和服务同一版本的机器程序。它把程序放进 `~/.pupa/program/`，连接的地址是 `PUPA_PUBLIC_URL`，没设时是你访问它用的本机地址。再次运行同一条命令时，有新版本就会换上。旧版本不会自动删除，停掉机器程序后可以删掉整个 `~/.pupa/program/`。
 - 那台电脑的 `PATH` 上有 Node.js 24 或更高版本时，机器程序用它运行。没有时，脚本从 `https://nodejs.org/dist` 下载官方 Node.js（30 到 60 MB），核对 SHA-256，把其中的 `node` 放进 `~/.pupa/node/`。它只给 Pupa 用，不需要管理员权限，也不改 `PATH`。下载慢时，用 `PUPA_NODE_MIRROR` 换成镜像，例如 `curl -fsSL https://pupa.example.com/connect.sh | PUPA_NODE_MIRROR=https://npmmirror.com/mirrors/node sh`，核对方式不变。Alpine 这类不用 glibc 的 Linux 运行不了官方 Node.js，要先用系统的包管理器装好 Node.js 24。
+- 启动命令把机器程序装成当前用户的后台服务，macOS 上由 launchd 管理，Linux 上由 systemd 管理，不需要管理员权限。它出错退出后会自动重新启动。设置和日志在 `~/.pupa/resident/`，每个服务地址各有一份。
+- 再运行一次启动命令，机器程序会重新启动，并重新检查电脑上的 Claude Code、Codex 等程序。新装或新登录了其中一个以后，就这样做。没做完的任务会中断，所以先等它们结束。没写的参数沿用上次的值。提示里写着 `press Enter to use the saved one` 时，直接按 Enter 就用已存的令牌。
+- Linux 账号没有权限在退出登录后保留程序时，机器程序会随退出登录停止。终端最后会写明这一点，并给出要运行的命令 `sudo loginctl enable-linger <用户名>`。
+- 不想让它留在后台时，加 `--foreground`，它就只在这个终端里运行，关掉终端就断开。没有 launchd 或 systemd 的电脑，例如容器，只能这样运行，机器程序会自己改用这种方式并说明。
+- 要停掉后台的机器程序，并删掉它的设置和已存的令牌，运行 `curl -fsSL https://pupa.example.com/connect.sh | sh -s -- --uninstall`。这台机器仍在 **我的机器** 里，要另外撤销。
 - 要传参数时，在启动命令末尾加 `-s --`，再写参数，例如 `curl -fsSL https://pupa.example.com/connect.sh | sh -s -- --help`。
 - 令牌不放在命令行参数里，避免留在 shell 历史和进程列表里。在非交互环境里启动时，用 `PUPA_MACHINE_TOKEN` 环境变量传令牌，例如 `curl -fsSL https://pupa.example.com/connect.sh | PUPA_MACHINE_TOKEN="$(cat token.txt)" sh`。传入 `--token` 会报 `machine.token_on_command_line` 并退出。
-- 在终端里粘贴的令牌，在服务接受以后存进 `~/.pupa/machine-tokens/`，每个服务地址一个文件，权限为 `0600`。用环境变量或标准输入传的令牌不保存。没有终端时，机器程序直接用已存的令牌。服务拒绝这个令牌时，机器程序删掉文件并退出。要让这台电脑忘掉令牌，在 **我的机器** 里撤销它，或删掉文件。哪些 Agent 读得到这个文件，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。
+- 令牌在服务接受以后存进 `~/.pupa/machine-tokens/`，每个服务地址一个文件，权限为 `0600`。在后台运行时，用环境变量或标准输入传的令牌也会保存，因为重启后要用它。加了 `--foreground` 时，只保存在终端里粘贴的令牌。没有终端时，机器程序直接用已存的令牌。服务拒绝这个令牌时，机器程序删掉文件并退出。要让这台电脑忘掉令牌，在 **我的机器** 里撤销它，或删掉文件。哪些 Agent 读得到这个文件，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。
 - `PUPA_SERVER` 环境变量可以代替 `--server`。`--server` 必须填写 Pupa 的最终地址，机器程序不跟随重定向。如果反向代理把 `http://` 重定向到 `https://`，机器程序会连接失败，日志里的 `machine.connect_failed` 会写着 `unexpected redirect`。
 - 同步的 **Pupa 远程工作桌** 默认存放在 `~/.pupa/machine-workspaces`。用 `--dir <目录>` 或环境变量 `PUPA_MACHINE_DIR` 可以指定其他已存在的目录。
 - 要让 Agent 直接在本地项目目录里工作，启动机器程序时通过 `--mount <名称>=<目录>` 或 `--mount <名称>:<显示名>=<目录>` 授权本机挂载目录。参数可以重复传多次，也可以通过环境变量 `PUPA_MACHINE_MOUNTS` 以逗号或换行分隔传入：
@@ -180,11 +185,11 @@ Pupa 把账号、会话、交付、事件、邀请和机器记录在 PostgreSQL 
   ```
 
 - `--help` 只打印用法。`--dry-run` 检查地址、目录和挂载配置并输出 JSON，不读取令牌，也不发起连接。
-- 机器程序需要一直保持运行。断线后两分钟内每秒重连一次，之后改为更长的间隔，并在重连后重新检查程序。
+- 断线后，机器程序在两分钟内每秒重连一次，之后改为更长的间隔，并在重连后重新检查程序。
 - 从最后一次心跳算起的两分钟内，这台机器上的 Agent 仍可被 `@`，新任务会先排队。机器在两分钟内回来时，还活着的进程会接回原运行而不重发。已送出但机器未报回的任务会标记失败。重新发起前先检查工作区，避免重复修改。超过两分钟仍未恢复时，排队任务和已送出任务都会失败，成员列表标着 **离线**，`@` 菜单把它列在 **还不能提及** 下面。
-- Pupa 服务端升级且不再兼容旧版机器程序时，机器程序会在日志里输出 `machine.outdated` 并退出。在那台电脑上重新运行启动命令，就会换上新版本。从代码目录用 `pnpm machine` 启动的，先拉取最新代码并运行 `pnpm install`。浏览器里未刷新的旧页面会显示 **Pupa 已经更新**，点 **刷新页面** 即可。
+- Pupa 服务端升级且不再兼容旧版机器程序时，机器程序会在日志里输出 `machine.outdated` 并退出。用启动命令装在后台的，会自动下载新版本并重新连上。桌面应用装的，要更新应用。加了 `--foreground` 的，要重新运行启动命令。从代码目录用 `pnpm machine` 启动的，先拉取最新代码并运行 `pnpm install`。浏览器里未刷新的旧页面会显示 **Pupa 已经更新**，点 **刷新页面** 即可。
 - 同一个令牌同一时间只允许一个机器程序在线。用同一个令牌启动第二个程序时，新程序会接管连接，旧程序退出，旧程序上正在运行的任务会标记为断线失败。
-- 在 **我的机器** 里撤销一台机器后，它的令牌立即失效，正在运行的机器程序会退出，尚未送出的任务不再派发。
+- 在 **我的机器** 里撤销一台机器后，它的令牌立即失效，正在运行的机器程序会退出，不再重新启动，尚未送出的任务不再派发。
 
 ## 让 Agent 在云端沙箱里运行
 
@@ -292,11 +297,14 @@ PUPA_SANDBOX_RAILWAY_TOKEN=<项目令牌> node scripts/sandbox-smoke.ts --server
 
 ## 使用 macOS 桌面应用
 
-首次打开直接连接 `https://app.pupa-ai.com`。已配置过服务器的用户继续连接原地址。应用不读取 `DATABASE_URL`，登录后自动把本机连接为当前账号的机器。
+首次打开直接连接 `https://app.pupa-ai.com`。已配置过服务器的用户继续连接原地址。应用不读取 `DATABASE_URL`，登录后自动把本机连接为当前账号的机器。机器程序在后台运行，退出应用后电脑仍保持连接，重启电脑并登录 macOS 后也会自动连上。再次打开应用时沿用同一台机器，不会重复添加。
 
 - 在**数据 → 更改服务地址**中输入服务器的完整来源，例如 `https://pupa.example.com`。取消或按 Esc 保持原地址。不同来源的登录会话和机器令牌相互隔离。远程 HTTP 会暴露密码、Cookie 和机器令牌，请使用 HTTPS。
 - 连接失败时，检查网络和服务地址后点**重试**。服务器不可用时无法提交协作内容。保存的地址无效时，先在提示框里更正。
 - 看到**需要更新 Pupa 桌面版**时，打开 **Pupa → 检查更新…**，下载新版后重启安装。刷新窗口只会重新加载安装包里的界面。
+- 在应用里退出登录，或更改服务地址，会停掉并删除后台的机器程序，这台电脑随即离线。删除应用前请先退出登录。
+- 这台 Mac 已经用启动命令连接过同一个服务和账号时，应用沿用那台机器。用启动命令装的机器程序不受退出登录影响，要用 `--uninstall` 停掉。
+- 新装或新登录了 Claude Code、Codex 等程序以后，退出并重新打开应用。后台的机器程序会等正在运行的任务做完，再重新检查这些程序。
 - 机器令牌被撤销后，确认需要恢复本机执行时，点**数据 → 重新连接这台电脑**。
 
 ### 启动、打包与发布桌面应用
@@ -327,12 +335,12 @@ node scripts/pack-desktop.ts --release --version v0.2.0
 
 - 打包后的 `Pupa.app` 在启动后和之后每 4 小时会在后台检查 GitHub Releases，默认仓库是 `fjhdream/pupa`，也可以在菜单栏 **Pupa** 里点 **检查更新…**。仓库为私有时，应用依次读取 `PUPA_GITHUB_TOKEN`、`GH_TOKEN`、`GITHUB_TOKEN` 或 `gh auth token --hostname github.com` 重试，不把令牌写进日志。
 - 检查和下载更新都走 macOS 的系统代理。下载时菜单显示百分比。连接断开，或者 30 秒没有收到数据，应用会重新连接，从断开的地方接着下。连续三次没有进展就停下来，已经下载的部分留在配置目录的 `updates/` 里，下次检查时继续，退出应用也不丢。
-- 下载更新包后，应用核对 `pupa-release.json` 里的 SHA-256、`Info.plist` 和 `codesign` 签名，再把新版本放进 `Pupa.app` 所在目录的隐藏暂存目录，不打断正在运行的 Agent。就绪后在 **Pupa** 菜单点 **重启以更新到 v…** 会退出、原子替换 `Pupa.app` 并重新打开。直接退出应用时只完成替换，不重新打开。在磁盘镜像、隔离目录或无写权限目录里运行时，应用不做原地替换。
-- 连接到服务时，机器令牌保存在 `~/Library/Application Support/Pupa/server-machines/<编码后的服务来源>/<用户 id>.json`，权限为 `0600`，其中目录名是服务来源做 `encodeURIComponent` 的结果，例如 `http%3A%2F%2F127.0.0.1%3A8787`。服务拒绝令牌时，应用会把文件标为已撤销，不再自动重连。点对话框或 **数据** 菜单里的 **重新连接这台电脑** 才会重新领取令牌并连上。
+- 下载更新包后，应用核对 `pupa-release.json` 里的 SHA-256、`Info.plist` 和 `codesign` 签名，再把新版本放进 `Pupa.app` 所在目录的隐藏暂存目录，不打断正在运行的 Agent。就绪后在 **Pupa** 菜单点 **重启以更新到 v…** 会退出、原子替换 `Pupa.app` 并重新打开。直接退出应用时只完成替换，不重新打开。替换前会停下后台的机器程序，替换后再启动它，没做完的任务会中断。在磁盘镜像、隔离目录或无写权限目录里运行时，应用不做原地替换。
+- 连接到服务时，机器令牌保存在 `~/Library/Application Support/Pupa/server-machines/<编码后的服务来源>/<用户 id>.json`，权限为 `0600`，其中目录名是服务来源做 `encodeURIComponent` 的结果，例如 `http%3A%2F%2F127.0.0.1%3A8787`。后台的机器程序从 `~/.pupa/machine-tokens/` 读取同一个令牌，设置和日志在 `~/.pupa/resident/`。服务拒绝令牌时，应用会把文件标为已撤销，不再自动重连。点对话框或 **数据** 菜单里的 **重新连接这台电脑** 才会重新领取令牌并连上。
 - 这台电脑上使用远程工作桌的 Agent，工作区存放在 `~/Documents/Pupa/workspaces/` 下。应用的配置目录是 `~/Library/Application Support/Pupa/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`，服务地址记在 `~/Library/Application Support/Pupa/data-choice.json`。
-- 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量，让 Agent 能找到 `PATH` 上的 `claude`、`codex`、`grok`、`agy`、`node` 和 `pnpm`，但不会把 shell 里的 API 密钥暴露给 Agent 的命令，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。从终端启动时，应用直接使用当前终端的环境。
-- `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效，桌面端将 `PUPA_DATA_DIR` 加入 Agent 禁读目录。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
-- 关闭窗口不会退出应用，正在运行的本机 Agent 会继续工作，点 Dock 图标可以重新打开窗口。退出应用会停止本机机器连接与正在运行的任务。
+- 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量，让 Agent 能找到 `PATH` 上的 `claude`、`codex`、`grok`、`agy`、`node` 和 `pnpm`，但不会把 shell 里的 API 密钥暴露给 Agent 的命令，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。从终端启动时，应用直接使用当前终端的环境。后台的机器程序总是读取登录 shell 的环境变量。
+- `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效，桌面端将 `PUPA_DATA_DIR` 加入 Agent 禁读目录。这些变量要写在登录 shell 的配置文件里，后台的机器程序才读得到。
+- 关闭窗口不会退出应用，点 Dock 图标可以重新打开窗口。退出应用后，后台的机器程序和正在运行的任务继续工作。应用在磁盘镜像或隔离目录里运行，或用 `pnpm app` 启动时，不装后台程序，退出应用就会断开这台电脑，并停止正在运行的任务。
 
 ## 升级已有部署
 
