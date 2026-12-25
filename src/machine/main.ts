@@ -142,7 +142,7 @@ A pasted token is saved in ~/.pupa/machine-tokens once the server accepts it, an
 --background               Keep the program running in the background, also after this terminal closes and after a restart, then exit. /connect.sh passes this flag. Flags you leave out keep their value from the last time.
 --foreground               Run in this terminal and stop with it. This is the default, and it wins over --background.
 --uninstall                Stop the background program for this server and delete its settings and its saved token.
---dry-run                  Check the flags, print one JSON object, and do not connect. The token is not read.
+--dry-run                  Check the flags, print one JSON object, do not connect, and change nothing. The token is not read.
 --help                     Print this text and do nothing else.
 
 If this fails, read the hint on standard error.
@@ -233,7 +233,26 @@ if (values.help) {
 const serverAddress = values.server ?? process.env.PUPA_SERVER;
 const server = Server.safeParse(serverAddress).data;
 
+async function printPlan(plan: Record<string, unknown>) {
+	const text = `${JSON.stringify(
+		{ command: "machine", dryRun: true, changed: false, ...plan },
+		null,
+		2,
+	)}\n`;
+	await new Promise<void>((done) => {
+		process.stdout.write(text, () => done());
+	});
+}
+
 if (values.uninstall && server !== undefined) {
+	if (values["dry-run"]) {
+		await printPlan({
+			server,
+			would:
+				"Stop the background program for this server and delete its settings and its saved token. No token was read.",
+		});
+		process.exit(0);
+	}
 	process.exit(await uninstallFromBackground(server));
 }
 
@@ -316,25 +335,15 @@ if (!settings.success || !resolvedRoot.ok || !parsedMounts.ok) {
 }
 
 if (values["dry-run"]) {
-	const plan = `${JSON.stringify(
-		{
-			command: "machine",
-			dryRun: true,
-			changed: false,
-			server: settings.data.server,
-			workspacesRoot: resolvedRoot.path,
-			mounts: parsedMounts.mounts,
-			allowRead: settings.data.allowRead,
-			allowDomains: settings.data.allowDomains,
-			allowEnv: settings.data.allowEnv,
-			exitWhenIdleSeconds: settings.data.exitWhenIdleSeconds ?? null,
-			would: `${background ? "Install a background program that connects" : "Connect"} to the server and run agents in their synced workspaces or declared mounts. No token was read.`,
-		},
-		null,
-		2,
-	)}\n`;
-	await new Promise<void>((done) => {
-		process.stdout.write(plan, () => done());
+	await printPlan({
+		server: settings.data.server,
+		workspacesRoot: resolvedRoot.path,
+		mounts: parsedMounts.mounts,
+		allowRead: settings.data.allowRead,
+		allowDomains: settings.data.allowDomains,
+		allowEnv: settings.data.allowEnv,
+		exitWhenIdleSeconds: settings.data.exitWhenIdleSeconds ?? null,
+		would: `${background ? "Install a background program that connects" : "Connect"} to the server and run agents in their synced workspaces or declared mounts. No token was read.`,
 	});
 	process.exit(0);
 }

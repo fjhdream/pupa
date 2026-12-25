@@ -237,6 +237,22 @@ test("the connect command leaves the machine connected, also after a restart, a 
 	);
 });
 
+test("--uninstall --dry-run says what it would take away and leaves it", async (t) => {
+	const { services, token, connect, record, tokens } = await setUp(t);
+	assert.equal((await connect([], token)).code, 0);
+	const before = services.running();
+
+	const dry = await connect(["--uninstall", "--dry-run", "--dir", "missing"]);
+	assert.equal(dry.code, 0, dry.output);
+	const plan = JSON.parse(dry.output);
+	assert.equal(plan.dryRun, true);
+	assert.equal(plan.changed, false);
+	assert.match(plan.would, /^Stop the background program .* delete/);
+	assert.deepEqual(services.running(), before);
+	assert.equal(existsSync(record), true);
+	assert.equal(readdirSync(tokens).length, 1);
+});
+
 // A run of this one ends once $HOME/run-may-end exists.
 const slowCodex = `#!/bin/sh
 case "$*" in
