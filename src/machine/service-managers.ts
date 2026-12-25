@@ -131,8 +131,8 @@ async function stopLaunchd(server: string) {
 }
 
 export const launchd: ServiceManager & {
-	/** False when the program does not run. */
-	restartWhenIdle(server: string): Promise<boolean>;
+	/** Has the program check the CLIs again. False when it does not run. */
+	recheckPrograms(server: string): Promise<boolean>;
 } = {
 	async usable() {
 		const [, user] = launchdDomains();
@@ -151,7 +151,7 @@ export const launchd: ServiceManager & {
 		await mustRun("launchctl", ["bootstrap", domain, path]);
 		return { outlivesLogin: true };
 	},
-	async restartWhenIdle(server) {
+	async recheckPrograms(server) {
 		const [loaded] = await loadedServices(server);
 		return (
 			loaded !== undefined &&

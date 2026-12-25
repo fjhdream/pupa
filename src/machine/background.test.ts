@@ -23,13 +23,23 @@ import {
 } from "../../packages/contract/src/machine-api.ts";
 import { paths } from "../../packages/contract/src/web-api.ts";
 import {
+	addAgent,
 	type Client,
+	createDelivery,
 	createMachine,
+	finishedRuns,
 	listen,
+	outcomeOf,
+	queuedRunIds,
+	readEvents,
+	say,
 	setUpAdmin,
 	startPupa,
 } from "../server/testing.ts";
-import { createFakeServiceManager } from "./fake-service-manager.ts";
+import {
+	createFakeServiceManager,
+	signedInClaude,
+} from "./fake-service-manager.ts";
 import { machinesOf } from "./machine-test-helpers.ts";
 
 const entry = fileURLToPath(new URL("./main.ts", import.meta.url));
@@ -141,6 +151,13 @@ function isOnline(client: Client) {
 	return async () => (await machinesOf(client)).some(({ online }) => online);
 }
 
+function hasClaude(client: Client) {
+	return async () =>
+		(await machinesOf(client)).some(
+			({ programs }) => programs["claude-code"].state === "ready",
+		);
+}
+
 const appLauncher = {
 	kind: "app",
 	executable: process.execPath,
@@ -211,6 +228,87 @@ test("the connect command leaves the machine connected, also after a restart, a 
 		readdirSync(resident).filter((name) => !name.endsWith(".log")),
 		[],
 	);
+});
+
+// A run of this one ends once $HOME/run-may-end exists.
+const slowCodex = `#!/bin/sh
+case "$*" in
+	--version) echo "codex-cli 0.98.0" ;;
+	"login status") echo "Logged in using ChatGPT" ;;
+	"debug models") echo '{"models":[]}' ;;
+	*)
+		cat >/dev/null
+		touch "$HOME/run-started"
+		while [ ! -e "$HOME/run-may-end" ]; do sleep 0.05; done
+		echo '{"type":"item.completed","item":{"id":"1","type":"agent_message","text":"Done."}}'
+		echo '{"type":"turn.completed"}'
+		;;
+esac
+`;
+
+test("a CLI installed after the start becomes usable on SIGHUP, and a run in progress and one that waits both finish", async (t) => {
+	const { home, services, client, machine, token, connect } = await setUp(t);
+	services.installCli("codex", slowCodex);
+	assert.equal((await connect([], token)).code, 0);
+	const running = services.running();
+	await until(
+		async () => (await machinesOf(client))[0]?.programs.codex.state === "ready",
+		"Codex is usable",
+	);
+	assert.equal(await hasClaude(client)(), false);
+	const delivery = await createDelivery(client);
+	await addAgent(
+		client,
+		delivery.id,
+		"codex",
+		{ kind: "machine", machineId: machine.id, acceptsRoomCommands: true },
+		{ runner: "codex", model: "gpt-6.2-sol" },
+	);
+	await say(client, delivery.id, "@codex start");
+	await say(client, delivery.id, "@codex then this");
+	await until(() => existsSync(join(home, "run-started")), "the run started");
+
+	services.installCli("claude", signedInClaude);
+	for (const pid of running) {
+		process.kill(pid, "SIGHUP");
+	}
+	await until(hasClaude(client), "Claude Code is usable");
+	assert.deepEqual(services.running(), running);
+
+	writeFileSync(join(home, "run-may-end"), "");
+	const events = await readEvents(client, delivery.id, finishedRuns(2));
+	for (const runId of queuedRunIds(events)) {
+		assert.equal(outcomeOf(events, runId)?.kind, "succeeded");
+	}
+	assert.ok(events.every(({ kind }) => kind !== "run.waiting"));
+});
+
+test("a SIGHUP during a check of the programs leads to another check", async (t) => {
+	const { home, services, client, token, connect } = await setUp(t);
+	services.installCli(
+		"claude",
+		`#!/bin/sh
+case "$*" in
+	--version) echo "2.1.295 (Claude Code)" ;;
+	"auth status")
+		answer=$(cat "$HOME/claude-login")
+		touch "$HOME/claude-asked"
+		while [ ! -e "$HOME/claude-may-answer" ]; do sleep 0.05; done
+		echo "$answer"
+		;;
+esac
+`,
+	);
+	writeFileSync(join(home, "claude-login"), '{"loggedIn":false}');
+	assert.equal((await connect([], token)).code, 0);
+	await until(() => existsSync(join(home, "claude-asked")), "the check runs");
+
+	writeFileSync(join(home, "claude-login"), '{"loggedIn":true}');
+	for (const pid of services.running()) {
+		process.kill(pid, "SIGHUP");
+	}
+	writeFileSync(join(home, "claude-may-answer"), "");
+	await until(hasClaude(client), "Claude Code is usable");
 });
 
 test("--foreground keeps the machine in the terminal", async (t) => {
@@ -312,6 +410,40 @@ exec /bin/sh -c "$2"
 		"/opt/b",
 	]);
 	assert.equal(readFileSync(join(home, "as-node"), "utf8"), "unset\n");
+});
+
+test("a SIGHUP while the service still reads the login shell does not end it", async (t) => {
+	const {
+		home,
+		server,
+		client,
+		token,
+		startService,
+		tokens,
+		record: path,
+	} = await setUp(t);
+	recordAppInstallation(path, server.url);
+	mkdirSync(tokens);
+	writeFileSync(join(tokens, encodeURIComponent(server.url)), token);
+	const shell = join(home, "shell");
+	writeFileSync(
+		shell,
+		`#!/bin/sh
+touch "$HOME/shell-started"
+while [ ! -e "$HOME/shell-may-end" ]; do sleep 0.05; done
+exec /bin/sh -c "$2"
+`,
+		{ mode: 0o755 },
+	);
+	const { program } = startService([], { SHELL: shell });
+	await until(() => existsSync(join(home, "shell-started")), "the shell runs");
+	program.kill("SIGHUP");
+	writeFileSync(join(home, "shell-may-end"), "");
+	await until(
+		async () =>
+			(await machinesOf(client))[0]?.programs.codex.state === "not-ready",
+		"the machine reports its programs",
+	);
 });
 
 test("the service exits for good when its machine is revoked, and forgets the token", async (t) => {

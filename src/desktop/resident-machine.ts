@@ -46,6 +46,12 @@ export function thisAppLauncher({
 
 type Link = Parameters<LocalMachineLink>[0];
 
+async function startOrRecheck(installation: Installation) {
+	if (!(await launchd.recheckPrograms(installation.server))) {
+		await serviceManager.start(installation);
+	}
+}
+
 // Resolves with false when this computer has to connect from inside the app.
 async function startResident(
 	app: AppLauncher | undefined,
@@ -67,7 +73,7 @@ async function startResident(
 				// That program connects a machine of somebody else.
 				return false;
 			}
-			await serviceManager.start(installed);
+			await startOrRecheck(installed);
 			return true;
 		}
 		if (app === undefined) return false;
@@ -84,8 +90,8 @@ async function startResident(
 		};
 		if (savedToken !== token || !isDeepStrictEqual(installed, wanted)) {
 			await installResident(wanted, token);
-		} else if (!(await launchd.restartWhenIdle(serverUrl))) {
-			await serviceManager.start(wanted);
+		} else {
+			await startOrRecheck(wanted);
 		}
 		return true;
 	} catch (error) {

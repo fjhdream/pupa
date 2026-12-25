@@ -21,6 +21,7 @@ import { readLoginShellEnvironment } from "../runtime/shell-env.ts";
 import { askForToken, TokenPromptCancelledError } from "./ask-token.ts";
 import { installInBackground, uninstallFromBackground } from "./background.ts";
 import { createMachineDiagnostics } from "./diagnostics.ts";
+import { probePrograms, runProbeCommand } from "./probe.ts";
 import {
 	type Installation,
 	readInstallation,
@@ -189,6 +190,33 @@ try {
 	process.exit(1);
 }
 
+// The app sends SIGHUP when it opens, so that a program that was installed or
+// signed in to since then becomes usable. A request leads to a check that began
+// after it, so one that arrives during a check leads to another.
+let environmentRead = Promise.resolve();
+let checkAsked = Promise.withResolvers<void>();
+if (values.service) {
+	// Without a handler the signal ends the process.
+	process.on("SIGHUP", () => {
+		environmentRead = environmentRead.then(readShellEnvironment);
+		checkAsked.resolve();
+	});
+	// Agents and their commands inherit the environment, and with this variable
+	// every Electron app they start would run as Node.js.
+	delete process.env.ELECTRON_RUN_AS_NODE;
+}
+const startedWith = { ...process.env };
+
+async function readShellEnvironment() {
+	// A shell that inherited the last result would add to PATH once more.
+	const shell = await readLoginShellEnvironment({ env: startedWith });
+	if (shell.ok) {
+		Object.assign(process.env, shell.env);
+	} else {
+		log.warn("machine.shell_env_failed", { reason: shell.reason });
+	}
+}
+
 if (values.token !== undefined) {
 	log.error("machine.token_on_command_line", {
 		hint: "A token on the command line shows up in the process list and in the shell history. Start again without --token and paste the token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. Delete this machine in 我的机器 and add it again to get a token nobody else has seen.",
@@ -225,15 +253,8 @@ if (server !== undefined && values.service) {
 		log.error("machine.not_installed", { serverUrl: server });
 		process.exit(0);
 	}
-	// Agents and their commands inherit the environment, and with this variable
-	// every Electron app they start would run as Node.js.
-	delete process.env.ELECTRON_RUN_AS_NODE;
-	const shell = await readLoginShellEnvironment();
-	if (shell.ok) {
-		Object.assign(process.env, shell.env);
-	} else {
-		log.warn("machine.shell_env_failed", { reason: shell.reason });
-	}
+	environmentRead = readShellEnvironment();
+	await environmentRead;
 	if (installed.launcher.kind === "app") appEnvironment = process.env;
 }
 
@@ -416,11 +437,6 @@ const stop = (signal: NodeJS.Signals) => {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 
-// The app asks for this when it opens. The programs on this computer are looked
-// up once per start, so this is how a new or signed-in one is noticed.
-const restarting = new AbortController();
-if (values.service) process.on("SIGHUP", () => restarting.abort());
-
 const diagnostics = createMachineDiagnostics({
 	mountCount: parsedMounts.mounts.length,
 	workspaceRoots: [
@@ -459,13 +475,21 @@ try {
 		log,
 		diagnostics,
 		signal: stopping.signal,
-		stopWhenIdle: restarting.signal,
+		probe: async (signal) => {
+			checkAsked = Promise.withResolvers();
+			await environmentRead;
+			return probePrograms(signal, runProbeCommand, {
+				workspacesRoot: resolvedRoot.path,
+				blockedRoots: parsedMounts.mounts.map((mount) => mount.rootPath),
+			});
+		},
+		untilRecheck: () => checkAsked.promise,
 		onConnected: values.service ? noteConnected : keepToken,
 		...(settings.data.exitWhenIdleSeconds === undefined
 			? {}
 			: { idleExitMs: settings.data.exitWhenIdleSeconds * 1_000 }),
 	});
-	process.exit(restarting.signal.aborted ? 1 : 0);
+	process.exit(0);
 } catch (error) {
 	if (error instanceof MachineTokenRejectedError) saved.forget(machineToken);
 	log.error("machine.stopped", { error });

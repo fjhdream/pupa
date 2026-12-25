@@ -44,7 +44,10 @@ import {
 	releaseManifestName,
 } from "../src/desktop/release.ts";
 import { sessionPartition } from "../src/desktop/session-partition.ts";
-import { createFakeServiceManager } from "../src/machine/fake-service-manager.ts";
+import {
+	createFakeServiceManager,
+	signedInClaude,
+} from "../src/machine/fake-service-manager.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { startServer } from "../src/server/start.ts";
 import {
@@ -1021,12 +1024,18 @@ test("this computer stays connected after quitting, is not added again on reopen
 	writeServerChoice(profile, new URL(server.url).origin);
 	const home = mkdtempSync(join(realpathSync(tmpdir()), "pupa-e2e-stay-"));
 	const services = createFakeServiceManager(home);
-	async function machines() {
+	async function listed() {
 		const response = await fetch(new URL(paths.machines, server.url), {
 			headers: { ...versionHeaders("web"), cookie },
 		});
-		return MachineList.parse(await response.json()).machines.map(
-			({ name, online }) => ({ name, online }),
+		return MachineList.parse(await response.json()).machines;
+	}
+	async function machines() {
+		return (await listed()).map(({ name, online }) => ({ name, online }));
+	}
+	async function hasClaude() {
+		return (await listed()).some(
+			({ programs }) => programs["claude-code"].state === "ready",
 		);
 	}
 	const connected = [{ name: computerName, online: true }];
@@ -1042,14 +1051,14 @@ test("this computer stays connected after quitting, is not added again on reopen
 		expect(services.running()).toHaveLength(1);
 		expect(await machines()).toEqual(connected);
 
-		const [before] = services.running();
+		const before = services.running();
+		services.installCli("claude", signedInClaude);
 		started = await open();
 		const page = await pageAt(started.app, new URL(server.url).origin);
 		await expect(page.getByRole("region", { name: "当前账号" })).toBeVisible();
-		await expect
-			.poll(() => services.running()[0], { timeout: 20_000 })
-			.not.toBe(before);
-		await expect.poll(machines, { timeout: 20_000 }).toEqual(connected);
+		await expect.poll(hasClaude, { timeout: 20_000 }).toBe(true);
+		expect(services.running()).toEqual(before);
+		expect(await machines()).toEqual(connected);
 
 		await openAccountMenu(page);
 		await accountMenu(page).getByRole("button", { name: "退出登录" }).click();

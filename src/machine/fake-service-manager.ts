@@ -35,6 +35,14 @@ interface Definition {
 const commands = ["launchctl", "systemctl", "loginctl"] as const;
 const { uid, username } = userInfo();
 
+/** Claude Code as the check of the programs sees it once a person signed in. */
+export const signedInClaude = `#!/bin/sh
+case "$*" in
+	--version) echo "2.1.295 (Claude Code)" ;;
+	"auth status") echo '{"loggedIn":true}' ;;
+esac
+`;
+
 /** The folder in bin has to come first on PATH. */
 export function createFakeServiceManager(home: string) {
 	const bin = join(home, "service-bin");
@@ -49,7 +57,12 @@ export function createFakeServiceManager(home: string) {
 		);
 	}
 	const shell = join(state, "login-shell");
-	writeFileSync(shell, `#!/bin/sh\nexec /bin/sh -c "$2"\n`, { mode: 0o755 });
+	const profile = join(home, ".profile");
+	writeFileSync(
+		shell,
+		`#!/bin/sh\n[ ! -e "$HOME/.profile" ] || . "$HOME/.profile"\nexec /bin/sh -c "$2"\n`,
+		{ mode: 0o755 },
+	);
 	function services(): Service[] {
 		return readdirSync(state)
 			.filter((name) => name.endsWith(".json"))
@@ -80,6 +93,13 @@ export function createFakeServiceManager(home: string) {
 					definition,
 				);
 			}
+		},
+		/** Installs a CLI in a folder that the login shell puts on PATH from now on. */
+		installCli(name: string, script: string) {
+			const folder = join(home, "cli", name);
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(join(folder, name), script, { mode: 0o755 });
+			appendFileSync(profile, `PATH="${folder}:$PATH"\n`);
 		},
 		/** Fails every call from now on, as in a container. */
 		breakDown: () => writeFileSync(join(state, "broken"), ""),

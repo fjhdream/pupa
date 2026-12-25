@@ -304,7 +304,7 @@ PUPA_SANDBOX_RAILWAY_TOKEN=<项目令牌> node scripts/sandbox-smoke.ts --server
 - 看到**需要更新 Pupa 桌面版**时，打开 **Pupa → 检查更新…**，下载新版后重启安装。刷新窗口只会重新加载安装包里的界面。
 - 在应用里退出登录，或更改服务地址，会停掉并删除后台的机器程序，这台电脑随即离线。删除应用前请先退出登录。
 - 这台 Mac 已经用启动命令连接过同一个服务和账号时，应用沿用那台机器。用启动命令装的机器程序不受退出登录影响，要用 `--uninstall` 停掉。
-- 新装或新登录了 Claude Code、Codex 等程序以后，退出并重新打开应用。后台的机器程序会等正在运行的任务做完，再重新检查这些程序。
+- 新装或新登录了 Claude Code、Codex 等程序以后，退出并重新打开应用。后台的机器程序随即重新检查这些程序，正在运行的任务不受影响。
 - 机器令牌被撤销后，确认需要恢复本机执行时，点**数据 → 重新连接这台电脑**。
 
 ### 启动、打包与发布桌面应用
@@ -339,7 +339,7 @@ node scripts/pack-desktop.ts --release --version v0.2.0
 - 连接到服务时，机器令牌保存在 `~/Library/Application Support/Pupa/server-machines/<编码后的服务来源>/<用户 id>.json`，权限为 `0600`，其中目录名是服务来源做 `encodeURIComponent` 的结果，例如 `http%3A%2F%2F127.0.0.1%3A8787`。后台的机器程序从 `~/.pupa/machine-tokens/` 读取同一个令牌，设置和日志在 `~/.pupa/resident/`。服务拒绝令牌时，应用会把文件标为已撤销，不再自动重连。点对话框或 **数据** 菜单里的 **重新连接这台电脑** 才会重新领取令牌并连上。
 - 这台电脑上使用远程工作桌的 Agent，工作区存放在 `~/Documents/Pupa/workspaces/` 下。应用的配置目录是 `~/Library/Application Support/Pupa/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`，服务地址记在 `~/Library/Application Support/Pupa/data-choice.json`。
 - 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量，让 Agent 能找到 `PATH` 上的 `claude`、`codex`、`grok`、`agy`、`node` 和 `pnpm`，但不会把 shell 里的 API 密钥暴露给 Agent 的命令，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。从终端启动时，应用直接使用当前终端的环境。后台的机器程序总是读取登录 shell 的环境变量。
-- `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效，桌面端将 `PUPA_DATA_DIR` 加入 Agent 禁读目录。这些变量要写在登录 shell 的配置文件里，后台的机器程序才读得到。
+- `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效，桌面端将 `PUPA_DATA_DIR` 加入 Agent 禁读目录。这些变量要写在登录 shell 的配置文件里，后台的机器程序才读得到。改动在机器程序下次启动时生效，例如重启电脑，或在应用里退出登录再登录以后。
 - 关闭窗口不会退出应用，点 Dock 图标可以重新打开窗口。退出应用后，后台的机器程序和正在运行的任务继续工作。应用在磁盘镜像或隔离目录里运行，或用 `pnpm app` 启动时，不装后台程序，退出应用就会断开这台电脑，并停止正在运行的任务。
 
 ## 升级已有部署

@@ -23,7 +23,10 @@ import {
 } from "../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
 import { MachineList, paths } from "../../packages/contract/src/web-api.ts";
-import { createFakeServiceManager } from "../machine/fake-service-manager.ts";
+import {
+	createFakeServiceManager,
+	signedInClaude,
+} from "../machine/fake-service-manager.ts";
 import { linkLocalMachine } from "../machine/link.ts";
 import {
 	type AppLauncher,
@@ -170,6 +173,16 @@ async function until(check: () => boolean | Promise<boolean>, what: string) {
 
 type Setup = Awaited<ReturnType<typeof setUp>>;
 
+async function untilClaudeIsUsable({ machines }: Setup) {
+	await until(
+		async () =>
+			(await machines()).some(
+				({ programs }) => programs["claude-code"].state === "ready",
+			),
+		"the background program noticed Claude Code",
+	);
+}
+
 async function untilOnline({ machines, services }: Setup, not?: number) {
 	await until(async () => {
 		const [program] = services.running();
@@ -183,7 +196,7 @@ async function untilOnline({ machines, services }: Setup, not?: number) {
 }
 
 test(
-	"quitting the app keeps this computer connected, and opening it again adds no machine",
+	"quitting the app keeps this computer connected, and opening it again adds no machine and notices a new CLI",
 	onMac,
 	async (t) => {
 		const setup = await setUp(t);
@@ -192,15 +205,16 @@ test(
 		await first.quit();
 		assert.deepEqual(setup.services.running(), [program]);
 
+		setup.services.installCli("claude", signedInClaude);
 		const second = setup.openApp();
-		await untilOnline(setup, program);
+		await untilClaudeIsUsable(setup);
 		await second.quit();
 		const machines = await setup.machines();
 		assert.deepEqual(
 			machines.map(({ name }) => name),
 			["Desk"],
 		);
-		assert.equal(setup.services.running().length, 1);
+		assert.deepEqual(setup.services.running(), [program]);
 	},
 );
 
@@ -222,7 +236,7 @@ test(
 );
 
 test(
-	"the app uses the machine a terminal connected and leaves it alone",
+	"the app uses the machine a terminal connected, has it notice a new CLI, and leaves it there",
 	onMac,
 	async (t) => {
 		const setup = await setUp(t);
@@ -230,9 +244,9 @@ test(
 		await setup.connectFromTerminal(token);
 		const running = setup.services.running();
 
+		setup.services.installCli("claude", signedInClaude);
 		const app = setup.openApp();
-		const profile = join(setup.home, "profile");
-		await until(() => existsSync(profile), "the app adopted the machine");
+		await untilClaudeIsUsable(setup);
 		app.signOut();
 		await sleep(0);
 		await app.quit();
