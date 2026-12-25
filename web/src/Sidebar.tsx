@@ -334,6 +334,9 @@ const OrgMenu = ({
 	const menuRef = useRef<HTMLDivElement>(null);
 	const choose = (dialog: OrgDialog) => {
 		hideMenu(menuRef.current);
+		menuRef.current?.parentElement
+			?.querySelector<HTMLButtonElement>(".org-trigger")
+			?.focus({ preventScroll: true });
 		onOpen(dialog);
 	};
 	return (
@@ -506,6 +509,7 @@ export const Sidebar = ({
 	elsewhere,
 	selectedId,
 	onNew,
+	onRetry,
 	onSelect,
 	onSwitchOrg,
 	onOpen,
@@ -520,6 +524,7 @@ export const Sidebar = ({
 	elsewhere: readonly Delivery[];
 	selectedId: DeliveryId | null;
 	onNew: (() => void) | null;
+	onRetry: (() => void) | undefined;
 	onSelect: (id: DeliveryId) => void;
 	onSwitchOrg: (id: OrgId) => void;
 	onOpen: (dialog: AccountDialog | OrgDialog) => void;
@@ -559,7 +564,14 @@ export const Sidebar = ({
 				<p className="nav-empty">{t("正在载入…", "Loading…")}</p>
 			)}
 			{deliveries.kind === "failed" && (
-				<p className="nav-empty">{deliveries.message}</p>
+				<div className="nav-empty">
+					{errorText(deliveries.error)}
+					{onRetry && (
+						<button type="button" className="button" onClick={onRetry}>
+							{t("重试", "Retry")}
+						</button>
+					)}
+				</div>
 			)}
 			{deliveries.kind === "ready" && deliveries.deliveries.length === 0 && (
 				<p className="nav-empty">{t("还没有交付", "No deliveries yet")}</p>

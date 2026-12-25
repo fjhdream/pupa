@@ -51,7 +51,9 @@ const useRoute = () => {
 	}, []);
 	const go = useCallback<Navigate>((path, mode = "push") => {
 		if (mode === "replace") window.history.replaceState(null, "", path);
-		else window.history.pushState(null, "", path);
+		else if (path !== window.location.pathname) {
+			window.history.pushState(null, "", path);
+		}
 		setRoute(parseRoute(path));
 	}, []);
 	return { route, go };
@@ -164,7 +166,13 @@ export const App = () => {
 			</AuthPage>
 		);
 	}
-	if (session.state === "loading") return null;
+	if (session.state === "loading") {
+		return (
+			<main className="notice" aria-live="polite">
+				{t("正在载入…", "Loading…")}
+			</main>
+		);
+	}
 	if (session.state === "unreachable") {
 		const shown = errorText(session.error);
 		return (

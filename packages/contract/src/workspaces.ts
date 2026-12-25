@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { ArtifactId, MemberId, MessageId, RunId, WorkspaceId } from "./ids.ts";
+import {
+	ArtifactId,
+	ImageId,
+	MemberId,
+	MessageId,
+	RunId,
+	WorkspaceId,
+} from "./ids.ts";
 
 export const artifactLimits = {
 	maxBytes: 100 * 1024 * 1024,
@@ -225,6 +232,7 @@ export const RoomArtifact = z.object({
 	version: z.number().int().positive(),
 	parentArtifactId: ArtifactId.nullable(),
 	source: ArtifactSource,
+	sourceImageId: ImageId.optional(),
 	createdBy: MemberId,
 	runId: RunId.nullable(),
 	workspaceId: WorkspaceId.nullable(),

@@ -78,8 +78,11 @@ test("denied clipboard falls back to execCommand and then to ManualCopyDialog wh
 		.getByRole("textbox", { name: "脱敏诊断报告" })
 		.inputValue();
 	assertValidReport(reportText);
-	await manualDialog.getByRole("button", { name: "关闭" }).click();
+	await expect(copyBtn).toBeHidden();
+	await expect(manualDialog.getByRole("textbox")).toBeFocused();
+	await page.keyboard.press("Escape");
 	await expect(manualDialog).toBeHidden();
+	await expect(page.locator(".account-trigger")).toBeFocused();
 });
 
 test("malformed SSE frame sends ?trace=, shows broken banner copy button, and copies aligned traceId", async ({

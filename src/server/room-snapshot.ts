@@ -93,6 +93,7 @@ const RunSnapshot: z.ZodType<Run> = z.object({
 	triggerMessageId: MessageId,
 	queuedAt: z.string(),
 	steps: z.array(RunStep),
+	restartSteps: z.array(z.number().int().nonnegative()).optional(),
 	nextBatch: z.number().int().nonnegative(),
 	hop: z.number().int().min(1).optional(),
 	repair: z.boolean().optional(),
@@ -241,6 +242,7 @@ const DeliveryReviewStateSnapshot: z.ZodType<DeliveryReviewState> =
 			kind: z.literal("review"),
 			sinceSeq: z.number().int().positive(),
 			requestedBy: MemberId.optional(),
+			summary: z.string().max(400).optional(),
 		}),
 		z.object({ kind: z.literal("final"), editionId: EditionId }),
 	]);

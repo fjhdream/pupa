@@ -16,10 +16,19 @@ export type DraftImage = {
 	bytes: number;
 	url: string | null;
 } & (
+	| { status: "interrupted" }
 	| { status: "uploading"; file: File; abort: AbortController }
 	| { status: "ready"; image: MessageImage; reused?: boolean }
 	| { status: "failed"; file: File; error: ClientError }
 );
+
+function canRetry(error: ClientError) {
+	return (
+		!error.httpStatus ||
+		error.httpStatus >= 500 ||
+		[408, 429].includes(error.httpStatus)
+	);
+}
 
 function UploadFailure({ name, error }: { name: string; error: ClientError }) {
 	const detail =
@@ -35,6 +44,8 @@ function UploadFailure({ name, error }: { name: string; error: ClientError }) {
 		>
 			{t("上传失败", "Upload failed")}
 			{detail}
+			{!canRetry(error) &&
+				t("，请移除后更换文件", ". Remove it and choose another file.")}
 		</span>
 	);
 }
@@ -99,7 +110,7 @@ export const AttachTray = ({
 								<UploadFailure name={name} error={item.error} />
 							)}
 						</div>
-						{item.status === "failed" && (
+						{item.status === "failed" && canRetry(item.error) && (
 							<button
 								type="button"
 								className="thumb-action thumb-retry"
@@ -137,7 +148,14 @@ export const AttachTray = ({
 								{name}
 							</span>
 							<span className="draft-file-meta">
-								{item.status === "uploading" ? (
+								{item.status === "interrupted" ? (
+									<span role="alert">
+										{t(
+											"上传未完成，请移除后重新添加",
+											"Upload interrupted. Remove and reattach.",
+										)}
+									</span>
+								) : item.status === "uploading" ? (
 									<span className="st" data-tone="busy">
 										{t("上传中", "Uploading")}
 									</span>
@@ -155,7 +173,7 @@ export const AttachTray = ({
 								)}
 							</span>
 						</div>
-						{item.status === "failed" && (
+						{item.status === "failed" && canRetry(item.error) && (
 							<button
 								type="button"
 								className="thumb-action thumb-retry"

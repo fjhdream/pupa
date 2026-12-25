@@ -55,6 +55,7 @@ export const chooseHost = ({
 	if (pickedMachine !== undefined) {
 		return { kind: "machine", machine: pickedMachine };
 	}
+	if (picked !== null) return null;
 	if (canUseServer) return { kind: "server" };
 	const online = machines.find((machine) => machine.online);
 	if (online !== undefined) return { kind: "machine", machine: online };
@@ -89,11 +90,10 @@ export const placementOf = (
 export const resolveWorkspaceBacking = (
 	host: Host,
 	selectedMount: MountName | null,
-): WorkspaceBacking => {
-	if (host.kind !== "machine" || selectedMount === null) {
-		return { kind: "remote-desk" };
-	}
-	return host.machine.mounts.some((mount) => mount.name === selectedMount)
+): WorkspaceBacking | null => {
+	if (selectedMount === null) return { kind: "remote-desk" };
+	return host.kind === "machine" &&
+		host.machine.mounts.some((mount) => mount.name === selectedMount)
 		? { kind: "host-mount", mountName: selectedMount }
-		: { kind: "remote-desk" };
+		: null;
 };

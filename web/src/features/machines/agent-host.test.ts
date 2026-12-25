@@ -73,15 +73,15 @@ test("a cloud sandbox is offered only with the right, and needs no machine conse
 		chooseHost({ picked: null, ...allowed, machines: [asleep, awake] }),
 		{ kind: "machine", machine: awake },
 	);
-	assert.deepEqual(
+	// A lost permission must never move an explicit choice to another host.
+	assert.equal(
 		chooseHost({ picked: "sandbox", canUseServer: true, machines: [awake] }),
-		{ kind: "server" },
+		null,
 	);
-	assert.deepEqual(
+	assert.equal(
 		chooseHost({ picked: "sandbox", canUseServer: false, machines: [asleep] }),
-		{ kind: "machine", machine: asleep },
+		null,
 	);
-
 	const host = placementOf({ kind: "sandbox" }, null);
 	assert.deepEqual(host, { kind: "sandbox" });
 	const request = AddAgentRequest.parse({
@@ -92,18 +92,33 @@ test("a cloud sandbox is offered only with the right, and needs no machine conse
 		host,
 	});
 	assert.deepEqual(request.host, { kind: "sandbox" });
-	assert.deepEqual(
+	assert.equal(
 		resolveWorkspaceBacking({ kind: "sandbox" }, MountName.parse("docs")),
-		{ kind: "remote-desk" },
+		null,
 	);
+	assert.deepEqual(resolveWorkspaceBacking({ kind: "sandbox" }, null), {
+		kind: "remote-desk",
+	});
 });
 
 test("without the server an agent goes on the picked machine, else the first one online", () => {
 	const asleep = machine("asleep", false);
 	const awake = machine("awake", true);
 	const machines = [asleep, awake];
-	assert.deepEqual(
+	assert.equal(
 		chooseHost({ picked: "server", canUseServer: false, machines }),
+		null,
+	);
+	assert.equal(
+		chooseHost({ picked: asleep.id, canUseServer: true, machines: [awake] }),
+		null,
+	);
+	assert.equal(
+		chooseHost({ picked: asleep.id, canUseServer: false, machines: [awake] }),
+		null,
+	);
+	assert.deepEqual(
+		chooseHost({ picked: null, canUseServer: false, machines }),
 		{ kind: "machine", machine: awake },
 	);
 	assert.deepEqual(
@@ -123,7 +138,8 @@ test("resolves workspace backing safely across server and machine mounts", () =>
 	const docs = MountName.parse("docs");
 	const repo = MountName.parse("repo");
 	const laptop = machine("laptop", true, [{ name: docs, label: "产品文档" }]);
-	assert.deepEqual(resolveWorkspaceBacking({ kind: "server" }, docs), {
+	assert.equal(resolveWorkspaceBacking({ kind: "server" }, docs), null);
+	assert.deepEqual(resolveWorkspaceBacking({ kind: "server" }, null), {
 		kind: "remote-desk",
 	});
 	assert.deepEqual(
@@ -134,8 +150,8 @@ test("resolves workspace backing safely across server and machine mounts", () =>
 		resolveWorkspaceBacking({ kind: "machine", machine: laptop }, docs),
 		{ kind: "host-mount", mountName: docs },
 	);
-	assert.deepEqual(
+	assert.equal(
 		resolveWorkspaceBacking({ kind: "machine", machine: laptop }, repo),
-		{ kind: "remote-desk" },
+		null,
 	);
 });

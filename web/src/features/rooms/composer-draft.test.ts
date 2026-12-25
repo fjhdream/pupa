@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
+import { PostMessageRequest } from "@pupa/contract/web-api.ts";
 import { applyLanguage } from "../../i18n.ts";
 import {
 	attachmentErrorText,
+	attachmentRejection,
 	composerDraftKey,
+	type DraftDetails,
 	draftCanSend,
 	placeholderFor,
 	readComposerDraft,
+	readDraftDetails,
 	sameRetry,
 	unsentDrafts,
 	writeComposerDraft,
+	writeDraftDetails,
 } from "./composer-draft.ts";
 
 const open = {
@@ -137,4 +142,96 @@ test("changing language preserves the filename in attachment errors", (t) => {
 	applyLanguage("en", []);
 	assert.match(attachmentErrorText(issue) ?? "", /“关闭.png” exceeds the 1 MB/);
 	assert.equal(placeholderFor([], new Map()), "Write a message…");
+});
+
+test("draft metadata is scoped, validated and cleared including pending retry IDs", () => {
+	const storage = memory();
+	const key = composerDraftKey(user, delivery);
+	const image = {
+		id: newId.image(),
+		name: "a.png",
+		mediaType: "image/png" as const,
+		bytes: 1024,
+	};
+	const details: DraftDetails = {
+		files: [{ image, reused: true }],
+		overrides: [
+			[
+				newId.member(),
+				{ runner: "claude-code", effort: "high", ultracode: false },
+			],
+		],
+		pending: {
+			clientMessageId: newId.clientMessage(),
+			images: [],
+			reusedImages: [image.id],
+			imageOrder: [image.id],
+			body: "hello",
+			thinking: "[]",
+		},
+	};
+	writeDraftDetails(storage, key, details);
+	assert.deepEqual(readDraftDetails(storage, key), details);
+	const empty = { files: [], overrides: [] };
+	assert.deepEqual(
+		readDraftDetails(storage, composerDraftKey(newId.user(), delivery)),
+		empty,
+	);
+	assert.deepEqual(
+		readDraftDetails(storage, composerDraftKey(user, newId.delivery())),
+		empty,
+	);
+	writeDraftDetails(storage, key, empty);
+	assert.deepEqual(readDraftDetails(storage, key), empty);
+	storage.setItem(`${key}:details`, '{"files":[{}],"overrides":[]}');
+	assert.deepEqual(readDraftDetails(storage, key), empty);
+});
+
+test("drafts retain only a rejected attachment's ID and status", () => {
+	const imageId = newId.image();
+	const error = {
+		kind: "api" as const,
+		code: "not_found" as const,
+		httpStatus: 404,
+		message: `Attachment ${imageId} is not available.`,
+	};
+	assert.deepEqual(attachmentRejection(error, [newId.image(), imageId]), {
+		imageId,
+		status: 404,
+	});
+	assert.equal(attachmentRejection(error, [newId.image()]), undefined);
+	assert.equal(
+		attachmentRejection({ ...error, httpStatus: 500 }, [imageId]),
+		undefined,
+	);
+});
+
+test("a mixed attachment order must be an exact permutation", () => {
+	const a = newId.image();
+	const b = newId.image();
+	const post = { body: "", images: [a], reusedImages: [b] };
+	for (const imageOrder of [[a, b], [b, a], undefined]) {
+		assert.equal(
+			PostMessageRequest.safeParse({ ...post, imageOrder }).success,
+			true,
+		);
+	}
+	for (const imageOrder of [[a, a], [a], [a, newId.image()]]) {
+		assert.equal(
+			PostMessageRequest.safeParse({ ...post, imageOrder }).success,
+			false,
+		);
+	}
+	assert.equal(
+		PostMessageRequest.safeParse({ body: "", checkOnly: true }).success,
+		false,
+	);
+	assert.equal(
+		PostMessageRequest.safeParse({
+			body: "",
+			checkOnly: true,
+			clientMessageId: newId.clientMessage(),
+		}).success,
+		true,
+	);
 });

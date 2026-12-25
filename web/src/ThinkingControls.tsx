@@ -131,6 +131,7 @@ export const ThinkingControls = ({
 	open,
 	onOpen,
 	onChange,
+	onReset,
 	heading = t("思考与速度", "Thinking and speed"),
 }: {
 	model: AgentModel;
@@ -140,6 +141,7 @@ export const ThinkingControls = ({
 	onOpen: (row: string | null) => void;
 	onChange: (thinking: Thinking) => void;
 	heading?: string;
+	onReset?: () => void;
 }) => {
 	const name = useId();
 	if (thinking.runner === "cursor") return null;
@@ -181,7 +183,25 @@ export const ThinkingControls = ({
 
 	return (
 		<div className="field">
-			<span className="field-label">{heading}</span>
+			<span className="field-label">
+				{heading}
+				{onReset && (
+					<button
+						type="button"
+						className="link-button"
+						aria-label={t(`还原${heading}`, `Reset ${heading}`)}
+						onClick={(event) => {
+							event.currentTarget
+								.closest(".field")
+								?.querySelector<HTMLButtonElement>(".perm-row")
+								?.focus();
+							onReset();
+						}}
+					>
+						{t("还原", "Reset")}
+					</button>
+				)}
+			</span>
 			<div className="perm-rows">
 				{efforts.length > 0 && (
 					<Row

@@ -17,6 +17,7 @@ import {
 	type RoomState,
 } from "../../../../packages/contract/src/room.ts";
 import type {
+	AcceptArtifactRequest,
 	CreateDeliverableRequest,
 	FinalizeEditionRequest,
 	ReopenDeliveryRequest,
@@ -29,7 +30,7 @@ import {
 	defaultAcceptancePolicy,
 	type RoomArtifact,
 } from "../../../../packages/contract/src/workspaces.ts";
-import type { Rejected } from "./decisions.ts";
+import type { Decision, Rejected } from "./decisions.ts";
 
 export interface DeliverableRegistered {
 	readonly ok: true;
@@ -69,6 +70,60 @@ function resolveAcceptanceStrategy(
 		return "lead-agent";
 	}
 	return undefined;
+}
+
+export function acceptArtifact(
+	state: RoomState,
+	actor: Member,
+	artifactId: ArtifactId,
+	{
+		note,
+		expectedAcceptedArtifactId,
+		expectedLatestArtifactId,
+	}: AcceptArtifactRequest = {},
+	policy: AcceptancePolicy = defaultAcceptancePolicy,
+): Decision<ArtifactId> {
+	const artifact = state.artifacts.get(artifactId);
+	if (artifact === undefined) {
+		return { ok: false, rejection: { kind: "artifact_not_found" } };
+	}
+	const strategy = resolveAcceptanceStrategy(actor, policy);
+	if (strategy === undefined) {
+		return {
+			ok: false,
+			rejection: { kind: "acceptance_forbidden", policy: policy.kind },
+		};
+	}
+
+	const current =
+		state.acceptedArtifacts.get(artifact.lineageKey)?.artifactId ?? null;
+	if (
+		(expectedAcceptedArtifactId !== undefined &&
+			expectedAcceptedArtifactId !== current) ||
+		(expectedLatestArtifactId !== undefined &&
+			latestArtifacts(state).find(
+				(item) => item.lineageKey === artifact.lineageKey,
+			)?.id !== expectedLatestArtifactId)
+	) {
+		return { ok: false, rejection: { kind: "stale_acceptance" } };
+	}
+	const trimmedNote = note?.trim();
+	return {
+		ok: true,
+		id: artifact.id,
+		events: [
+			{
+				kind: "artifact.accepted",
+				artifactId: artifact.id,
+				lineageKey: artifact.lineageKey,
+				acceptedBy: actor.id,
+				strategy,
+				...(trimmedNote === undefined || trimmedNote === ""
+					? {}
+					: { note: trimmedNote }),
+			},
+		],
+	};
 }
 
 export function registerDeliverable(
@@ -128,9 +183,7 @@ export function requestDeliveryReview(
 			{
 				kind: "delivery.review_requested",
 				requestedBy: actor.id,
-				...(trimmedSummary === undefined || trimmedSummary === ""
-					? {}
-					: { summary: trimmedSummary }),
+				...(trimmedSummary === undefined ? {} : { summary: trimmedSummary }),
 			},
 		],
 	};
@@ -237,6 +290,7 @@ export function finalizeEdition(
 		) {
 			return { ok: false, rejection: { kind: "stale_acceptance" } };
 		}
+		if (currentAccepted === artifact.id) continue;
 		acceptEvents.push({
 			kind: "artifact.accepted",
 			artifactId: artifact.id,

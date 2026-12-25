@@ -1,5 +1,6 @@
 import type { Member } from "@pupa/contract/events.ts";
 import type { MemberId } from "@pupa/contract/ids.ts";
+import { blankCode } from "@pupa/contract/mentions.ts";
 
 export type MentionQuery = { start: number; end: number; query: string };
 
@@ -11,7 +12,7 @@ export const mentionQueryAt = (
 	caret: number,
 ): MentionQuery | null => {
 	const match = typedMention.exec(text.slice(0, caret));
-	if (match === null) return null;
+	if (match === null || blankCode(text)[match.index] !== "@") return null;
 	const rest = handleRest.exec(text.slice(caret))?.[0] ?? "";
 	return {
 		start: match.index,
@@ -36,16 +37,19 @@ export const suggestMembers = (
 	query: string,
 	self: MemberId | undefined,
 ): Member[] => {
+	if (members.some((member) => member.id === self && member.handle === query)) {
+		return [];
+	}
 	const matches = members.filter(
 		(member) =>
 			member.id !== self &&
 			(member.handle.startsWith(query) ||
 				member.displayName.toLowerCase().startsWith(query)),
 	);
-	return [
-		...matches.filter((member) => member.kind === "agent"),
-		...matches.filter((member) => member.kind === "human"),
-	];
+	function rank(member: Member) {
+		return member.handle === query ? 0 : member.kind === "agent" ? 1 : 2;
+	}
+	return matches.sort((a, b) => rank(a) - rank(b));
 };
 
 export const insertMention = (

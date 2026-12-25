@@ -155,3 +155,59 @@ test("built Markdown keeps table alignment, task lists and accessible footnotes"
 	await expect(text).toContainText("<b>保留原文</b>");
 	await expect(text.locator("b")).toHaveCount(0);
 });
+
+test("preview actions stay in place from loading through failure and retry", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "预览位置");
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.goto(`/d/${id}`);
+	const files = page.locator(".artifact-card");
+	await files.locator(".artifact-compact-toggle").click();
+	await files.locator("input[type=file]").setInputFiles({
+		name: "one.md",
+		mimeType: "text/markdown",
+		buffer: Buffer.from("# 正文"),
+	});
+	const first = Promise.withResolvers<void>();
+	await page.route(
+		"**/artifacts/*",
+		async (route) => {
+			await first.promise;
+			await route.abort("connectionfailed");
+		},
+		{ times: 1 },
+	);
+	await files.getByRole("button", { name: "预览 one.md v1" }).click();
+	const proof = page.locator(".artifact-proof");
+	function positions() {
+		return proof.locator(".proof-actions > .button").evaluateAll((buttons) =>
+			buttons.map((button) => {
+				const { x, y, width, height } = button.getBoundingClientRect();
+				return { x, y, width, height };
+			}),
+		);
+	}
+	const sign = proof.getByRole("button", { name: "采纳 v1 并定稿交付" });
+	await expect(sign).toBeDisabled();
+	await expect(
+		proof.getByRole("button", { name: "打开交付印本" }),
+	).toBeEnabled();
+	const initial = await positions();
+	expect(initial).toHaveLength(4);
+	expect(
+		initial.every(({ width, height }) => width >= 44 && height >= 44),
+	).toBe(true);
+	first.resolve();
+	const retry = proof.getByRole("button", { name: "重新加载" });
+	await expect(retry).toBeVisible();
+	await expect(sign).toBeDisabled();
+	expect(await positions()).toEqual(initial);
+	await retry.click();
+	await expect(sign).toBeEnabled();
+	expect(await positions()).toEqual(initial);
+	await proof.getByRole("button", { name: "打开交付印本" }).click();
+	await expect(page.getByLabel("交付摘要")).toBeVisible();
+	await expect(page.locator(".proof-stamp")).toHaveCount(0);
+});

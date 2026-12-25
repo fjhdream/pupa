@@ -11,7 +11,7 @@ type MdNode = {
 	position?: { start?: { offset?: number }; end?: { offset?: number } };
 };
 
-const blankCode = (text: string): string => {
+export const blankCode = (text: string): string => {
 	if (!/[`~ \t]/.test(text) || nestsTooDeep(text)) return text;
 	const chars = text.split("");
 	const walk = (node: MdNode): void => {

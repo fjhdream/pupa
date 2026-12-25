@@ -171,7 +171,6 @@ select {
 	border: 2px solid currentColor;
 	border-right-color: transparent;
 	border-radius: 50%;
-	animation: spin 0.8s linear infinite;
 }
 
 .pulse {
@@ -180,7 +179,27 @@ select {
 	height: 8px;
 	border-radius: 50%;
 	background: currentColor;
-	animation: pulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.spinner {
+		animation: spin 0.8s linear infinite;
+	}
+
+	.pulse {
+		animation: pulse 1.4s ease-in-out infinite;
+	}
+
+	.proof-stamp[data-just-finalized="true"] {
+		animation: imprint var(--duration) ease-out;
+	}
+}
+
+@keyframes imprint {
+	from {
+		scale: 1.06;
+		translate: 0 -2px;
+	}
 }
 
 @keyframes spin {
@@ -199,15 +218,6 @@ select {
 	:root {
 		--duration-fast: 0s;
 		--duration: 0s;
-	}
-
-	.spinner,
-	.pulse {
-		animation: none;
-	}
-
-	.workspace-toggle .icon {
-		transition: none;
 	}
 }
 
@@ -233,7 +243,9 @@ select {
 }
 
 .button:is(:disabled, [aria-disabled="true"]) {
-	opacity: 0.5;
+	background: var(--surface-sunken);
+	border-color: var(--border);
+	color: var(--text-muted);
 	cursor: not-allowed;
 }
 
@@ -624,7 +636,7 @@ a.button {
 	max-width: 100%;
 	min-height: 32px;
 	padding: 4px 6px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--control-border);
 	border-radius: var(--radius-sm);
 	background: var(--bg);
 	color: var(--text);
@@ -664,7 +676,9 @@ a.button {
 	width: 0;
 	border-radius: 4px;
 	background: var(--surface-raised);
-	box-shadow: var(--shadow-sm);
+	box-shadow:
+		inset 0 0 0 1px var(--control-border),
+		var(--shadow-sm);
 	transition:
 		translate var(--duration) cubic-bezier(0.3, 1.2, 0.5, 1),
 		width var(--duration) cubic-bezier(0.3, 1.2, 0.5, 1);
@@ -705,10 +719,6 @@ a.button {
 	color: var(--text);
 }
 
-.segmented-option:where(:has(:checked)) .icon {
-	animation: segmented-pop 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
-}
-
 .segmented-option:where([data-theme-choice="system"]:has(:checked)) .icon {
 	color: var(--theme-system);
 }
@@ -724,18 +734,6 @@ a.button {
 .segmented-option:has(:focus-visible) {
 	outline: 2px solid var(--accent);
 	outline-offset: 1px;
-}
-
-@keyframes segmented-pop {
-	from {
-		scale: 0.6;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.segmented-option:where(:has(:checked)) .icon {
-		animation: none;
-	}
 }
 
 .account-error {
@@ -998,7 +996,7 @@ a.button {
 }
 
 .member-button[aria-expanded="true"],
-.member-button:has(+ .member-panel:popover-open) {
+.member-button:has(~ .member-panel:popover-open) {
 	background: var(--accent-soft);
 	color: var(--accent);
 	box-shadow: inset 0 0 0 1px var(--accent);
@@ -1092,7 +1090,7 @@ a.button {
 }
 
 .member-button[aria-expanded="true"] .member-stack .avatar,
-.member-button:has(+ .member-panel:popover-open) .member-stack .avatar {
+.member-button:has(~ .member-panel:popover-open) .member-stack .avatar {
 	box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
@@ -1154,6 +1152,7 @@ a.button {
 }
 
 .timeline-frame {
+	flex-direction: column;
 	position: relative;
 	display: flex;
 	flex: 1;
@@ -1239,11 +1238,6 @@ a.button {
 .message[data-continued="true"] .message-gutter .time {
 	font-size: 10px;
 	line-height: 22px;
-	visibility: hidden;
-}
-
-.message[data-continued="true"]:hover .message-gutter .time {
-	visibility: visible;
 }
 
 .message-header {
@@ -1498,6 +1492,7 @@ a.button {
 
 .run-toggle {
 	display: flex;
+	flex-wrap: wrap;
 	flex: 1;
 	align-items: center;
 	gap: 8px;
@@ -1545,9 +1540,7 @@ button.run-toggle:hover {
 
 .run-title {
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 
 .run-title strong {
@@ -1564,11 +1557,10 @@ button.run-toggle:hover {
 }
 
 .run-meta {
-	flex: none;
+	overflow-wrap: anywhere;
 	color: var(--text-faint);
 	font-size: 13px;
 	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
 }
 
 .run-meta::before {
@@ -1807,12 +1799,11 @@ button.run-toggle:hover {
 
 .step-summary {
 	min-width: 0;
-	overflow: hidden;
 	color: var(--text-muted);
 	font-family: var(--font-mono);
 	font-size: 12px;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
 }
 
 .step[data-kind="note"] {
@@ -1852,23 +1843,20 @@ button.run-toggle:hover {
 }
 
 .new-pill {
-	position: absolute;
-	bottom: 12px;
-	left: 50%;
+	align-self: center;
+	flex: none;
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
-	height: 30px;
-	padding: 0 12px 0 10px;
-	border: 0;
+	min-height: 30px;
+	margin-block: 4px;
+	padding: 0 12px;
+	border: 1px solid var(--control-border);
 	border-radius: 999px;
-	background: var(--accent-fill);
-	color: var(--on-accent);
-	font-size: 12px;
-	font-weight: 500;
-	box-shadow: var(--shadow-pop);
+	background: var(--surface);
+	color: var(--text);
+	font-size: 13px;
 	cursor: pointer;
-	transform: translateX(-50%);
 }
 
 .composer-frame {
@@ -2169,6 +2157,11 @@ button.run-toggle:hover {
 	margin-top: 8px;
 }
 
+.msg-thumbs > :is(.msg-file-card, .msg-media-card) {
+	width: min(460px, 100%);
+	min-width: 0;
+}
+
 .msg-file-card,
 .msg-media-card {
 	display: flex;
@@ -2431,7 +2424,7 @@ button.run-toggle:hover {
 }
 
 .room-workbench:has(.context-editor, .proof-actions .button-primary)
-	.send:enabled {
+	.send:is(:enabled, [aria-busy="true"]) {
 	background: var(--surface-sunken);
 	color: var(--text);
 }
@@ -2482,6 +2475,7 @@ button.run-toggle:hover {
 }
 
 .mention-option[aria-selected="true"] {
+	box-shadow: inset 3px 0 var(--accent);
 	background: var(--accent-soft);
 }
 
@@ -2581,6 +2575,7 @@ button.run-toggle:hover {
 
 .dialog-actions {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: 8px;
 	margin-top: 4px;
@@ -2636,6 +2631,13 @@ button.run-toggle:hover {
 	flex-direction: column;
 	max-height: calc(100dvh - 32px);
 	overflow: hidden;
+}
+
+.auth-title,
+.dialog-title,
+.machine-confirm,
+.field-label {
+	overflow-wrap: anywhere;
 }
 
 .dialog[open]:has(.add-agent-form) > .dialog-title,
@@ -2830,6 +2832,13 @@ textarea.input {
 }
 
 @media (max-width: 760px), (pointer: coarse) {
+	.org-trigger,
+	.org-menu .nav-button,
+	.sidebar > .nav-button,
+	.nav-empty .button,
+	.delivery-link,
+	.nav-toggle,
+	.nav-close,
 	.account-trigger,
 	.account-menu .nav-button,
 	.language-picker select,
@@ -2838,6 +2847,8 @@ textarea.input {
 		min-height: var(--touch-target);
 	}
 
+	.nav-toggle,
+	.nav-close,
 	.segmented-option {
 		min-width: var(--touch-target);
 	}
@@ -2849,7 +2860,9 @@ textarea.input {
 	top: calc(anchor(bottom) + 6px);
 	left: anchor(left);
 	width: anchor-size(width);
-	max-height: min(320px, calc(100dvh - 16px));
+	bottom: 8px;
+	height: fit-content;
+	max-height: min(320px, 100%);
 	margin: 0;
 	overflow: auto;
 	position-anchor: --org-trigger;
@@ -3418,6 +3431,22 @@ textarea.input {
 	background: var(--danger-soft);
 }
 
+.perm-row:focus-visible {
+	outline-offset: -3px;
+}
+
+.lightbox-failure {
+	grid-area: 2 / 1 / 3 / -1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	padding: 8px;
+	background: var(--surface);
+	color: var(--text);
+}
+
 .machine-confirm p {
 	margin: 0;
 	color: var(--danger);
@@ -3427,6 +3456,7 @@ textarea.input {
 
 .machine-confirm-actions {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: 8px;
 }
@@ -3438,6 +3468,7 @@ textarea.input {
 
 .user-actions {
 	display: flex;
+	flex-wrap: wrap;
 	flex: none;
 	gap: 8px;
 }
@@ -3540,6 +3571,7 @@ textarea.input {
 }
 
 .choice-text {
+	overflow-wrap: anywhere;
 	display: flex;
 	flex-direction: column;
 	gap: 1px;
@@ -3581,6 +3613,8 @@ textarea.input {
 }
 
 .consent {
+	min-width: 0;
+	overflow-wrap: anywhere;
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
@@ -4660,8 +4694,19 @@ fieldset.field > legend {
 	line-height: 1.45;
 }
 
+.workspace-feedback[data-tone="info"] {
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
 .workspace-feedback[data-tone="error"] {
 	color: var(--danger);
+}
+
+.diag-copy-btn {
+	flex: none;
+	gap: 5px;
+	color: var(--text);
 }
 
 /* Machine mounts in MachinesDialog */
@@ -4689,6 +4734,8 @@ fieldset.field > legend {
 }
 
 .mount-badge {
+	min-width: 0;
+	overflow-wrap: anywhere;
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
@@ -4730,12 +4777,6 @@ fieldset.field > legend {
 	.sync-mode-group {
 		grid-template-columns: minmax(0, 1fr);
 	}
-}
-
-.diag-copy-btn {
-	flex: none;
-	gap: 5px;
-	color: var(--text);
 }
 
 .diag-copy-btn[data-state="copied"] {
@@ -5107,6 +5148,16 @@ fieldset.field > legend {
 		--composer-control: var(--touch-target);
 	}
 
+	.new-pill,
+	.new-machine .link-button,
+	.run-toggle,
+	.run-more,
+	.run-watch-control,
+	.timeline .link-button,
+	.mention-once .field-label .link-button,
+	.colophon-sheet .input,
+	.perm-option,
+	.consent-check,
 	.msg-file-open,
 	.msg-file-btn,
 	.workspace-toggle {

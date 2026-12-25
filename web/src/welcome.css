@@ -64,7 +64,7 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	min-height: 40px;
+	min-height: var(--touch-target);
 	padding: 0;
 	border: none;
 	background: none;

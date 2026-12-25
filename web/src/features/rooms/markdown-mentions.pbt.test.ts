@@ -647,7 +647,7 @@ type RunPlan = [
 ];
 type FeedAction = ["msg" | "art" | "rec" | "orphan", number, number, RunPlan[]];
 const activeSet = new Set(["running", "recovering", "waiting", "queued"]);
-const liveSet = new Set(["running", "recovering", "resumed"]);
+const liveSet = new Set(["running", "recovering", "waiting", "resumed"]);
 
 const mkStatus = (
 	p: number,

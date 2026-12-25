@@ -19,7 +19,7 @@ export const NewOrgDialog = ({
 	onCreated,
 }: {
 	onClose: () => void;
-	onCreated: (org: Org) => Promise<void>;
+	onCreated: (org: Org, active: boolean) => void;
 }) => {
 	const [name, setName] = useState("");
 	const [pending, setPending] = useState(false);
@@ -27,12 +27,13 @@ export const NewOrgDialog = ({
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		if (!OrgName.safeParse(name).success) return;
+		if (pending || !OrgName.safeParse(name).success) return;
+		const form = event.currentTarget;
 		setPending(true);
 		setError(null);
 		const result = await api.createOrg({ name });
 		if (result.ok) {
-			await onCreated(result.value);
+			onCreated(result.value, form.isConnected);
 			return;
 		}
 		setPending(false);
@@ -40,12 +41,17 @@ export const NewOrgDialog = ({
 	};
 
 	return (
-		<Dialog title={t("创建团队", "Create team")} onClose={onClose}>
+		<Dialog
+			busy={pending}
+			title={t("创建团队", "Create team")}
+			onClose={onClose}
+		>
 			<form className="form" onSubmit={submit}>
 				<label className="field">
 					<span className="field-label">{t("团队名称", "Team name")}</span>
 					<input
 						className="input"
+						readOnly={pending}
 						value={name}
 						maxLength={60}
 						required
@@ -58,7 +64,12 @@ export const NewOrgDialog = ({
 					</p>
 				)}
 				<div className="dialog-actions">
-					<button type="button" className="button" onClick={onClose}>
+					<button
+						type="button"
+						className="button"
+						disabled={pending}
+						onClick={onClose}
+					>
 						{t("取消", "Cancel")}
 					</button>
 					<button

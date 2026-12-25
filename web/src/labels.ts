@@ -18,7 +18,14 @@ export function memberDisplayName(
 	memberById: ReadonlyMap<MemberId, Member>,
 	id: MemberId,
 ): string {
-	return memberById.get(id)?.displayName ?? t("未知成员", "Unknown member");
+	const member = memberById.get(id);
+	if (!member) return t("未知成员", "Unknown member");
+	for (const other of memberById.values()) {
+		if (other.id !== id && other.displayName === member.displayName) {
+			return `${member.displayName} @${member.handle}`;
+		}
+	}
+	return member.displayName;
 }
 
 const modelLabels: Partial<Record<AgentModel, string>> = {

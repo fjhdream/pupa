@@ -1,27 +1,27 @@
 import type { ListField, SharedContext } from "@pupa/contract/context.ts";
 import { locale, t } from "../../i18n.ts";
 
-export const sentence = (text: string) =>
-	locale() === "en"
+export function sentence(text: string) {
+	return locale() === "en"
 		? /[。.!！？?]$/u.test(text)
 			? text
 			: `${text}.`
 		: `${text.replace(/[。.!！？?]+$/u, "")}。`;
+}
 
-export const prose = (items: readonly string[]) =>
-	items.map(sentence).join(t("", " "));
+export function prose(items: readonly string[]) {
+	return items.map(sentence).join(t("", " "));
+}
 
 export type SectionId = "goal" | ListField;
 
-export type AgreementSection = {
+export interface AgreementSection {
 	id: SectionId;
 	label: string;
 	text: string;
-};
+}
 
-export const agreementSections = (
-	context: SharedContext,
-): AgreementSection[] => {
+export function agreementSections(context: SharedContext): AgreementSection[] {
 	return [
 		{
 			id: "goal",
@@ -44,4 +44,4 @@ export const agreementSections = (
 			text: prose(context.openQuestions),
 		},
 	];
-};
+}

@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { paths } from "../packages/contract/src/web-api.ts";
 import { accountMenu, accountRegion, openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
@@ -187,12 +188,28 @@ test("a user changes their password, other sessions are signed out, and the old 
 	await expect(benAccount.getByText(ben.email)).toBeVisible();
 	await benAccount.getByRole("button", { name: "修改密码" }).click();
 	const change = ben.page.getByRole("dialog", { name: "修改密码" });
+	await expect(change).toContainText("修改后，其他设备和浏览器将退出登录");
 	await change.getByLabel("当前密码").fill(e2e.password);
 	await change.getByLabel("新密码").fill("a password Ben chose");
+	const gate = Promise.withResolvers<void>();
+	await ben.page.route(paths.password, async (route) => {
+		await gate.promise;
+		await route.continue();
+	});
 	await change.getByRole("button", { name: "修改密码" }).click();
+	try {
+		await ben.page.keyboard.press("Escape");
+		await expect(change).toHaveAttribute("aria-busy", "true");
+		await expect(change.getByLabel("当前密码")).not.toBeEditable();
+		await expect(change.getByLabel("新密码")).not.toBeEditable();
+		await expect(change.getByRole("button", { name: "取消" })).toBeDisabled();
+	} finally {
+		gate.resolve();
+	}
 	await expect(change.getByRole("status")).toContainText(
 		"密码已修改，其他设备和浏览器均已退出登录",
 	);
+	await expect(change.getByRole("button", { name: "完成" })).toBeFocused();
 	await shot(ben.page, "users-02-password-changed");
 	await change.getByRole("button", { name: "完成" }).click();
 	await expect(change).toBeHidden();

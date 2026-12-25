@@ -1,3 +1,4 @@
+import { deliveryInviteSignupJoinsOrg } from "@pupa/contract/orgs.ts";
 import type {
 	InviteToken,
 	InviteView,
@@ -11,6 +12,7 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useRef,
 	useState,
 } from "react";
 import {
@@ -24,6 +26,7 @@ import { locale, t } from "../../i18n.ts";
 import { orgRoleLabels } from "../../labels.ts";
 import { deliveryHref, type InviteRoute } from "../../route.ts";
 import { AccountForm, AuthPage, SignInForm } from "./AuthScreens.tsx";
+import { useInviteRefresh } from "./InviteFlow.tsx";
 import { type ClosedView, inviteStep, type OpenView } from "./invite-step.ts";
 
 type Joined = { user: User; landing: string };
@@ -64,6 +67,15 @@ const deliveryInvites: InviteKind<OpenDeliveryInvite> = {
 		<>
 			<strong>{invite.inviterName}</strong>
 			{t(" 邀请你加入交付。", " invited you to this delivery.")}
+			{!invite.hasAccount && deliveryInviteSignupJoinsOrg
+				? t(
+						"注册后还会成为所属团队的成员，其他交付仅限参与者查看。",
+						" Your new account also joins the delivery’s team as a member. Other deliveries stay private to their participants.",
+					)
+				: t(
+						"仅加入本交付，团队角色不变。",
+						" You join only this delivery. Your team role stays the same.",
+					)}
 		</>
 	),
 	joinLabel: () => t("加入交付", "Join delivery"),
@@ -93,11 +105,23 @@ const orgInvites: InviteKind<OpenOrgInvite> = {
 		<>
 			<strong>{invite.inviterName}</strong>
 			{invite.role === "member"
-				? t(" 邀请你加入团队。", " invited you to this team.")
+				? t(
+						" 邀请你加入团队，担任成员。",
+						" invited you to join this team as a member.",
+					)
 				: t(
 						` 邀请你加入团队，担任${orgRoleLabels[invite.role]}。`,
 						` invited you to join this team as an ${orgRoleLabels[invite.role].toLowerCase()}.`,
 					)}
+			{t(
+				"仅可查看自己参与的交付。",
+				" Only deliveries you participate in will be visible.",
+			)}
+			{invite.role !== "member" &&
+				t(
+					"若团队已开通服务器 Agent，你还可在参与的交付中添加服务器 Agent。",
+					" If this team has server agents enabled, you can also add them to deliveries you participate in.",
+				)}
 		</>
 	),
 	joinLabel: () => t("加入团队", "Join team"),
@@ -149,17 +173,21 @@ const Missing = ({ hint, goHome }: { hint: string; goHome: () => void }) => (
 );
 
 const closesInvite = (error: ClientError) =>
-	isApiError(error, "invite_not_usable") || isApiError(error, "email_taken");
+	isApiError(error, "invite_not_usable") ||
+	isApiError(error, "email_taken") ||
+	isApiError(error, "not_found");
 
 const JoinButton = ({
+	initialError,
 	label,
 	join,
 }: {
+	initialError: ClientError | null;
 	label: string;
 	join: () => Promise<ClientError | null>;
 }) => {
 	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<ClientError | null>(null);
+	const [error, setError] = useState<ClientError | null>(initialError);
 	const click = async () => {
 		setPending(true);
 		setError(null);
@@ -212,7 +240,9 @@ const SignOutButton = ({
 				disabled={pending}
 				onClick={signOut}
 			>
-				{pending ? t("正在退出…", "Signing out…") : t("退出登录", "Sign out")}
+				{pending
+					? t("正在退出…", "Signing out…")
+					: t("退出登录并切换账号", "Sign out and switch accounts")}
 			</button>
 		</>
 	);
@@ -233,21 +263,36 @@ const InviteScreen = <Open extends OpenView>({
 }) => {
 	const [load, setLoad] = useState<InviteLoad<Open>>({ kind: "loading" });
 
-	const fetchInvite = useCallback(async () => {
-		const result = await kind.fetch(token);
-		if (result.ok) setLoad({ kind: "ready", invite: result.value });
-		else if (isApiError(result.error, "not_found"))
-			setLoad({ kind: "missing" });
-		else setLoad({ kind: "failed", error: result.error });
-	}, [kind, token]);
+	const [joinError, setJoinError] = useState<ClientError | null>(null);
+	const request = useRef(0);
+	const fetchInvite = useCallback(
+		async (background = false) => {
+			const ticket = ++request.current;
+			const result = await kind.fetch(token);
+			if (ticket !== request.current) return;
+			if (result.ok) setLoad({ kind: "ready", invite: result.value });
+			else if (isApiError(result.error, "not_found"))
+				setLoad({ kind: "missing" });
+			else if (!background) setLoad({ kind: "failed", error: result.error });
+		},
+		[kind, token],
+	);
 
 	useEffect(() => {
 		void fetchInvite();
 	}, [fetchInvite]);
+	useInviteRefresh(() => {
+		if (load.kind === "ready" && load.invite.state === "open")
+			void fetchInvite(true);
+	});
 
 	switch (load.kind) {
 		case "loading":
-			return null;
+			return (
+				<main className="notice" aria-live="polite">
+					{t("正在载入邀请…", "Loading invitation…")}
+				</main>
+			);
 		case "missing":
 			return <Missing hint={kind.missingHint()} goHome={goHome} />;
 		case "failed":
@@ -259,7 +304,10 @@ const InviteScreen = <Open extends OpenView>({
 					<button
 						type="button"
 						className="button button-block button-large"
-						onClick={() => void fetchInvite()}
+						onClick={() => {
+							setLoad({ kind: "loading" });
+							void fetchInvite();
+						}}
 					>
 						{t("重试", "Retry")}
 					</button>
@@ -282,7 +330,7 @@ const InviteScreen = <Open extends OpenView>({
 						`加入「${kind.name(step.invite)}」`,
 						`Join “${kind.name(step.invite)}”`,
 					)}
-					lead={<p>{kind.invitation(step.invite)}</p>}
+					lead={<p data-copy="permission">{kind.invitation(step.invite)}</p>}
 				>
 					<AccountForm
 						fixedEmail={step.invite.email}
@@ -310,7 +358,7 @@ const InviteScreen = <Open extends OpenView>({
 						`加入「${kind.name(step.invite)}」`,
 						`Join “${kind.name(step.invite)}”`,
 					)}
-					lead={<p>{kind.invitation(step.invite)}</p>}
+					lead={<p data-copy="permission">{kind.invitation(step.invite)}</p>}
 				>
 					<SignInForm
 						fixedEmail={step.invite.email}
@@ -324,6 +372,7 @@ const InviteScreen = <Open extends OpenView>({
 								onJoined(login.value.user, accepted.value);
 								return null;
 							}
+							setJoinError(accepted.error);
 							onSignedIn(login.value.user);
 							if (closesInvite(accepted.error)) void fetchInvite();
 							return accepted.error;
@@ -340,7 +389,7 @@ const InviteScreen = <Open extends OpenView>({
 						`Join “${kind.name(step.invite)}”`,
 					)}
 					lead={
-						<p>
+						<p data-copy="permission">
 							{kind.invitation(step.invite)}
 							{t(
 								`你现在登录的是 ${user.email}。`,
@@ -350,10 +399,14 @@ const InviteScreen = <Open extends OpenView>({
 					}
 				>
 					<JoinButton
+						initialError={joinError}
 						label={kind.joinLabel()}
 						join={async () => {
 							const accepted = await kind.accept(token);
-							if (!accepted.ok) return accepted.error;
+							if (!accepted.ok) {
+								if (closesInvite(accepted.error)) void fetchInvite();
+								return accepted.error;
+							}
 							onJoined(user, accepted.value);
 							return null;
 						}}
@@ -440,7 +493,7 @@ const InviteOf = <Open extends OpenView>({
 		case "invite":
 			return (
 				<InviteScreen
-					key={route.token}
+					key={route.to + route.token}
 					kind={kind}
 					token={route.token}
 					session={session}

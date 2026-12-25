@@ -344,7 +344,12 @@ test("auto-sync stays quiet until a workspace sync error arrives, then surfaces 
 	await expect(botRow).toContainText("尚未同步");
 
 	await botRow.getByRole("button", { name: "推送" }).click();
-	await expect(botRow.getByRole("status")).toContainText("已请求推送");
+	await expect(botRow.getByRole("status")).toContainText(
+		"已请求推送，等待同步",
+	);
+	await expect(
+		botRow.getByRole("button", { name: "拉取" }),
+	).toHaveAccessibleDescription(/覆盖未推送的修改.*outbox/);
 	await toggle.click();
 	await expect(toggle).toHaveAttribute("aria-expanded", "false");
 	await page.keyboard.press("Escape");
@@ -384,6 +389,26 @@ test("auto-sync stays quiet until a workspace sync error arrives, then surfaces 
 	await expect(botRow.getByRole("button", { name: "拉取" })).toBeVisible();
 	await expect(botRow.getByRole("button", { name: "推送" })).toBeVisible();
 
+	await botRow.getByRole("button", { name: "推送" }).click();
+	await expect(botRow.getByRole("status")).toContainText("等待同步");
+	await expect(botRow.getByRole("alert")).toHaveCount(0);
+	const secondFailure = await request.post(machinePaths.pull, {
+		headers: machineHeaders,
+		data: { connectionId, freeSlots: 0, waitMs: 5000 },
+	});
+	const secondId = MachinePullResponse.parse(await secondFailure.json())
+		.syncTasks[0]?.syncId;
+	if (!secondId) throw new Error("expected a retry");
+	const repeated = await request.post(
+		machinePaths.completeWorkspaceSync(secondId),
+		{
+			headers: machineHeaders,
+			data: { ok: false, error: "远端工作桌写入冲突" },
+		},
+	);
+	expect(repeated.status()).toBe(204);
+	await expect(botRow.getByRole("alert")).toContainText("远端工作桌写入冲突");
+	await expect(botRow.getByRole("status")).toHaveCount(0);
 	await botRow.getByRole("button", { name: "推送" }).click();
 	const pullRecover = await request.post(machinePaths.pull, {
 		headers: machineHeaders,

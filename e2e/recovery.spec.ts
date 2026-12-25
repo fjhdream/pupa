@@ -106,6 +106,9 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	await machine.stop();
 	await send(ben.page, "@ben-codex 这次等不到");
 	await expectWaiting(ben.page);
+	await expect(
+		runGroup(ben.page).getByRole("button", { name: /个等待连接/ }),
+	).toBeVisible();
 	const card = timeline(ben.page).getByRole("region", { name: "无法恢复" });
 	await expect(card).toBeVisible({ timeout: 15_000 });
 	await expect(card).toContainText("1 条任务没能恢复");
@@ -115,8 +118,21 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	await expect(card.locator("summary")).toHaveText("@ben-codex 这次等不到");
 	const reconnect = card.getByRole("button", { name: "重连机器" });
 	await expect(reconnect).toBeEnabled();
+	const reconnectGate = Promise.withResolvers<void>();
+	await ben.page.route("**/api/machines/*/reconnect", async (route) => {
+		await reconnectGate.promise;
+		await route.continue();
+	});
 	const confirmed = ben.page.waitForResponse("**/api/machines/*/reconnect");
 	await reconnect.click();
+	await expect(
+		card.getByRole("button", { name: "正在请求重连…" }),
+	).toBeDisabled();
+	await expect(
+		card.getByRole("button", { name: "正在请求重连…" }),
+	).toBeFocused();
+	reconnectGate.resolve();
+	await expect(card.getByRole("status")).toHaveText("已请求重连");
 	expect((await confirmed).ok()).toBeTruthy();
 	const hurry = await request.post("/api/machine/hurry", {
 		headers: {
@@ -170,7 +186,16 @@ test("重新发起本组 queues only the remaining request, preserving the agent
 	await expandRunGroup(groups.nth(0));
 	const one = groups.nth(0).getByRole("button", { name: "重新发起这条任务" });
 	await expect(one).toBeEnabled({ timeout: 20_000 });
+	const retryGate = Promise.withResolvers<void>();
+	await ben.page.route("**/api/deliveries/*/runs/*/retry", async (route) => {
+		await retryGate.promise;
+		await route.continue();
+	});
 	await one.click();
+	await expect(
+		groups.nth(0).getByRole("button", { name: "正在重新发起…" }),
+	).toBeDisabled();
+	retryGate.resolve();
 	await expect(groups.nth(0)).toContainText("1 个 Agent · 第 2 次", {
 		timeout: 20_000,
 	});
@@ -195,6 +220,7 @@ test("重新发起本组 queues only the remaining request, preserving the agent
 		},
 	);
 	await expect(all).toHaveCount(0);
+	await expect(cards.filter({ hasText: "@ben-codex 乙" })).toBeFocused();
 	await expect(groups.filter({ hasText: "第 3 次" })).toHaveCount(0);
 	await returned.stop();
 });

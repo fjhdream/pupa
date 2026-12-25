@@ -84,7 +84,20 @@ const dark = new Map<string, string>();
 const colors: string[] = [];
 const fonts: string[] = [];
 let focus = false;
-let reducedMotion = false;
+const motion: string[] = [];
+const reducedDurations = new Map<string, string>();
+function motionPreference(node: Container | undefined) {
+	while (node) {
+		if (node.name === "media") {
+			const match = node.params?.match(
+				/^\(prefers-reduced-motion:\s*(reduce|no-preference)\)$/,
+			);
+			if (match) return match[1];
+		}
+		node = node.parent;
+	}
+	return undefined;
+}
 const src = new URL("./", import.meta.url);
 for (const file of globSync("**/*.css", { cwd: src })) {
 	const sheet = parse(readFileSync(new URL(file, src), "utf8"));
@@ -105,8 +118,12 @@ for (const file of globSync("**/*.css", { cwd: src })) {
 					: undefined;
 		const token = file === "styles.css" && theme && prop.startsWith("--");
 		const location = `${file}:${source.start.line} ${prop}: ${value}`;
-		if (token) theme.set(prop, value);
-		else if (hasColor(value)) colors.push(location);
+		const preference = motionPreference(parent);
+		if (token && preference === "reduce" && prop.startsWith("--duration")) {
+			reducedDurations.set(prop, value);
+		} else if (token) {
+			theme.set(prop, value);
+		} else if (hasColor(value)) colors.push(location);
 
 		if (/^--font-(sans|serif|mono)$/.test(prop)) {
 			if (
@@ -136,16 +153,57 @@ for (const file of globSync("**/*.css", { cwd: src })) {
 			!/^(none|0|transparent)$/.test(value)
 		)
 			focus = true;
+		if (/^--duration(?:-fast)?$/.test(prop) && (!token || theme !== light)) {
+			motion.push(location);
+		}
+		if (prop === "--ink-delay" && !/^(?:[0-5]?\d|60)ms$/.test(value)) {
+			motion.push(location);
+		}
+		if (value === "none") return;
 		if (
-			/animation|transition|duration|scroll-behavior/.test(prop) &&
-			/^(none|auto|0(?:\.0+)?m?s?)\b/.test(value)
+			prop === "--ink-motion" &&
+			(!value.includes("var(--duration-fast)") ||
+				/\.ink-(?:stamp|imprint|plane|flag)\b/.test(selector))
 		) {
-			for (let node: Container | undefined = parent; node; node = node.parent) {
-				if (
-					node.name === "media" &&
-					/prefers-reduced-motion\s*:\s*reduce\b/.test(node.params ?? "")
-				)
-					reducedMotion = true;
+			motion.push(location);
+		}
+		if (prop === "scroll-behavior" && value === "smooth") motion.push(location);
+		if (
+			/^animation(?:-|$)/.test(prop) &&
+			prop !== "animation-timing-function" &&
+			preference !== "no-preference"
+		) {
+			motion.push(location);
+		}
+		if (
+			prop === "animation" &&
+			((selector === ".spinner" && value === "spin 0.8s linear infinite") ||
+				(selector === ".pulse" &&
+					value === "pulse 1.4s ease-in-out infinite") ||
+				value === "var(--ink-motion, none)" ||
+				(selector === '.proof-stamp[data-just-finalized="true"]' &&
+					value === "imprint var(--duration) ease-out"))
+		) {
+			return;
+		}
+		if (
+			prop === "animation" ||
+			/^animation-(name|iteration-count)$/.test(prop)
+		) {
+			motion.push(location);
+			return;
+		}
+		if (
+			/^(?:--ink-motion|(?:animation|transition)(?:-duration|-delay)?)$/.test(
+				prop,
+			)
+		) {
+			if (
+				!/var\(--duration(?:-fast)?\)/.test(value) ||
+				/\binfinite\b/.test(value) ||
+				[...value.matchAll(/(-?[\d.]+)m?s\b/g)].some(([, n]) => Number(n) !== 0)
+			) {
+				motion.push(location);
 			}
 		}
 	});
@@ -216,5 +274,13 @@ test("the wordmark and app icons share one p outline", () => {
 	}
 });
 test("keyboard focus has a visible treatment", () => assert.ok(focus));
-test("reduced motion disables nonessential effects", () =>
-	assert.ok(reducedMotion));
+test("motion uses the 150/200 ms scale and stops with reduced motion", () => {
+	assert.deepEqual(motion, []);
+	for (const [token, duration] of [
+		["--duration-fast", "0.15s"],
+		["--duration", "0.2s"],
+	] as const) {
+		assert.equal(light.get(token), duration, token);
+		assert.equal(reducedDurations.get(token), "0s", token);
+	}
+});

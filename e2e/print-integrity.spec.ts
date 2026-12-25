@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { paths } from "../packages/contract/src/web-api.ts";
 import { openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { test } from "./people.ts";
@@ -140,4 +141,41 @@ test("two failed uploads keep separate retry and removal targets", async ({
 	await page.getByRole("button", { name: "移除图片「目录.png」" }).click();
 	await expect(remove).toBeVisible();
 	await expect(composer(page)).toHaveValue("待发送");
+});
+
+test("same-name contributors have distinct handles and quote paging focuses the first added post", async ({
+	page,
+	request,
+	people,
+}) => {
+	const delivery = await createDelivery(request, "讨论溯源");
+	const peer = await people.join(delivery, e2e.ana.displayName);
+	for (let index = 1; index <= 11; index++) {
+		await expect(
+			await request.post(paths.messages(delivery.id), {
+				data: { body: `意见 ${index}` },
+			}),
+		).toBeOK();
+	}
+	await expect(
+		await peer.page.request.post(paths.messages(delivery.id), {
+			data: { body: "另一位的发言" },
+		}),
+	).toBeOK();
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.goto(`/d/${delivery.id}`);
+	await page.getByRole("button", { name: "交付印本", exact: true }).click();
+	const sheet = page.locator(".colophon-sheet");
+	const summaries = sheet.locator("summary .colophon-contrib-name");
+	await expect(summaries).toHaveCount(2);
+	const names = await summaries.allTextContents();
+	expect(new Set(names).size).toBe(2);
+	expect(names.every((name) => name.includes("@"))).toBe(true);
+	const speaker = sheet.locator("summary").filter({ hasText: "11 条" });
+	expect((await speaker.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+	await speaker.click();
+	await sheet.getByRole("button", { name: "查看更多原话" }).click();
+	const last = sheet.locator(".colophon-quotes > li").last();
+	await expect(last).toContainText("意见 11");
+	await expect(last).toBeFocused();
 });

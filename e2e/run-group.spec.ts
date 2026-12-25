@@ -104,6 +104,10 @@ test("the asker's card names the run it read, and keeps that after reload", asyn
 		reviewer().getByText("读取 @claude 进行中的步骤，不打断它"),
 	).toBeVisible();
 
+	await watching.press("Enter");
+	await expect(claude).toBeFocused();
+	await expect(claude).toBeInViewport();
+
 	await page.reload();
 	await expandRunGroup(runGroup(page).last());
 	await expect(
@@ -123,4 +127,31 @@ test("the asker's card names the run it read, and keeps that after reload", asyn
 	await page.reload();
 	await expandRunGroup(runGroup(page).last());
 	await expect(reviewer()).toContainText(ended);
+});
+
+test("collapsing a live group keeps each same-name agent's stop control available", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createRoomWithAgent(request, "同名审阅");
+	await addAgent(request, id, { handle: "reviewer", displayName: "Claude" });
+	await page.goto(`/d/${id}`);
+	await send(page, `@claude @reviewer ${e2e.holdTrigger}`);
+	const group = runGroup(page);
+	const toggle = group.getByRole("button", { name: /^2 个 Agent/ });
+	await toggle.press("Enter");
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await expect(
+		group.getByRole("button", { name: "停止 Claude @claude" }),
+	).toBeVisible();
+	await group
+		.getByRole("button", { name: "停止 Claude @reviewer" })
+		.press("Enter");
+	await expect(group).toContainText("1 已停止");
+	await expect(toggle).toBeFocused();
+	await group
+		.getByRole("button", { name: "停止 Claude @claude" })
+		.press("Enter");
+	await expect(group).toHaveAttribute("data-state", "cancelled");
+	await expect(toggle).toBeFocused();
 });

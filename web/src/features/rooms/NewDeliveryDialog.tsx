@@ -1,20 +1,19 @@
 import { blankAsEmpty } from "@pupa/contract/blank-text.ts";
 import { openingFocus } from "@pupa/contract/context.ts";
-import type { OrgId } from "@pupa/contract/ids.ts";
-import type { Delivery } from "@pupa/contract/web-api.ts";
+import type { Delivery, Org } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useState } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
 import { t } from "../../i18n.ts";
 
 export const NewDeliveryDialog = ({
-	orgId,
+	org,
 	onClose,
 	onCreated,
 }: {
-	orgId: OrgId;
+	org: Org;
 	onClose: () => void;
-	onCreated: (delivery: Delivery) => void;
+	onCreated: (delivery: Delivery, active: boolean) => void;
 }) => {
 	const [title, setTitle] = useState("");
 	const [brief, setBrief] = useState("");
@@ -26,24 +25,36 @@ export const NewDeliveryDialog = ({
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		if (titleBlank || pending) return;
+		const form = event.currentTarget;
 		setPending(true);
 		setError(null);
-		const result = await api.createOrgDelivery(orgId, {
+		const result = await api.createOrgDelivery(org.id, {
 			title,
 			brief,
 		});
+		if (result.ok) {
+			onCreated(result.value, form.isConnected);
+			return;
+		}
 		setPending(false);
-		if (result.ok) onCreated(result.value);
-		else setError(result.error);
+		setError(result.error);
 	};
 
 	return (
-		<Dialog title={t("新建交付", "New delivery")} onClose={onClose}>
+		<Dialog
+			busy={pending}
+			title={t("新建交付", "New delivery")}
+			onClose={onClose}
+		>
 			<form className="form" onSubmit={submit}>
+				<div className="field-label">
+					{t("团队", "Team")} · <bdi>{org.name}</bdi>
+				</div>
 				<label className="field">
 					<span className="field-label">{t("标题", "Title")}</span>
 					<input
 						className="input"
+						readOnly={pending}
 						value={title}
 						maxLength={120}
 						required
@@ -57,6 +68,7 @@ export const NewDeliveryDialog = ({
 					</span>
 					<textarea
 						className="input"
+						readOnly={pending}
 						rows={3}
 						value={brief}
 						maxLength={4000}
@@ -78,7 +90,12 @@ export const NewDeliveryDialog = ({
 					</p>
 				)}
 				<div className="dialog-actions">
-					<button type="button" className="button" onClick={onClose}>
+					<button
+						type="button"
+						className="button"
+						disabled={pending}
+						onClick={onClose}
+					>
 						{t("取消", "Cancel")}
 					</button>
 					<button

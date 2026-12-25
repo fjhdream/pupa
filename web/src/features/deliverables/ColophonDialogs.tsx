@@ -42,21 +42,14 @@ export function ProofSheet({
 }) {
 	const internalRef = useRef<HTMLDialogElement>(null);
 	const activeDialogRef = dialogRef ?? internalRef;
-
 	useLayoutEffect(() => {
-		const opener = document.activeElement;
 		const element = modal ? activeDialogRef.current : null;
 		if (element !== null) {
 			openModal(element);
 		} else {
 			closeRef.current?.focus({ preventScroll: true });
 		}
-		return () => {
-			element?.close();
-			if (opener instanceof HTMLElement && opener.isConnected) {
-				opener.focus({ preventScroll: true });
-			}
-		};
+		return () => element?.close();
 	}, [modal, activeDialogRef, closeRef]);
 
 	useEffect(() => {
@@ -138,6 +131,7 @@ export function FinalizeEditionDialog({
 						? `${deliveryTitle} · ${rep.name}`
 						: deliveryTitle}
 				</bdi>
+				{snapshot.summary !== "" && <p>{snapshot.summary}</p>}
 				{snapshot.previousEditionNumber !== undefined && (
 					<p className="proof-change-row">
 						<span>{t("交付印本", "Delivery edition")}</span>
@@ -249,6 +243,7 @@ export function ReopenDeliveryDialog({
 }: ReopenDeliveryDialogProps) {
 	return (
 		<Dialog
+			busy={busy}
 			title={t("发起新一轮修订？", "Start a revision?")}
 			onClose={onClose}
 		>

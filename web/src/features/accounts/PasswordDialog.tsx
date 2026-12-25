@@ -11,27 +11,41 @@ import {
 } from "./AuthScreens.tsx";
 
 const changeErrorText = (error: ClientError) =>
-	isApiError(error, "invalid_credentials")
-		? t("当前密码不对。", "Incorrect current password.")
-		: errorText(error);
+	error.kind === "network"
+		? t(
+				"无法确认密码是否已修改，请恢复连接后用新密码登录核实。",
+				"Password change unconfirmed. Reconnect and try signing in with your new password.",
+			)
+		: isApiError(error, "invalid_credentials")
+			? t("当前密码不对。", "Incorrect current password.")
+			: errorText(error);
 
-const ChangeForm = ({
+function focusDone(button: HTMLButtonElement | null) {
+	return button?.focus();
+}
+
+function ChangeForm({
+	pending,
+	setPending,
 	email,
 	onChanged,
 	onClose,
 }: {
+	pending: boolean;
+	setPending: (value: boolean) => void;
 	email: string;
 	onChanged: () => void;
 	onClose: () => void;
-}) => {
+}) {
 	const [current, setCurrent] = useState("");
 	const [next, setNext] = useState("");
-	const [pending, setPending] = useState(false);
+
 	const slow = useSlow(pending);
 	const [problem, setProblem] = useState<AuthProblem | null>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
+		if (pending) return;
 		const invalid = passwordProblem(next);
 		setProblem(invalid);
 		if (invalid !== null) return;
@@ -43,7 +57,18 @@ const ChangeForm = ({
 	};
 
 	return (
-		<form className="form" noValidate onSubmit={submit}>
+		<form
+			className="form"
+			noValidate
+			onSubmit={submit}
+			onChange={() => setProblem(null)}
+		>
+			<p className="dialog-lead" data-copy="permission">
+				{t(
+					"修改后，其他设备和浏览器将退出登录。",
+					"Changing your password signs you out on all other devices and browsers.",
+				)}
+			</p>
 			<input
 				type="email"
 				value={email}
@@ -54,6 +79,7 @@ const ChangeForm = ({
 			<TextField
 				label={t("当前密码", "Current password")}
 				type="password"
+				readOnly={pending}
 				value={current}
 				maxLength={200}
 				autoComplete="current-password"
@@ -62,6 +88,7 @@ const ChangeForm = ({
 			<TextField
 				label={t("新密码", "New password")}
 				type="password"
+				readOnly={pending}
 				value={next}
 				maxLength={200}
 				autoComplete="new-password"
@@ -82,7 +109,12 @@ const ChangeForm = ({
 				</p>
 			)}
 			<div className="dialog-actions">
-				<button type="button" className="button" onClick={onClose}>
+				<button
+					type="button"
+					className="button"
+					disabled={pending}
+					onClick={onClose}
+				>
 					{t("取消", "Cancel")}
 				</button>
 				<button
@@ -97,7 +129,7 @@ const ChangeForm = ({
 			</div>
 		</form>
 	);
-};
+}
 
 export const PasswordDialog = ({
 	email,
@@ -106,9 +138,14 @@ export const PasswordDialog = ({
 	email: string;
 	onClose: () => void;
 }) => {
+	const [pending, setPending] = useState(false);
 	const [changed, setChanged] = useState(false);
 	return (
-		<Dialog title={t("修改密码", "Change password")} onClose={onClose}>
+		<Dialog
+			busy={pending}
+			title={t("修改密码", "Change password")}
+			onClose={onClose}
+		>
 			{changed ? (
 				<div className="form">
 					<p className="dialog-lead" role="status" data-copy="permission">
@@ -121,6 +158,7 @@ export const PasswordDialog = ({
 						<button
 							type="button"
 							className="button button-primary"
+							ref={focusDone}
 							onClick={onClose}
 						>
 							{t("完成", "Done")}
@@ -129,6 +167,8 @@ export const PasswordDialog = ({
 				</div>
 			) : (
 				<ChangeForm
+					pending={pending}
+					setPending={setPending}
 					email={email}
 					onChanged={() => setChanged(true)}
 					onClose={onClose}

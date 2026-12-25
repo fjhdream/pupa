@@ -21,7 +21,19 @@ const toolState = (ok: boolean | undefined, runOver: boolean): ToolState => {
 export const pairSteps = (
 	steps: readonly RunStep[],
 	runOver: boolean,
+	restartSteps: readonly number[] = [],
 ): StepView[] => {
+	if (restartSteps.length) {
+		let start = 0;
+		return [...restartSteps, steps.length].flatMap((end) => {
+			const offset = start;
+			start = end;
+			return pairSteps(
+				steps.slice(offset, end),
+				runOver || end < steps.length,
+			).map((step) => ({ ...step, key: step.key + offset }));
+		});
+	}
 	const results = new Map<string, boolean>();
 	for (const step of steps) {
 		if (step.kind === "tool-result") results.set(step.callId, step.ok);

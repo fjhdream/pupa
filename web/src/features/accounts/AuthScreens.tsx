@@ -93,7 +93,7 @@ export const useSlow = (pending: boolean, afterMs = 1000) => {
 		const timer = setTimeout(() => setSlow(true), afterMs);
 		return () => clearTimeout(timer);
 	}, [pending, afterMs]);
-	return slow;
+	return pending && slow;
 };
 
 export const passwordProblem = (password: string) =>
@@ -169,11 +169,13 @@ export const SignInForm = ({
 	fixedEmail,
 	submitLabel,
 	pendingLabel,
+	onPendingChange,
 	onSubmit,
 }: {
 	fixedEmail: string | null;
 	submitLabel: string;
 	pendingLabel: string;
+	onPendingChange?: (pending: boolean) => void;
 	onSubmit: (credentials: Credentials) => Promise<ClientError | null>;
 }) => {
 	const [email, setEmail] = useState(fixedEmail ?? "");
@@ -184,6 +186,7 @@ export const SignInForm = ({
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
+		if (pending) return;
 		const invalid = emailProblem(email);
 		if (invalid !== null) {
 			setProblem(invalid);
@@ -191,22 +194,30 @@ export const SignInForm = ({
 		}
 		setProblem(null);
 		setPending(true);
+		onPendingChange?.(true);
 		const error = await onSubmit({ email, password });
 		setPending(false);
+		onPendingChange?.(false);
 		setProblem(error === null ? null : { text: () => errorText(error), error });
 	};
 
 	return (
-		<form className="form" noValidate onSubmit={submit}>
+		<form
+			className="form"
+			noValidate
+			onSubmit={submit}
+			onChange={() => setProblem(null)}
+		>
 			<EmailField
 				value={email}
-				fixed={fixedEmail !== null}
+				fixed={pending || fixedEmail !== null}
 				onValue={setEmail}
 			/>
 			<TextField
 				label={t("密码", "Password")}
 				type="password"
 				value={password}
+				readOnly={pending}
 				autoComplete="current-password"
 				onValue={setPassword}
 			/>
@@ -265,6 +276,7 @@ export const AccountForm = ({
 	needsOrgName = false,
 	submitLabel,
 	pendingLabel,
+	onPendingChange,
 	describeError = errorText,
 	onSubmit,
 }: {
@@ -272,6 +284,7 @@ export const AccountForm = ({
 	needsOrgName?: boolean;
 	submitLabel: string;
 	pendingLabel: string;
+	onPendingChange?: (pending: boolean) => void;
 	describeError?: (error: ClientError) => string;
 	onSubmit: (account: NewAccount) => Promise<ClientError | null>;
 }) => {
@@ -284,6 +297,7 @@ export const AccountForm = ({
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
+		if (pending) return;
 		const account = { email, displayName, password, orgName };
 		const invalid = accountProblem(account, needsOrgName);
 		if (invalid !== null) {
@@ -292,19 +306,27 @@ export const AccountForm = ({
 		}
 		setProblem(null);
 		setPending(true);
+		onPendingChange?.(true);
 		const error = await onSubmit(account);
 		setPending(false);
+		onPendingChange?.(false);
 		setProblem(
 			error === null ? null : { text: () => describeError(error), error },
 		);
 	};
 
 	return (
-		<form className="form" noValidate onSubmit={submit}>
+		<form
+			className="form"
+			noValidate
+			onSubmit={submit}
+			onChange={() => setProblem(null)}
+		>
 			{needsOrgName && (
 				<TextField
 					label={t("团队名称", "Team name")}
 					value={orgName}
+					readOnly={pending}
 					maxLength={60}
 					autoComplete="organization"
 					onValue={setOrgName}
@@ -312,12 +334,13 @@ export const AccountForm = ({
 			)}
 			<EmailField
 				value={email}
-				fixed={fixedEmail !== null}
+				fixed={pending || fixedEmail !== null}
 				onValue={setEmail}
 			/>
 			<TextField
 				label={t("名字", "Name")}
 				value={displayName}
+				readOnly={pending}
 				maxLength={60}
 				autoComplete="name"
 				onValue={setDisplayName}
@@ -326,6 +349,7 @@ export const AccountForm = ({
 				label={t("密码", "Password")}
 				type="password"
 				value={password}
+				readOnly={pending}
 				maxLength={200}
 				autoComplete="new-password"
 				hint={
@@ -375,38 +399,47 @@ const SignupScreen = ({
 }: {
 	onSignedUp: (user: User, orgId: OrgId) => void;
 	onSignIn: () => void;
-}) => (
-	<AuthPage
-		title={t("创建团队", "Create team")}
-		foot={
-			<>
-				<p>{t("已经有账号了？", "Already have an account?")}</p>
-				<button type="button" className="link-button" onClick={onSignIn}>
-					{t("登录", "Sign in")}
-				</button>
-			</>
-		}
-	>
-		<AccountForm
-			fixedEmail={null}
-			needsOrgName
-			submitLabel={t("创建团队并进入", "Create team and sign in")}
-			pendingLabel={t("正在创建…", "Creating…")}
-			describeError={signupErrorText}
-			onSubmit={async ({ email, displayName, password, orgName }) => {
-				const result = await api.signup({
-					email,
-					displayName,
-					password,
-					orgName,
-				});
-				if (!result.ok) return result.error;
-				onSignedUp(result.value.user, result.value.orgId);
-				return null;
-			}}
-		/>
-	</AuthPage>
-);
+}) => {
+	const [pending, setPending] = useState(false);
+	return (
+		<AuthPage
+			title={t("创建团队", "Create team")}
+			foot={
+				<>
+					<p>{t("已经有账号了？", "Already have an account?")}</p>
+					<button
+						type="button"
+						className="link-button"
+						disabled={pending}
+						onClick={onSignIn}
+					>
+						{t("登录", "Sign in")}
+					</button>
+				</>
+			}
+		>
+			<AccountForm
+				fixedEmail={null}
+				needsOrgName
+				onPendingChange={setPending}
+				submitLabel={t("创建团队并进入", "Create team and sign in")}
+				pendingLabel={t("正在创建…", "Creating…")}
+				describeError={signupErrorText}
+				onSubmit={async ({ email, displayName, password, orgName }) => {
+					const result = await api.signup({
+						email,
+						displayName,
+						password,
+						orgName,
+					});
+					if (!result.ok) return result.error;
+					onSignedUp(result.value.user, result.value.orgId);
+					return null;
+				}}
+			/>
+		</AuthPage>
+	);
+};
 
 export const SignInScreen = ({
 	orgSignup,
@@ -417,6 +450,7 @@ export const SignInScreen = ({
 	onSignedIn: (user: User) => void;
 	onSignedUp: (user: User, orgId: OrgId) => void;
 }) => {
+	const [pending, setPending] = useState(false);
 	const [signingUp, setSigningUp] = useState(false);
 	if (orgSignup && signingUp) {
 		return (
@@ -436,6 +470,7 @@ export const SignInScreen = ({
 						<button
 							type="button"
 							className="link-button"
+							disabled={pending}
 							onClick={() => setSigningUp(true)}
 						>
 							{t("创建团队", "Create team")}
@@ -452,6 +487,7 @@ export const SignInScreen = ({
 			}
 		>
 			<SignInForm
+				onPendingChange={setPending}
 				fixedEmail={null}
 				submitLabel={t("登录", "Sign in")}
 				pendingLabel={t("正在登录…", "Signing in…")}

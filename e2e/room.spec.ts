@@ -536,7 +536,10 @@ test("a hidden room resumes from the last applied event and keeps its draft", as
 	await expect(timeline(page).getByText("切换前")).toHaveCount(1);
 	await expect(composer(page)).toHaveValue("还没发送");
 	await expect(log).toHaveJSProperty("scrollTop", 200);
-	await page.getByRole("button", { name: "新消息" }).click();
+	await page.getByRole("button", { name: "新消息" }).press("Enter");
+	await expect(
+		log.locator(".timeline-row").filter({ hasText: "后台收到" }),
+	).toBeFocused();
 	await expect(log.getByText("后台收到")).toBeInViewport();
 });
 
@@ -625,4 +628,84 @@ test("a message that nests too deep to lay out shows as written", async ({
 	await expect(timeline(page).getByText("最里面一层")).toBeVisible();
 	await send(page, "后面的消息照常");
 	await expect(timeline(page).getByText("后面的消息照常")).toBeVisible();
+});
+
+test("a delayed send response never pulls a reader back to the bottom", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "晚到的回执");
+	await page.goto(`/d/${id}`);
+	const log = timeline(page);
+	const gate = Promise.withResolvers<void>();
+	await page.route(`**${paths.messages(id)}`, async (route) => {
+		const response = await route.fetch();
+		await gate.promise;
+		await route.fulfill({ response });
+	});
+	await composer(page).fill(`${"内容\n\n".repeat(60)}末段`);
+	await composer(page).press("Enter");
+	await expect(log.getByText("末段")).toBeInViewport();
+	await log.press("Home");
+	await expect(log).toHaveJSProperty("scrollTop", 0);
+	gate.resolve();
+	await expect(composer(page)).toHaveValue("");
+	await expect(log).toHaveJSProperty("scrollTop", 0);
+	await expect(log.getByText("末段")).not.toBeInViewport();
+});
+
+test("a late agent reply links to its original group outside the virtual window", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createRoomWithAgent(request, "较早的交办");
+	await page.addInitScript(`
+		window.EventSource = class extends EventSource {
+			constructor(...args) {
+				super(...args);
+				this.addEventListener("message", event => {
+					if (!event.isTrusted || JSON.parse(event.data).kind !== "run.finished") return;
+					event.stopImmediatePropagation();
+					window.finishRun = () => this.dispatchEvent(new MessageEvent("message",{data:event.data}));
+				});
+			}
+		};
+	`);
+	await page.goto(`/d/${id}`);
+	await send(page, "@claude 请审阅");
+	await expect(runGroup(page)).toHaveAttribute("data-state", "running");
+	for (let i = 0; i < 36; i++) {
+		const result = await request.post(paths.messages(id), {
+			data: { body: `意见 ${i}` },
+		});
+		expect(result.status()).toBe(201);
+	}
+	const log = timeline(page);
+	await expect(log.getByText("意见 35")).toBeInViewport();
+	await expect(messageFrom(page, "意见 35").locator(".author")).toHaveText(
+		e2e.ana.displayName,
+	);
+	await expect(messageFrom(page, "意见 35").locator("time")).toBeVisible();
+	await page.setViewportSize({ width: 320, height: 640 });
+	await log.evaluate((el) => {
+		el.scrollTop = el.scrollHeight / 2;
+	});
+	await composer(page).focus();
+	await page.waitForFunction("typeof window.finishRun === 'function'");
+	const pill = page.getByRole("button", { name: "新消息" });
+	await expect(pill).toBeVisible();
+	const box = await pill.boundingBox();
+	const logBox = await log.boundingBox();
+	if (!box || !logBox) throw new Error("missing timeline controls");
+	expect(box.height).toBeGreaterThanOrEqual(44);
+	expect(box.y).toBeGreaterThanOrEqual(logBox.y + logBox.height);
+	await page.evaluate("window.finishRun()");
+	const jump = page.getByRole("button", { name: "查看运行结果" });
+	await expect(jump).toBeVisible();
+	await expect(composer(page)).toBeFocused();
+	await jump.press("Enter");
+	const reply = messageFrom(page, "共 13 个字节");
+	await expect(reply).toBeInViewport();
+	await expect(reply).toBeFocused();
+	await expect(page.getByRole("button", { name: "新消息" })).toHaveCount(0);
 });

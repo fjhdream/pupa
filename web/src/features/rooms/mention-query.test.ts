@@ -60,6 +60,7 @@ test("suggests agents before humans, matched by handle or name prefix, never you
 	const claude = agent("claude", "Claude");
 	const coder = agent("coder", "Code Helper");
 	const members = [me, bob, claude, coder];
+	assert.deepEqual(suggestMembers([me, agent("ana-pro")], "ana", me.id), []);
 	assert.deepEqual(
 		suggestMembers(members, "", me.id).map((member) => member.handle),
 		["claude", "coder", "bob"],
@@ -98,4 +99,24 @@ test("a dismissed mention stays dismissed only while it is typed further", () =>
 	assert.equal(stillDismissed(queryAtEnd("tell @cl"), dismissed), false);
 	assert.equal(stillDismissed(queryAtEnd("ask "), dismissed), false);
 	assert.equal(stillDismissed(queryAtEnd("ask @cl"), null), false);
+});
+
+test("an exact handle beats role, display name and prefix matches", () => {
+	const exact = human("edit");
+	const longer = agent("edit-pro", "Edit");
+	assert.deepEqual(suggestMembers([longer, exact], "edit", undefined), [
+		exact,
+		longer,
+	]);
+});
+
+test("code in the markdown parser is also excluded from autocomplete", () => {
+	for (const source of [
+		"`@edit`",
+		"    @edit",
+		"~~~js\n@edit\n~~~",
+		"\n```\n@edit",
+	]) {
+		assert.equal(mentionQueryAt(source, source.indexOf("@") + 5), null);
+	}
 });

@@ -23,6 +23,7 @@ export {
 	moreStepsLabel,
 	type RunConclusion,
 	type RunState,
+	retryAttempt,
 	runClockKey,
 	runConclusion,
 	runState,

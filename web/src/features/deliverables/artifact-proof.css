@@ -228,10 +228,16 @@ dialog.artifact-proof {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.proof-choices > a {
-	grid-column: 2;
+.proof-choices > .proof-current {
+	grid-column: 1 / -1;
+}
+.proof-choices > .proof-open {
 	justify-self: end;
 }
+.proof-choices > a {
+	justify-self: start;
+}
+.proof-choices > .proof-open + .button:last-child,
 .proof-choices > .form-error {
 	grid-column: 1 / -1;
 }
@@ -241,8 +247,11 @@ dialog.artifact-proof {
 	min-height: 38px;
 	padding: 6px 8px;
 }
+.proof-choices > button.proof-open:lang(en) {
+	min-height: 3.6em;
+}
 @media (max-width: 650px) {
-	.proof-choices > button.button {
+	.proof-choices > button.button:not(.proof-open) {
 		grid-column: 1 / -1;
 	}
 }
@@ -487,8 +496,8 @@ dialog.artifact-proof {
 	border-bottom: 0;
 }
 
-.colophon-manifest-item[data-excluded="true"] {
-	opacity: 0.55;
+.colophon-page .input {
+	min-height: var(--touch-target);
 }
 
 .colophon-check {
@@ -556,7 +565,7 @@ dialog.artifact-proof {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 2px 8px;
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-size: 12px;
 }
 
@@ -627,6 +636,7 @@ dialog.artifact-proof {
 	min-width: 0;
 }
 summary.colophon-contrib-chip {
+	min-height: var(--touch-target);
 	max-width: 100%;
 	cursor: pointer;
 }

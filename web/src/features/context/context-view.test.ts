@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { applyContext, emptyContext } from "@pupa/contract/context.ts";
 import { agreementSections } from "./context-view.ts";
 
-const example = () => {
+function example() {
 	const applied = applyContext(emptyContext, [
 		{ op: "set", field: "goal", value: "周五中午前，发布付费功能的内测版" },
 		{ op: "set", field: "focus", value: "周五中午前，发布付费功能的内测版" },
@@ -26,7 +26,7 @@ const example = () => {
 	]);
 	if (!applied.ok) throw new Error(applied.reason);
 	return applied.context;
-};
+}
 
 test("the opened agreement is prose in a fixed order, and the summary is not a section", () => {
 	const sections = agreementSections(example());
