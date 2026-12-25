@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
+import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connectCommand } from "../../packages/contract/src/connect.ts";
 import type { MachineToken } from "../../packages/contract/src/machine-api.ts";
@@ -23,6 +24,15 @@ function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+// curl and Node.js read these when they start, so the login shell, which the
+// program reads later, cannot supply them.
+const certificateVariables = [
+	"NODE_EXTRA_CA_CERTS",
+	"CURL_CA_BUNDLE",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+];
+
 // The app keeps starting the program it installed, for as long as it is there.
 function launcherFor(server: string): Installation["launcher"] {
 	const launcher = readInstallation(server)?.launcher;
@@ -30,13 +40,16 @@ function launcherFor(server: string): Installation["launcher"] {
 		return launcher;
 	}
 	const { PATH = "", PUPA_NODE_MIRROR } = process.env;
-	return {
-		kind: "command",
-		environment: {
-			PATH,
-			...(PUPA_NODE_MIRROR === undefined ? {} : { PUPA_NODE_MIRROR }),
-		},
-	};
+	const environment: Record<string, string> = { PATH };
+	if (PUPA_NODE_MIRROR !== undefined) {
+		environment.PUPA_NODE_MIRROR = PUPA_NODE_MIRROR;
+	}
+	for (const name of certificateVariables) {
+		const path = process.env[name];
+		// The service starts in another folder than this command.
+		if (path) environment[name] = resolve(path);
+	}
+	return { kind: "command", environment };
 }
 
 async function connects(server: string): Promise<boolean> {

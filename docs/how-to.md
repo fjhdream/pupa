@@ -168,6 +168,7 @@ Pupa 把账号、会话、交付、事件、邀请和机器记录在 PostgreSQL 
 
 - `/connect.sh` 由 Pupa 服务提供，里面带着和服务同一版本的机器程序。它把程序放进 `~/.pupa/program/`，连接的地址是 `PUPA_PUBLIC_URL`，没设时是你访问它用的本机地址。再次运行同一条命令时，有新版本就会换上。旧版本不会自动删除，停掉机器程序后可以删掉整个 `~/.pupa/program/`。
 - 那台电脑的 `PATH` 上有 Node.js 24 或更高版本时，机器程序用它运行。没有时，脚本从 `https://nodejs.org/dist` 下载官方 Node.js（30 到 60 MB），核对 SHA-256，把其中的 `node` 放进 `~/.pupa/node/`。它只给 Pupa 用，不需要管理员权限，也不改 `PATH`。下载慢时，用 `PUPA_NODE_MIRROR` 换成镜像，例如 `curl -fsSL https://pupa.example.com/connect.sh | PUPA_NODE_MIRROR=https://npmmirror.com/mirrors/node sh`，核对方式不变。Alpine 这类不用 glibc 的 Linux 运行不了官方 Node.js，要先用系统的包管理器装好 Node.js 24。
+- 服务的证书由私有证书机构签发时，先在终端里用 `export` 设好 `CURL_CA_BUNDLE` 和 `NODE_EXTRA_CA_CERTS`，再运行启动命令。后台的机器程序沿用终端里 `NODE_EXTRA_CA_CERTS`、`CURL_CA_BUNDLE`、`SSL_CERT_FILE` 和 `SSL_CERT_DIR` 的值。再运行启动命令时没设的，就不再沿用。
 - 启动命令把机器程序装成当前用户的后台服务，macOS 上由 launchd 管理，Linux 上由 systemd 管理，不需要管理员权限。它出错退出后会自动重新启动。设置和日志在 `~/.pupa/resident/`，每个服务地址各有一份。
 - 再运行一次启动命令，机器程序会重新启动，并重新检查电脑上的 Claude Code、Codex 等程序。新装或新登录了其中一个以后，就这样做。没做完的任务会中断，所以先等它们结束。没写的参数沿用上次的值。提示里写着 `press Enter to use the saved one` 时，直接按 Enter 就用已存的令牌。
 - Linux 账号没有权限在退出登录后保留程序时，机器程序会随退出登录停止。终端最后会写明这一点，并给出要运行的命令 `sudo loginctl enable-linger <用户名>`。

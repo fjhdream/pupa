@@ -8,7 +8,8 @@ import { writePrivateFile } from "./saved-token.ts";
 
 const Launcher = z.discriminatedUnion("kind", [
 	// The cached copy of /connect.sh starts the program, so a restart also
-	// updates it. The environment is what that script needs to find Node.js.
+	// updates it. The environment is what that script needs to find Node.js and
+	// to trust the server.
 	z.object({
 		kind: z.literal("command"),
 		environment: z.record(z.string(), z.string()),

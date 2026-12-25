@@ -253,6 +253,55 @@ test("--uninstall --dry-run says what it would take away and leaves it", async (
 	assert.equal(readdirSync(tokens).length, 1);
 });
 
+test("the background program gets the certificate settings of the terminal, and loses the ones the next run leaves out", async (t) => {
+	const { home, services, server, token, start } = await setUp(t);
+	const names = [
+		"CURL_CA_BUNDLE",
+		"HTTPS_PROXY",
+		"NODE_EXTRA_CA_CERTS",
+		"SSL_CERT_DIR",
+		"SSL_CERT_FILE",
+	];
+	// The script of the service takes the first node on PATH.
+	const seen = join(home, "seen");
+	writeFileSync(
+		join(services.bin, "node"),
+		`#!/bin/sh
+env | grep -E '^(${names.join("|")})=' | sort >"${seen}"
+exec "${process.execPath}" "$@"
+`,
+		{ mode: 0o755 },
+	);
+	async function install(certificates: NodeJS.ProcessEnv) {
+		const { code, output } = await start(
+			process.execPath,
+			[entry, "--server", server.url, "--background"],
+			{ env: { PUPA_MACHINE_TOKEN: token, ...certificates } },
+		).exited;
+		assert.equal(code, 0, output);
+		return readFileSync(seen, "utf8").split("\n").filter(Boolean);
+	}
+
+	assert.deepEqual(
+		await install({
+			CURL_CA_BUNDLE: "/etc/company/bundle.pem",
+			HTTPS_PROXY: "http://name:secret@127.0.0.1:9",
+			NODE_EXTRA_CA_CERTS: "company.pem",
+			SSL_CERT_DIR: "/etc/company/certs:/etc/ssl/certs",
+			SSL_CERT_FILE: "/etc/company/file.pem",
+		}),
+		[
+			"CURL_CA_BUNDLE=/etc/company/bundle.pem",
+			`NODE_EXTRA_CA_CERTS=${join(home, "company.pem")}`,
+			"SSL_CERT_DIR=/etc/company/certs:/etc/ssl/certs",
+			"SSL_CERT_FILE=/etc/company/file.pem",
+		],
+	);
+	assert.deepEqual(await install({ SSL_CERT_FILE: "/etc/company/file.pem" }), [
+		"SSL_CERT_FILE=/etc/company/file.pem",
+	]);
+});
+
 // A run of this one ends once $HOME/run-may-end exists.
 const slowCodex = `#!/bin/sh
 case "$*" in
