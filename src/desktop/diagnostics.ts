@@ -400,6 +400,7 @@ export const createDesktopDiagnostics = (
 		(userData !== undefined && userData !== ""
 			? join(userData, "logs", "pupa.log")
 			: undefined);
+	let machineLogPath: string | undefined;
 	let shellEnvMode: DesktopShellEnvMode = options.shellEnvMode ?? "unknown";
 	let pathEntriesCount: number | null = options.pathEntries ?? null;
 	let startupPerf = options.startupPerf;
@@ -419,8 +420,14 @@ export const createDesktopDiagnostics = (
 			fault,
 			forceIncludeLogTail || hasRecentSevereAlert(),
 		);
+		// Every line starts with its time, so sorting merges the two logs.
 		const tail = includeTail
-			? readRedactedLogTail(logPath, logTailLines, defaultPolicy)
+			? [logPath, machineLogPath]
+					.flatMap((path) =>
+						readRedactedLogTail(path, logTailLines, defaultPolicy),
+					)
+					.sort()
+					.slice(-logTailLines)
 			: [];
 		const logTailIncluded = includeTail && tail.length > 0;
 		const perf = startupPerf?.summary();
@@ -757,6 +764,10 @@ export const createDesktopDiagnostics = (
 		},
 		setLogPath(path: string) {
 			logPath = path;
+		},
+		/** The log of the program that keeps this computer connected. */
+		setMachineLogPath(path: string) {
+			machineLogPath = path;
 		},
 		setShellEnvMode(next: DesktopShellEnvMode) {
 			shellEnvMode = next;

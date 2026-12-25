@@ -125,6 +125,8 @@ export type MachineOptions = {
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	graceMs?: number;
 	idleExitMs?: number;
+	/** Ends the program as soon as nothing runs, once this aborts. */
+	stopWhenIdle?: AbortSignal;
 	maxJobs?: number;
 	childrenDir?: string;
 	diagnostics?: MachineDiagnostics;
@@ -328,6 +330,7 @@ export const runMachine = async ({
 	probe,
 	graceMs = 120_000,
 	idleExitMs,
+	stopWhenIdle,
 	maxJobs = defaultMaxJobs,
 	childrenDir,
 	diagnostics,
@@ -1208,9 +1211,10 @@ export const runMachine = async ({
 	};
 
 	function exitIfIdle() {
-		if (idleExitMs === undefined || settling.size > 0 || signal.aborted) return;
-		if (Date.now() - idleSince < idleExitMs) return;
-		log.info("machine.idle_exit", { idleExitMs });
+		const limitMs = stopWhenIdle?.aborted ? 0 : idleExitMs;
+		if (limitMs === undefined || settling.size > 0 || signal.aborted) return;
+		if (Date.now() - idleSince < limitMs) return;
+		log.info("machine.idle_exit", { idleExitMs: limitMs });
 		idle.abort();
 	}
 	function idleCheckWaitsForPull() {

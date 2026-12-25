@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -38,6 +38,7 @@ const Installation = z.object({
 	options: ResidentOptions,
 });
 export type Installation = z.infer<typeof Installation>;
+export type AppLauncher = Extract<Installation["launcher"], { kind: "app" }>;
 
 export function residentDir(): string {
 	return join(homedir(), ".pupa", "resident");
@@ -54,14 +55,24 @@ export function residentFiles(server: string) {
 	};
 }
 
-export function readInstallation(server: string): Installation | undefined {
+function readRecord(path: string): Installation | undefined {
 	try {
-		return Installation.safeParse(
-			JSON.parse(readFileSync(residentFiles(server).record, "utf8")),
-		).data;
+		return Installation.safeParse(JSON.parse(readFileSync(path, "utf8"))).data;
 	} catch {
 		return undefined;
 	}
+}
+
+export function readInstallation(server: string): Installation | undefined {
+	return readRecord(residentFiles(server).record);
+}
+
+export function readInstallations(): Installation[] {
+	const dir = residentDir();
+	if (!existsSync(dir)) return [];
+	return readdirSync(dir)
+		.filter((name) => name.endsWith(".json"))
+		.flatMap((name) => readRecord(join(dir, name)) ?? []);
 }
 
 export function writeInstallation(installation: Installation) {

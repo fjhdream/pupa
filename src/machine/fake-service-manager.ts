@@ -1,14 +1,16 @@
 // Stands in for launchctl, systemctl and loginctl in tests, so that no test
 // installs anything on the computer it runs on. It starts the real program from
-// the real definition, in the bare environment a service manager gives it, and
-// it refuses a call it does not know.
+// the real definition, in the bare environment a service manager gives it,
+// starts it again after a failure, and refuses a call it does not know.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
 	appendFileSync,
 	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -19,9 +21,10 @@ import { fileURLToPath } from "node:url";
 
 interface Service {
 	domain: string;
-	pid: number;
 	definition: string;
-	removed: boolean;
+	// Runs the program until it ends well or is stopped.
+	supervisor: number;
+	program: number;
 }
 
 interface Definition {
@@ -53,10 +56,12 @@ export function createFakeServiceManager(home: string) {
 			.map((name) => JSON.parse(readFileSync(join(state, name), "utf8")));
 	}
 	async function stop() {
-		for (const { pid } of services()) {
-			if (alive(pid)) process.kill(pid, "SIGKILL");
-			while (alive(pid)) {
-				await sleep(10);
+		for (const { supervisor, program } of services()) {
+			for (const pid of [supervisor, program]) {
+				if (alive(pid)) process.kill(pid, "SIGKILL");
+				while (alive(pid)) {
+					await sleep(10);
+				}
 			}
 		}
 	}
@@ -68,7 +73,12 @@ export function createFakeServiceManager(home: string) {
 			await stop();
 			for (const { domain, definition } of services()) {
 				const extension = domain === "systemd" ? "" : ".plist";
-				launch(state, basename(definition, extension), domain, definition);
+				await launch(
+					state,
+					basename(definition, extension),
+					domain,
+					definition,
+				);
 			}
 		},
 		/** Fails every call from now on, as in a container. */
@@ -78,7 +88,7 @@ export function createFakeServiceManager(home: string) {
 		/** The process of every program that runs now. */
 		running: () =>
 			services()
-				.map(({ pid }) => pid)
+				.map(({ program }) => program)
 				.filter(alive),
 		/** The calls no real service manager would have understood. */
 		unexpected(): string {
@@ -166,11 +176,46 @@ function systemdDefinition(path: string): Definition {
 	};
 }
 
-function save(state: string, name: string, service: Service) {
-	writeFileSync(join(state, `${name}.json`), JSON.stringify(service));
+function serviceFile(state: string, name: string): string {
+	return join(state, `${name}.json`);
 }
 
-function launch(
+function find(state: string, name: string): Service | undefined {
+	const path = serviceFile(state, name);
+	if (!existsSync(path)) return undefined;
+	return JSON.parse(readFileSync(path, "utf8"));
+}
+
+// While this file is there the supervisor does not start the program again.
+function stopFile(state: string, name: string): string {
+	return join(state, `${name}.stop`);
+}
+
+async function launch(
+	state: string,
+	name: string,
+	domain: string,
+	definition: string,
+) {
+	const supervisor = spawn(
+		process.execPath,
+		[
+			fileURLToPath(import.meta.url),
+			state,
+			"supervise",
+			name,
+			domain,
+			definition,
+		],
+		{ detached: true, stdio: "ignore" },
+	);
+	supervisor.unref();
+	while (find(state, name)?.supervisor !== supervisor.pid) {
+		await sleep(10);
+	}
+}
+
+async function supervise(
 	state: string,
 	name: string,
 	domain: string,
@@ -180,26 +225,47 @@ function launch(
 		domain === "systemd"
 			? systemdDefinition(definition)
 			: launchdDefinition(definition);
-	const child = spawn(command[0] ?? "", command.slice(1), {
-		cwd: "/",
-		detached: true,
-		stdio: "ignore",
-		env: {
-			HOME: dirname(state),
-			USER: username,
-			SHELL: join(state, "login-shell"),
-			TMPDIR: tmpdir(),
-			PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-			...environment,
-		},
-	});
-	child.unref();
-	save(state, name, {
-		domain,
-		pid: child.pid ?? 0,
-		definition,
-		removed: false,
-	});
+	const path = serviceFile(state, name);
+	let code: number | null;
+	do {
+		const program = spawn(command[0] ?? "", command.slice(1), {
+			cwd: "/",
+			detached: true,
+			stdio: "ignore",
+			env: {
+				HOME: dirname(state),
+				USER: username,
+				SHELL: join(state, "login-shell"),
+				TMPDIR: tmpdir(),
+				PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+				...environment,
+			},
+		});
+		const service: Service = {
+			domain,
+			definition,
+			supervisor: process.pid,
+			program: program.pid ?? 0,
+		};
+		writeFileSync(`${path}.new`, JSON.stringify(service));
+		renameSync(`${path}.new`, path);
+		[code] = await once(program, "exit");
+		await sleep(100);
+	} while (code !== 0 && !existsSync(stopFile(state, name)));
+	if (existsSync(stopFile(state, name))) {
+		rmSync(path);
+		rmSync(stopFile(state, name));
+	}
+}
+
+// Returns at once, as launchctl bootout does.
+function stopProgram(state: string, name: string, service: Service) {
+	if (!alive(service.supervisor)) {
+		rmSync(serviceFile(state, name));
+		return;
+	}
+	writeFileSync(stopFile(state, name), "");
+	if (alive(service.program)) process.kill(service.program, "SIGTERM");
 }
 
 async function serve(state: string, command: string, args: string[]) {
@@ -209,16 +275,7 @@ async function serve(state: string, command: string, args: string[]) {
 		process.stderr.write(`${message}\n`);
 		process.exit(code);
 	}
-	function pathOf(name: string): string {
-		return join(state, `${name}.json`);
-	}
-	function find(name: string): Service | undefined {
-		if (!existsSync(pathOf(name))) return undefined;
-		const service: Service = JSON.parse(readFileSync(pathOf(name), "utf8"));
-		if (!service.removed || alive(service.pid)) return service;
-		rmSync(pathOf(name));
-		return undefined;
-	}
+
 	if (existsSync(join(state, "broken"))) fail(1, "Failed to connect to bus");
 
 	const [verb = "", target = "", definition = ""] = args;
@@ -228,10 +285,20 @@ async function serve(state: string, command: string, args: string[]) {
 		if (verb === "print" && domains.includes(target)) return;
 		if (verb === "bootstrap" && domains.includes(target)) {
 			const label = basename(definition, ".plist");
-			if (find(label)) fail(5, "Bootstrap failed: 5: Input/output error");
+			if (find(state, label)) {
+				fail(5, "Bootstrap failed: 5: Input/output error");
+			}
 			return launch(state, label, target, definition);
 		}
-		const service = find(name);
+		if (verb === "kill" && target === "SIGHUP") {
+			const service = find(state, basename(definition));
+			if (service === undefined || !alive(service.program)) {
+				return fail(3, "No process to signal.");
+			}
+			process.kill(service.program, "SIGHUP");
+			return;
+		}
+		const service = find(state, name);
 		if (
 			["print", "bootout", "kickstart"].includes(verb) &&
 			domains.includes(target.slice(0, -name.length - 1))
@@ -239,12 +306,9 @@ async function serve(state: string, command: string, args: string[]) {
 			if (service === undefined || target !== `${service.domain}/${name}`) {
 				return fail(113, "Could not find service");
 			}
-			if (verb === "bootout") {
-				save(state, name, { ...service, removed: true });
-				if (alive(service.pid)) process.kill(service.pid, "SIGTERM");
-			}
-			if (verb === "kickstart" && !alive(service.pid)) {
-				launch(state, name, service.domain, service.definition);
+			if (verb === "bootout") stopProgram(state, name, service);
+			if (verb === "kickstart" && !alive(service.supervisor)) {
+				await launch(state, name, service.domain, service.definition);
 			}
 			return;
 		}
@@ -256,19 +320,20 @@ async function serve(state: string, command: string, args: string[]) {
 		const config = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
 		const unitFile = join(config, "systemd", "user", unit);
 		if (!existsSync(unitFile)) fail(5, `Unit ${unit} not loaded.`);
-		const service = find(unit);
-		const running = service !== undefined && alive(service.pid);
+		const service = find(state, unit);
 		if (call === `systemctl --user enable --now ${unit}`) {
-			if (!running) launch(state, unit, "systemd", unitFile);
+			if (service === undefined || !alive(service.supervisor)) {
+				await launch(state, unit, "systemd", unitFile);
+			}
 			return;
 		}
 		if (
 			call === `systemctl --user stop ${unit}` ||
 			call === `systemctl --user disable --now ${unit}`
 		) {
-			if (!running) return;
-			process.kill(service.pid, "SIGTERM");
-			while (alive(service.pid)) {
+			if (service === undefined) return;
+			stopProgram(state, unit, service);
+			while (find(state, unit) !== undefined) {
 				await sleep(10);
 			}
 			return;
@@ -289,5 +354,10 @@ async function serve(state: string, command: string, args: string[]) {
 
 if (import.meta.main) {
 	const [state = "", command = "", ...args] = process.argv.slice(2);
-	await serve(state, command, args);
+	if (command === "supervise") {
+		const [name = "", domain = "", definition = ""] = args;
+		await supervise(state, name, domain, definition);
+	} else {
+		await serve(state, command, args);
+	}
 }

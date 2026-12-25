@@ -95,6 +95,31 @@ test("a program with an idle limit stays while its run is going and exits after 
 	await settledWithin(running, 10_000, "the idle program exits");
 });
 
+test("a program that is to stop when idle stays online until then and finishes its run", async (t) => {
+	const { ana, delivery, connect, twoMorePulls } = await wakeForMention(t);
+	const gate = Promise.withResolvers<void>();
+	const stopWhenIdle = new AbortController();
+	let started = false;
+	const { running } = connect(
+		async () => {
+			started = true;
+			await gate.promise;
+			return { reply: "做完了。" };
+		},
+		{ stopWhenIdle: stopWhenIdle.signal },
+	);
+	const program = watch(running);
+	await eventually(async () => started, "the program started the run");
+	stopWhenIdle.abort();
+	await twoMorePulls();
+	assert.equal(program.exited, false);
+
+	gate.resolve();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	await settledWithin(running, 10_000, "the idle program stops");
+});
+
 test("a program with an idle limit stays until the server has taken its result", async (t) => {
 	let holdResults = true;
 	let refusedResults = 0;

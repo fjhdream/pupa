@@ -91,7 +91,7 @@ export function launchdDefinition(installation: Installation): string {
 	].join("\n");
 }
 
-function launchdDefinitionPath(server: string): string {
+export function launchdDefinitionPath(server: string): string {
 	const name = `${serviceName(server)}.plist`;
 	return join(homedir(), "Library", "LaunchAgents", name);
 }
@@ -130,7 +130,10 @@ async function stopLaunchd(server: string) {
 	}
 }
 
-export const launchd: ServiceManager = {
+export const launchd: ServiceManager & {
+	/** False when the program does not run. */
+	restartWhenIdle(server: string): Promise<boolean>;
+} = {
 	async usable() {
 		const [, user] = launchdDomains();
 		return (await run("launchctl", ["print", user])).ok;
@@ -147,6 +150,13 @@ export const launchd: ServiceManager = {
 		const domain = (await run("launchctl", ["print", gui])).ok ? gui : user;
 		await mustRun("launchctl", ["bootstrap", domain, path]);
 		return { outlivesLogin: true };
+	},
+	async restartWhenIdle(server) {
+		const [loaded] = await loadedServices(server);
+		return (
+			loaded !== undefined &&
+			(await run("launchctl", ["kill", "SIGHUP", loaded])).ok
+		);
 	},
 	stop: stopLaunchd,
 	async remove(server) {

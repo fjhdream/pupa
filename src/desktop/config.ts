@@ -2,6 +2,8 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { residentDir } from "../machine/resident.ts";
+import { savedTokenDir } from "../machine/saved-token.ts";
 import {
 	AllowedDomain,
 	type Isolation,
@@ -77,9 +79,12 @@ export const loadDesktopConfig = (
 		server: readServerAddress(userData),
 		webDir: resolve(bundledWeb),
 		isolation: {
-			denyRead: parsed.PUPA_DATA_DIR
-				? [userData, resolve(parsed.PUPA_DATA_DIR)]
-				: [userData],
+			denyRead: [
+				userData,
+				savedTokenDir(),
+				residentDir(),
+				...(parsed.PUPA_DATA_DIR ? [resolve(parsed.PUPA_DATA_DIR)] : []),
+			],
 			allowRead: parsed.PUPA_AGENT_ALLOW_READ,
 			allowDomains: parsed.PUPA_AGENT_ALLOW_DOMAINS,
 			allowEnv: parsed.PUPA_AGENT_ALLOW_ENV,

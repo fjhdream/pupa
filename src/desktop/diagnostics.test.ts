@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -8,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
 	type DiagnosticFault,
@@ -213,6 +214,35 @@ test("D2 Option C omits logTail on routine captures and attaches redacted logTai
 		const afterExpiry = diag.getDesktopSnapshot();
 		assert.equal(afterExpiry.logTailIncluded, false);
 		assert.equal("logTail" in afterExpiry, false);
+	});
+});
+
+test("the log tail follows the app and its background program by time, and is redacted", async () => {
+	await withTempDir((dir) => {
+		const machineLogPath = join(dir, "resident.log");
+		const logPath = join(dir, "logs", "pupa.log");
+		mkdirSync(dirname(logPath));
+		function writeLog(path: string, event: string, offsetMs: number) {
+			const lines = Array.from({ length: 30 }, (_, index) =>
+				JSON.stringify({
+					at: new Date(index * 1_000 + offsetMs).toISOString(),
+					event: `${event}_${index}`,
+					token: "pmt_secretvalue12345678",
+				}),
+			);
+			writeFileSync(path, `${lines.join("\n")}\n`);
+		}
+		writeLog(logPath, "app", 0);
+		writeLog(machineLogPath, "machine", 500);
+		const diag = createDesktopDiagnostics({ userData: dir, logTailLines: 4 });
+		diag.setMachineLogPath(machineLogPath);
+		const { logTail } = diag.getDesktopSnapshot(undefined, true);
+		assert.ok(Array.isArray(logTail));
+		assert.deepEqual(
+			logTail.map((line) => JSON.parse(line).event),
+			["app_28", "machine_28", "app_29", "machine_29"],
+		);
+		assert.deepEqual(findLeakedSecrets(logTail.join("\n")), []);
 	});
 });
 

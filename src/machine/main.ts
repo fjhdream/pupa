@@ -416,6 +416,11 @@ const stop = (signal: NodeJS.Signals) => {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 
+// The app asks for this when it opens. The programs on this computer are looked
+// up once per start, so this is how a new or signed-in one is noticed.
+const restarting = new AbortController();
+if (values.service) process.on("SIGHUP", () => restarting.abort());
+
 const diagnostics = createMachineDiagnostics({
 	mountCount: parsedMounts.mounts.length,
 	workspaceRoots: [
@@ -454,12 +459,13 @@ try {
 		log,
 		diagnostics,
 		signal: stopping.signal,
+		stopWhenIdle: restarting.signal,
 		onConnected: values.service ? noteConnected : keepToken,
 		...(settings.data.exitWhenIdleSeconds === undefined
 			? {}
 			: { idleExitMs: settings.data.exitWhenIdleSeconds * 1_000 }),
 	});
-	process.exit(0);
+	process.exit(restarting.signal.aborted ? 1 : 0);
 } catch (error) {
 	if (error instanceof MachineTokenRejectedError) saved.forget(machineToken);
 	log.error("machine.stopped", { error });

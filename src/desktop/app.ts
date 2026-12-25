@@ -13,6 +13,7 @@ import {
 } from "electron";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
 import { machineNameOfThisComputer } from "../machine/computer-names.ts";
+import { type AppLauncher, residentFiles } from "../machine/resident.ts";
 import type { Logger } from "../runtime/log.ts";
 import { createRotatingFileLogger } from "../runtime/rotating-log.ts";
 import type { Runners } from "../runtime/runner.ts";
@@ -43,6 +44,11 @@ import {
 	followRemoteSignIn,
 	serverSession,
 } from "./remote-machine.ts";
+import {
+	leaveServer,
+	linkResidentMachine,
+	thisAppLauncher,
+} from "./resident-machine.ts";
 import { type ServerOrigin, unencryptedWarning } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
 import {
@@ -300,6 +306,7 @@ export type DesktopOptions = {
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	show: boolean;
 	update?: DesktopUpdateOptions | false;
+	resident?: AppLauncher;
 };
 
 const showWindowMessageBox = (options: Electron.MessageBoxOptions) => {
@@ -329,7 +336,16 @@ const reportDesktopFailure = (
 	});
 
 const startDesktop = async (
-	{ runners, probe, show, update }: DesktopOptions,
+	{
+		runners,
+		probe,
+		show,
+		update,
+		resident = thisAppLauncher({
+			isPackaged: app.isPackaged,
+			version: app.getVersion(),
+		}),
+	}: DesktopOptions,
 	startupPerf: StartupPerf,
 	desktopDiag: DesktopDiagnostics,
 ) => {
@@ -516,11 +532,13 @@ const startDesktop = async (
 		if (previous || !desktopConfig.server.ok) {
 			saveServerAddress(userData, origin);
 		}
-		await previous?.stop();
+		await previous?.stopAndLeave();
+		desktopDiag.setMachineLogPath(residentFiles(origin).log);
 		const machine = followRemoteSignIn({
 			log,
 			...serverSession(jar, origin),
 			onChange: () => refreshMenu(),
+			leave: () => leaveServer(origin, log),
 			start: async (cookie, signal, confirmRevoked) => {
 				const { linkLocalMachine } = await import("../machine/link.ts");
 				return connectRemoteMachine({
@@ -536,7 +554,10 @@ const startDesktop = async (
 					log,
 					signal,
 					confirmRevoked,
-					connect: linkLocalMachine({ runners: agents, probe }),
+					connect: linkResidentMachine(
+						resident,
+						linkLocalMachine({ runners: agents, probe }),
+					),
 				});
 			},
 		});

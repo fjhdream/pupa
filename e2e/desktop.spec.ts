@@ -30,7 +30,7 @@ import {
 	contractHeader,
 	versionHeaders,
 } from "../packages/contract/src/version.ts";
-import { paths } from "../packages/contract/src/web-api.ts";
+import { MachineList, paths } from "../packages/contract/src/web-api.ts";
 import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 import {
 	changeServerMenuId,
@@ -44,6 +44,7 @@ import {
 	releaseManifestName,
 } from "../src/desktop/release.ts";
 import { sessionPartition } from "../src/desktop/session-partition.ts";
+import { createFakeServiceManager } from "../src/machine/fake-service-manager.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { startServer } from "../src/server/start.ts";
 import {
@@ -105,6 +106,7 @@ const launchEnv = () => {
 const launch = async (
 	profile: Profile,
 	databaseUrl?: string,
+	env: Record<string, string> = {},
 ): Promise<Launched> => {
 	const app = await _electron.launch({
 		args: launchArgs(profile),
@@ -112,6 +114,7 @@ const launch = async (
 		env: {
 			...launchEnv(),
 			...(databaseUrl === undefined ? {} : { DATABASE_URL: databaseUrl }),
+			...env,
 		},
 	});
 	return { app, child: app.process() };
@@ -1009,6 +1012,59 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 		if (started !== undefined) await close(started);
 		await server.close();
 		await removeProfile(profile);
+	}
+});
+
+test("this computer stays connected after quitting, is not added again on reopening, and leaves on sign-out", async () => {
+	const { server, cookie } = await startTestService("pupa-desktop-e2e-stay-");
+	const profile = createProfile("pupa-desktop-e2e-stay-");
+	writeServerChoice(profile, new URL(server.url).origin);
+	const home = mkdtempSync(join(realpathSync(tmpdir()), "pupa-e2e-stay-"));
+	const services = createFakeServiceManager(home);
+	async function machines() {
+		const response = await fetch(new URL(paths.machines, server.url), {
+			headers: { ...versionHeaders("web"), cookie },
+		});
+		return MachineList.parse(await response.json()).machines.map(
+			({ name, online }) => ({ name, online }),
+		);
+	}
+	const connected = [{ name: computerName, online: true }];
+	function open() {
+		return launch(profile, undefined, { PUPA_E2E_RESIDENT_HOME: home });
+	}
+	let started: Launched | undefined;
+	try {
+		started = await open();
+		await signInAsAdmin(await pageAt(started.app, new URL(server.url).origin));
+		await expect.poll(machines, { timeout: 20_000 }).toEqual(connected);
+		await quit(started);
+		expect(services.running()).toHaveLength(1);
+		expect(await machines()).toEqual(connected);
+
+		const [before] = services.running();
+		started = await open();
+		const page = await pageAt(started.app, new URL(server.url).origin);
+		await expect(page.getByRole("region", { name: "当前账号" })).toBeVisible();
+		await expect
+			.poll(() => services.running()[0], { timeout: 20_000 })
+			.not.toBe(before);
+		await expect.poll(machines, { timeout: 20_000 }).toEqual(connected);
+
+		await openAccountMenu(page);
+		await accountMenu(page).getByRole("button", { name: "退出登录" }).click();
+		await expect(signInForm(page)).toBeVisible();
+		await expect.poll(services.running, { timeout: 20_000 }).toEqual([]);
+		await expect
+			.poll(machines, { timeout: 20_000 })
+			.toEqual([{ name: computerName, online: false }]);
+		expect(services.unexpected()).toBe("");
+	} finally {
+		if (started !== undefined) await close(started);
+		await services.stop();
+		await server.close();
+		await removeProfile(profile);
+		await rm(home, { recursive: true, force: true });
 	}
 });
 
