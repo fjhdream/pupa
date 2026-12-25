@@ -31,16 +31,19 @@ function subscribe(listener: () => void) {
 export function locale() {
 	return current;
 }
-export function t(zh: string, en: string) {
-	return current === "zh-CN" ? zh : en;
-}
-
 let labels: Array<[string, string]> = [];
-t.label = (index: number) => {
-	const pair = labels[index];
+export function t(zh: string, en: string): string;
+export function t(zh: string | number, ...values: string[]) {
+	if (typeof zh === "string") return current === "zh-CN" ? zh : values[0];
+	const pair = labels[zh];
 	if (!pair) throw new Error("Missing interface copy");
-	return t(...pair);
-};
+	const text = current === "zh-CN" ? pair[0] : pair[1];
+	if (!values.length) return text;
+	return text.replace(
+		/\{(\d+)\}/g,
+		(token, slot: string) => values[Number(slot)] ?? token,
+	);
+}
 
 export async function loadCopy() {
 	const link = document.querySelector<HTMLLinkElement>("#interface-copy");

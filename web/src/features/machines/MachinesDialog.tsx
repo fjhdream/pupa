@@ -439,52 +439,51 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 		}
 	}
 	return (
-		<>
-			<Dialog
-				title={t("我的机器", "My machines")}
-				busy={pending}
-				onClose={onClose}
-				onCancel={(event) => {
-					event.preventDefault();
-					requestLeave("close");
-				}}
-			>
-				<div className="form" ref={form}>
-					<MachinesStatus state={machines} />
-					<MachineList
-						state={machines}
-						onRevoked={(id) => {
-							if (created?.machine.id === id) setCreated(null);
+		<Dialog
+			title={t("我的机器", "My machines")}
+			busy={pending}
+			onClose={onClose}
+			onCancel={(event) => {
+				if (event.target !== event.currentTarget) return;
+				event.preventDefault();
+				requestLeave("close");
+			}}
+		>
+			<div className="form" ref={form}>
+				<MachinesStatus state={machines} />
+				<MachineList
+					state={machines}
+					onRevoked={(id) => {
+						if (created?.machine.id === id) setCreated(null);
+						void refresh();
+					}}
+				/>
+				{created === null ? (
+					<AddMachineForm
+						pending={pending}
+						setPending={setPending}
+						onCreated={(next) => {
+							setCreated(next);
 							void refresh();
 						}}
 					/>
-					{created === null ? (
-						<AddMachineForm
-							pending={pending}
-							setPending={setPending}
-							onCreated={(next) => {
-								setCreated(next);
-								void refresh();
-							}}
-						/>
-					) : (
-						<NewMachine
-							created={created}
-							onDone={() => requestLeave("another")}
-						/>
-					)}
-					<div className="dialog-actions">
-						<button
-							type="button"
-							className="button"
-							disabled={pending}
-							onClick={() => requestLeave("close")}
-						>
-							{t("完成", "Done")}
-						</button>
-					</div>
+				) : (
+					<NewMachine
+						created={created}
+						onDone={() => requestLeave("another")}
+					/>
+				)}
+				<div className="dialog-actions">
+					<button
+						type="button"
+						className="button"
+						disabled={pending}
+						onClick={() => requestLeave("close")}
+					>
+						{t("完成", "Done")}
+					</button>
 				</div>
-			</Dialog>
+			</div>
 			{leaving && (
 				<Dialog
 					title={t("已保存令牌？", "Saved your token?")}
@@ -521,6 +520,6 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 					</div>
 				</Dialog>
 			)}
-		</>
+		</Dialog>
 	);
 };

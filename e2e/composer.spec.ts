@@ -132,7 +132,9 @@ test("a send whose answer was lost is stored once when sent again", async ({
 	await expect(retry).toHaveText("原样重试");
 	await composer(page).fill("修改后的消息");
 	await expect(page.getByRole("alert")).toContainText("将作为新消息发送");
-	await expect(page.getByRole("button", { name: "发送新消息" })).toBeEnabled();
+	await composer(page).press("Enter");
+	await expect(page.getByRole("button", { name: "发送新消息" })).toBeFocused();
+	expect(sentIds).toHaveLength(1);
 	await composer(page).fill(text);
 	await retry.click();
 	await expect(composer(page)).toHaveValue("");

@@ -6,7 +6,7 @@ import type {
 	MemberId,
 	RunId,
 } from "@pupa/contract/ids.ts";
-import { followUpRun, type Run } from "@pupa/contract/room.ts";
+import type { Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
 import { agentHostOf } from "../../agent-hosts.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
@@ -409,7 +409,7 @@ const RunRow = memo(
 							run={run}
 						/>
 					)}
-					{over && retryKey !== null && recoverable(run) !== null && (
+					{over && retryKey !== null && (
 						<RecoveryActions
 							key={retryKey}
 							deliveryId={deliveryId}
@@ -651,11 +651,16 @@ export const RunGroup = memo(
 					<div id={rowsId}>
 						{runs.flatMap((row) => {
 							const { holding, open, answered, owed } = asksOf(row);
+							// The recovery card already offers the same action for a single task.
+							const retryKey =
+								!row.singleRecovery && recoverable(row.run)
+									? retryAttempt(plain, row.run)
+									: null;
 							return [
 								!holding &&
 									(expanded ||
 										row.run.status.kind !== "finished" ||
-										(recoverable(row.run) && !followUpRun(plain, row.run))) && (
+										retryKey !== null) && (
 										<RunRow
 											showDetails={expanded}
 											multiple={runs.length > 1}
@@ -669,7 +674,7 @@ export const RunGroup = memo(
 											nestOutcome={!outside}
 											owns={ownsOf(row.run, memberById, ownsMachine)}
 											blockedHint={blocked.get(row.run.agentId)?.hint ?? null}
-											retryKey={retryAttempt(plain, row.run)}
+											retryKey={retryKey}
 										/>
 									),
 								...open.map((command) => (

@@ -110,7 +110,7 @@ const draftDetails = z.object({
 			]),
 		)
 		.max(attachmentLimits.maxCount),
-	overrides: z.array(z.tuple([MemberId, Thinking])),
+	overrides: z.array(z.object({ memberId: MemberId, thinking: Thinking })),
 	pending: pendingPost.optional(),
 	rejection: z
 		.object({ imageId: ImageId, status: z.literal([404, 409]) })
@@ -241,8 +241,8 @@ export function draftStatus({
 		return (
 			problem ??
 			t(
-				"上次发送结果未确认，修改后将作为新消息发送。",
-				"Your last send is unconfirmed. Edits will be sent as a new message.",
+				"上次可能已发送，确认后修改内容将作为新消息发送。",
+				"Your last message may have been sent. Confirm to send your edits as a new message.",
 			)
 		);
 	}

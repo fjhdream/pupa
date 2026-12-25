@@ -156,10 +156,10 @@ test("draft metadata is scoped, validated and cleared including pending retry ID
 	const details: DraftDetails = {
 		files: [{ image, reused: true }],
 		overrides: [
-			[
-				newId.member(),
-				{ runner: "claude-code", effort: "high", ultracode: false },
-			],
+			{
+				memberId: newId.member(),
+				thinking: { runner: "claude-code", effort: "high", ultracode: false },
+			},
 		],
 		pending: {
 			clientMessageId: newId.clientMessage(),

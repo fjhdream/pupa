@@ -125,6 +125,7 @@ export function Composer({
 	const menuId = useId();
 	const field = useRef<HTMLTextAreaElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
+	const submitButton = useRef<HTMLButtonElement>(null);
 	const pendingCaret = useRef<number | null>(null);
 	const dragDepth = useRef(0);
 	const [text, setText] = useState(() =>
@@ -168,7 +169,10 @@ export function Composer({
 		useState<AttachmentError | null>(null);
 	const [dragging, setDragging] = useState(false);
 	const [overrides, setOverrides] = useState<ReadonlyMap<MemberId, Thinking>>(
-		() => new Map(saved.overrides),
+		() =>
+			new Map(
+				saved.overrides.map(({ memberId, thinking }) => [memberId, thinking]),
+			),
 	);
 
 	const replace = (next: DraftImage[]) => {
@@ -250,7 +254,10 @@ export function Composer({
 					? { image: item.image, reused: item.reused }
 					: { name: item.name, mediaType: item.mediaType, bytes: item.bytes },
 			),
-			overrides: [...overrides],
+			overrides: Array.from(overrides, ([memberId, thinking]) => ({
+				memberId,
+				thinking,
+			})),
 			pending: post,
 			rejection,
 		}),
@@ -647,6 +654,11 @@ export function Composer({
 		}
 		if (event.key === "Enter") {
 			event.preventDefault();
+			// A missing receipt can still arrive. Require an explicit new send after edits.
+			if (uncertain && !unchanged) {
+				submitButton.current?.focus();
+				return;
+			}
 			void send();
 		}
 	};
@@ -798,6 +810,7 @@ export function Composer({
 						</button>
 						<button
 							type="submit"
+							ref={submitButton}
 							className={uncertain || slow ? "send send-text" : "send"}
 							aria-label={sendLabel}
 							title={`${sendLabel} (Enter)`}

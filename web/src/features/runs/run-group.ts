@@ -70,6 +70,7 @@ export function failedStepCount(count: number) {
 export type MessageItem = Extract<TimelineItem, { kind: "message" }>;
 
 export type GroupedRun = {
+	singleRecovery?: boolean;
 	run: Run;
 	reply: MessageItem | null;
 };
@@ -412,8 +413,16 @@ export const feedEntries = (
 ): FeedEntry[] => {
 	const runsByTrigger = new Map<MessageId, Run[]>();
 	const messages = new Map<MessageId, MessageItem>();
+	const singleRecoveries = new Set<RunId>();
 	for (const item of items) {
 		if (item.kind === "message") messages.set(item.message.id, item);
+		if (
+			item.kind === "recovery" &&
+			item.runIds.length === 1 &&
+			item.runIds[0]
+		) {
+			singleRecoveries.add(item.runIds[0]);
+		}
 		if (item.kind !== "run") continue;
 		const run = runs.get(item.runId);
 		if (run === undefined) continue;
@@ -437,6 +446,7 @@ export const feedEntries = (
 		(runsByTrigger.get(messageId) ?? []).map((run) => ({
 			run,
 			reply: replyByRun.get(run.id) ?? null,
+			singleRecovery: singleRecoveries.has(run.id),
 		}));
 
 	const entries: FeedEntry[] = [];

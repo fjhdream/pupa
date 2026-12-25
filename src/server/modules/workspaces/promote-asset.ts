@@ -138,9 +138,20 @@ export const promoteImageToArtifact = async ({
 	const trimmedSummary = summary?.trim();
 	return room.transaction(async () => {
 		if (expectedLatestSourceId !== undefined) {
-			const latest = [...room.state().artifacts.values()].findLast(
-				(artifact) => artifact.sourceImageId === imageId,
-			);
+			const artifacts = [...room.state().artifacts.values()];
+			// Older publications have no source ID. Reuse an identical file without inventing one.
+			const latest =
+				artifacts.findLast((artifact) => artifact.sourceImageId === imageId) ??
+				artifacts.findLast(
+					(artifact) =>
+						artifact.sourceImageId === undefined &&
+						artifact.runId === null &&
+						artifact.workspaceId === null &&
+						artifact.name === cleanName &&
+						artifact.source.kind === "file" &&
+						artifact.source.mediaType === mediaType &&
+						artifact.source.sha256 === sha256,
+				);
 			if ((latest?.id ?? null) !== expectedLatestSourceId) {
 				return latest && RoomArtifact.parse(latest);
 			}
