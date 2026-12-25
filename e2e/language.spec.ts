@@ -85,6 +85,25 @@ test("system preference follows the browser and a blocked store keeps the in-pag
 	}
 });
 
+test("translated upload errors keep placeholder-like file names intact", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "文件名");
+	await page.goto(`/d/${delivery.id}`);
+	const name = "$&{0}.exe";
+	await page.locator(".composer input[type=file]").setInputFiles({
+		name,
+		mimeType: "application/octet-stream",
+		buffer: Buffer.from("test"),
+	});
+	await expect(page.getByRole("alert")).toContainText(name);
+	await switchTo(page, "en");
+	await expect(page.getByRole("alert")).toContainText(
+		`“${name}” is not supported`,
+	);
+});
+
 test("the compact agent dialog focuses the name once and keeps the handle being edited across languages", async ({
 	page,
 	request,

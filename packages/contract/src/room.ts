@@ -68,6 +68,8 @@ export type Run = {
 	triggerMessageId: MessageId;
 	queuedAt: string;
 	steps: readonly RunStep[];
+	// A restarted job can reuse tool call IDs from a previous attempt.
+	restartSteps?: readonly number[];
 	// One past the highest machine step batch stored from the job the server
 	// sent last. A machine numbers each copy of a job's batches from 0.
 	nextBatch: number;
@@ -128,7 +130,12 @@ export type DeliveryEditionRecord = EditionSnapshot & {
 
 export type DeliveryReviewState =
 	| { kind: "working" }
-	| { kind: "review"; sinceSeq: number; requestedBy?: MemberId }
+	| {
+			kind: "review";
+			sinceSeq: number;
+			requestedBy?: MemberId;
+			summary?: string;
+	  }
 	| { kind: "final"; editionId: EditionId };
 
 export interface MemberContributionCount {
@@ -407,6 +414,14 @@ export const reduceRoom = (
 										text: resumeNote(event.interruptedMs, event.reran),
 									},
 								],
+								...(event.reran
+									? {
+											restartSteps: [
+												...(run.restartSteps ?? []),
+												run.steps.length,
+											],
+										}
+									: {}),
 								nextBatch: event.reran ? 0 : run.nextBatch,
 								status: {
 									kind: "running",
@@ -708,6 +723,9 @@ export const reduceRoom = (
 								kind: "review",
 								sinceSeq: seq,
 								requestedBy: event.requestedBy,
+								...(event.summary === undefined
+									? {}
+									: { summary: event.summary }),
 							},
 			};
 		case "edition.finalized":

@@ -122,7 +122,6 @@ const maxModuleBytes = 160 * 1024;
 
 const longFiles: Record<string, number> = {
 	"src/server/modules/rooms/decisions.test.ts": 1654,
-	"src/server/modules/rooms/decisions.ts": 852,
 	"src/server/distributed-regressions.test.ts": 4865,
 	"src/server/distributed.test.ts": 872,
 	"src/server/modules/runs/durable-runs-formal-fixes.test.ts": 894,

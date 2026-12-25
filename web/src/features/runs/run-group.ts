@@ -70,6 +70,7 @@ export function failedStepCount(count: number) {
 export type MessageItem = Extract<TimelineItem, { kind: "message" }>;
 
 export type GroupedRun = {
+	singleRecovery?: boolean;
 	run: Run;
 	reply: MessageItem | null;
 };
@@ -100,6 +101,17 @@ export const runState = (status: RunStatus): RunState => {
 
 export const groupIsActive = (runs: readonly Run[]): boolean =>
 	runs.some((run) => run.status.kind !== "finished");
+
+export function retryAttempt(runs: readonly Run[], run: Run): RunId | null {
+	if (followUpRun(runs, run)) return null;
+	return (
+		runs.findLast(
+			(other) =>
+				other.agentId === run.agentId &&
+				other.triggerMessageId === run.triggerMessageId,
+		)?.id ?? run.id
+	);
+}
 
 export const groupExpanded = (
 	active: boolean,
@@ -164,10 +176,10 @@ export const groupAppearance = (
 
 // The title and accessible summary share counts without retaining paired views.
 const counts = new WeakMap<Run["steps"], { total: number; failed: number }>();
-const stepCounts = (steps: Run["steps"]) => {
+const stepCounts = ({ steps, restartSteps }: Run) => {
 	const cached = counts.get(steps);
 	if (cached) return cached;
-	const paired = pairSteps(steps, true);
+	const paired = pairSteps(steps, true, restartSteps);
 	const result = { total: paired.length, failed: failedToolCount(paired) };
 	counts.set(steps, result);
 	return result;
@@ -176,13 +188,13 @@ const stepCounts = (steps: Run["steps"]) => {
 const succeededStepCount = (runs: readonly Run[]): number =>
 	runs.reduce((total, run) => {
 		if (runState(run.status) !== "succeeded") return total;
-		return total + stepCounts(run.steps).total;
+		return total + stepCounts(run).total;
 	}, 0);
 
 const failedStepsIn = (runs: readonly Run[]): number =>
 	runs.reduce((total, run) => {
 		if (run.status.kind !== "finished") return total;
-		return total + stepCounts(run.steps).failed;
+		return total + stepCounts(run).failed;
 	}, 0);
 
 export const groupHasFailedSteps = (runs: readonly Run[]): boolean =>
@@ -209,6 +221,7 @@ export const groupSummary = (
 	}
 	let live = 0;
 	let queued = 0;
+	let waiting = 0;
 	let done = 0;
 	let failed = 0;
 	let cancelled = 0;
@@ -221,6 +234,8 @@ export const groupSummary = (
 				live += 1;
 				break;
 			case "waiting":
+				waiting += 1;
+				break;
 			case "queued":
 				queued += 1;
 				break;
@@ -252,8 +267,11 @@ export const groupSummary = (
 		bits.push(t(`共 ${runs.length} 次运行`, `${runs.length} runs`));
 	}
 	if (live > 0) bits.push(t(`${live} 个还在进行`, `${live} in progress`));
+	if (waiting > 0) {
+		bits.push(t(`${waiting} 个等待连接`, `${waiting} waiting for connection`));
+	}
 	if (queued > 0) bits.push(t(`${queued} 个排队中`, `${queued} queued`));
-	if (live === 0 && queued === 0 && done > 0) {
+	if (live === 0 && waiting === 0 && queued === 0 && done > 0) {
 		bits.push(
 			single
 				? t("已完成", "Completed")
@@ -276,7 +294,12 @@ export const stepsToShow = <T>(
 	state: RunState,
 	expanded: boolean,
 ): readonly T[] => {
-	if (state === "running" || state === "recovering" || state === "resumed") {
+	if (
+		state === "running" ||
+		state === "waiting" ||
+		state === "recovering" ||
+		state === "resumed"
+	) {
 		return expanded ? steps : steps.slice(-latestStepCount);
 	}
 	return expanded ? steps : [];
@@ -390,8 +413,16 @@ export const feedEntries = (
 ): FeedEntry[] => {
 	const runsByTrigger = new Map<MessageId, Run[]>();
 	const messages = new Map<MessageId, MessageItem>();
+	const singleRecoveries = new Set<RunId>();
 	for (const item of items) {
 		if (item.kind === "message") messages.set(item.message.id, item);
+		if (
+			item.kind === "recovery" &&
+			item.runIds.length === 1 &&
+			item.runIds[0]
+		) {
+			singleRecoveries.add(item.runIds[0]);
+		}
 		if (item.kind !== "run") continue;
 		const run = runs.get(item.runId);
 		if (run === undefined) continue;
@@ -415,6 +446,7 @@ export const feedEntries = (
 		(runsByTrigger.get(messageId) ?? []).map((run) => ({
 			run,
 			reply: replyByRun.get(run.id) ?? null,
+			singleRecovery: singleRecoveries.has(run.id),
 		}));
 
 	const entries: FeedEntry[] = [];

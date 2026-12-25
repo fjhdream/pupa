@@ -25,6 +25,7 @@ import {
 	UploadedArtifact,
 	UploadedImage,
 } from "../../../../packages/contract/src/web-api.ts";
+import { artifactNameHeader } from "../../../../packages/contract/src/workspaces.ts";
 import { runMachine } from "../../../machine/run-machine.ts";
 import type { AgentRunner, RunRequest } from "../../../runtime/runner.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
@@ -162,9 +163,39 @@ test("content-addressed dedup, zero-copy promote (3.A), and re-citation (1.A)", 
 	assert.equal(dl1.status, 200);
 	assert.deepEqual(Buffer.from(await dl1.arrayBuffer()), pdfBytes);
 
+	// A pre-upgrade publication has the same file metadata but no source image ID.
+	const legacy = await pupa.app.request(paths.uploadArtifact(delivery.id), {
+		method: "POST",
+		headers: {
+			cookie: ana.client.cookie ?? "",
+			[contractHeader]: contractVersion.web,
+			"content-type": "application/pdf",
+			[artifactNameHeader]: "spec-copy.pdf",
+		},
+		body: pdfBytes,
+	});
+	const existing = UploadedArtifact.parse(await json(legacy)).artifact;
+	assert.equal(existing.sourceImageId, undefined);
+	const match = await ana.client.post(
+		paths.promoteImage(delivery.id, img2.id),
+		{ expectedLatestSourceId: null },
+	);
+	assert.equal(
+		UploadedArtifact.parse(await json(match)).artifact.id,
+		existing.id,
+	);
+	const publish = await ana.client.post(
+		paths.promoteImage(delivery.id, img2.id),
+		{ expectedLatestSourceId: existing.id },
+	);
+	const next = UploadedArtifact.parse(await json(publish)).artifact;
+	assert.equal(next.sourceImageId, img2.id);
+	assert.equal(next.version, 2);
+
 	// Zero-copy promote (3.A): creates v1 and v2 pointing to assets/<deliveryId>/<sha>
 	const p1 = await ana.client.post(paths.promoteImage(delivery.id, img1.id), {
 		summary: "从讨论收录",
+		expectedLatestSourceId: null,
 	});
 	assert.equal(p1.status, 201);
 	const art1 = UploadedArtifact.parse(await json(p1)).artifact;

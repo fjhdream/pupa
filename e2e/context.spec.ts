@@ -727,3 +727,115 @@ test("a save held after the client check loses to a remote update", async ({
 	await expect(card.getByText("文案必须是中文。")).toHaveCount(0);
 	await expect(card.getByText("改掉第二条。")).toBeVisible();
 });
+
+test("Escape in chat and switching rooms preserve the list draft and its base", async ({
+	page,
+	request,
+}) => {
+	const one = await createDelivery(request, "保留约定");
+	const two = await createDelivery(request, "另一份约定");
+	await page.goto(`/d/${one.id}`);
+	const card = agreement(page);
+	await expandAgreement(card);
+	await card.getByRole("button", { name: "修改不能做" }).click();
+	await card.getByRole("textbox").fill("保留原稿");
+	await card.getByRole("button", { name: "再加一条" }).press("Enter");
+	await expect(card.getByRole("textbox").last()).toBeFocused();
+	await card.getByRole("button", { name: "删除不能做第 2 条" }).press("Enter");
+	await expect(card.getByRole("textbox")).toBeFocused();
+	const message = page.getByRole("textbox", { name: "消息" });
+	await message.fill("还有一处");
+	await message.press("Escape");
+	await expect(message).toBeFocused();
+	const resume = card.getByRole("button", { name: "继续编辑共享约定" });
+	await expect(resume).toBeVisible();
+	await page.locator(`a[href="/d/${two.id}"]`).click();
+	await expect(disclosure(card)).toBeVisible();
+	await expect(resume).toHaveCount(0);
+	await page.locator(`a[href="/d/${one.id}"]`).click();
+	await resume.click();
+	await expect(card.getByRole("textbox")).toHaveValue("保留原稿");
+});
+
+for (const revert of [false, true]) {
+	test(`agreement event before its save response (reverted: ${revert})`, async ({
+		page,
+		request,
+	}) => {
+		const { id } = await createDelivery(request, "本人先到的约定");
+		await page.goto(`/d/${id}`);
+		const card = agreement(page);
+		await expandAgreement(card);
+		await card.getByRole("button", { name: "修改眼前这一步" }).click();
+		await card.getByRole("textbox").fill("先核对初稿");
+		const gate = Promise.withResolvers<void>();
+		await page.route(`**${paths.context(id)}`, async (route) => {
+			const response = await route.fetch();
+			await gate.promise;
+			await route.fulfill({ response });
+		});
+		await card.getByRole("button", { name: "保存" }).click();
+		await expect(spokenFocus(card)).toHaveText("先核对初稿");
+		await expect(card.getByRole("alert")).toHaveCount(0);
+		await expect(card.getByRole("status")).toHaveText("正在保存…");
+		if (revert) {
+			const response = await request.post(paths.context(id), {
+				data: {
+					base: { focus: "先核对初稿" },
+					patches: [{ op: "set", field: "focus", value: "本人先到的约定" }],
+				},
+			});
+			expect(response.status()).toBe(204);
+			await expect(spokenFocus(card)).toHaveText("本人先到的约定");
+		}
+		gate.resolve();
+		if (revert) {
+			await expect(card.getByRole("alert")).toContainText("约定刚被更新了");
+			await expect(card.getByRole("textbox")).toHaveValue("先核对初稿");
+			await expect(
+				card.getByRole("button", { name: "对照最新内容" }),
+			).toBeEnabled();
+			return;
+		}
+		await expect(card.getByRole("textbox")).toHaveCount(0);
+		await expect(
+			card.getByRole("button", { name: "修改眼前这一步" }),
+		).toBeFocused();
+	});
+}
+
+test("the editor waits for context sync after the HTTP response", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "暂缓约定同步");
+	await page.addInitScript(`
+		window.EventSource = class extends EventSource {
+			constructor(...args) {
+				super(...args);
+				this.addEventListener("message", event => {
+					if (!window.pauseContext || JSON.parse(event.data).kind !== "context.patched") return;
+					event.stopImmediatePropagation();
+					window.resumeContext = () => {
+						window.pauseContext = false;
+						this.dispatchEvent(new MessageEvent("message",{data:event.data}));
+					};
+				});
+			}
+		};
+	`);
+	await page.goto(`/d/${id}`);
+	const card = agreement(page);
+	await expect(spokenFocus(card)).toHaveText("暂缓约定同步");
+	await expandAgreement(card);
+	await card.getByRole("button", { name: "修改不能做" }).click();
+	await card.getByRole("textbox").fill("保留版本记录");
+	await page.evaluate("window.pauseContext = true");
+	await card.getByRole("button", { name: "保存" }).click();
+	await expect(card.getByRole("button", { name: "等待同步…" })).toBeDisabled();
+	await expect(card.getByRole("textbox")).toHaveValue("保留版本记录");
+	await page.waitForFunction("typeof window.resumeContext === 'function'");
+	await page.evaluate("window.resumeContext()");
+	await expect(card.getByRole("textbox")).toHaveCount(0);
+	await expect(card).toContainText("保留版本记录");
+});

@@ -5,6 +5,7 @@ import type {
 	EditionId,
 	MachineId,
 	MemberId,
+	RunId,
 } from "@pupa/contract/ids.ts";
 import { imagesOf, type MessageImage } from "@pupa/contract/images.ts";
 import { awaitsOwner } from "@pupa/contract/owner-commands.ts";
@@ -52,12 +53,17 @@ import {
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
 import { useMessage } from "./message-pages.ts";
+import { ReconnectButton } from "./RunActions.tsx";
 import { RunGroup } from "./RunCard.tsx";
 import {
 	overscan,
 	type TimelineView,
 	timelineWindow,
 } from "./timeline-window.ts";
+
+type Jump =
+	| { kind: "message" | "activity"; key: string }
+	| { kind: "result"; key: string; runId: RunId };
 
 const bottomSlackPx = 32;
 
@@ -137,14 +143,10 @@ const RecoveryCard = ({
 		}
 		setRetrying(false);
 	};
-	const reconnect = async () => {
-		setError(null);
-		const result = await api.reconnectMachine(entry.machineId);
-		if (!result.ok) setError(result.error);
-	};
 	return (
 		<section
 			className="recovery-card"
+			tabIndex={-1}
 			aria-label={t("无法恢复", "Recovery failed")}
 		>
 			<p>
@@ -158,7 +160,7 @@ const RecoveryCard = ({
 					{source && (
 						<RecoveryRequest
 							source={source}
-							agent={memberById.get(run.agentId)?.displayName ?? "Agent"}
+							agent={memberDisplayName(memberById, run.agentId)}
 						/>
 					)}
 					{followUp && (
@@ -174,33 +176,27 @@ const RecoveryCard = ({
 					{!revoked && (
 						<div className="run-recovery">
 							{!sandbox && (
-								<button
-									type="button"
-									className="button button-small"
-									title={
-										owns
-											? undefined
-											: t(
-													"只有这台电脑的主人能重试连接。",
-													"Only the machine owner can reconnect.",
-												)
-									}
-									disabled={!owns}
-									onClick={() => void reconnect()}
-								>
-									{t("重连机器", "Reconnect machine")}
-								</button>
+								<ReconnectButton
+									machineId={entry.machineId}
+									owns={owns}
+									onError={setError}
+								/>
 							)}
 							<button
 								type="button"
 								className="button button-small"
 								title={sentence}
 								disabled={retrying || blockedHint !== undefined}
-								onClick={() => void retryAll()}
+								onClick={(event) => {
+									event.currentTarget
+										.closest<HTMLElement>(".recovery-card")
+										?.focus({ preventScroll: true });
+									void retryAll();
+								}}
 							>
 								{t(
-									`重新发起本组（${pending.length} 条）`,
-									`Retry group (${pending.length} ${pending.length === 1 ? "task" : "tasks"})`,
+									`${retrying ? "正在重新发起" : "重新发起"}本组（${pending.length} 条）`,
+									`${retrying ? "Retrying" : "Retry"} group (${pending.length} ${pending.length === 1 ? "task" : "tasks"})`,
 								)}
 							</button>
 						</div>
@@ -254,7 +250,6 @@ export const Timeline = ({
 	selectedEditionId,
 	onPreview,
 	onOpenEdition,
-	followSignal,
 	blocked,
 	onCiteAttachment,
 }: {
@@ -266,7 +261,6 @@ export const Timeline = ({
 	selectedEditionId?: EditionId | null;
 	onPreview: (artifact: RoomArtifactRecord) => void;
 	onOpenEdition?: (editionId: EditionId) => void;
-	followSignal: number;
 	blocked: BlockedAgents;
 	onCiteAttachment?: (image: MessageImage) => void;
 }) => {
@@ -331,14 +325,40 @@ export const Timeline = ({
 		() => (idleHeight === null ? feedEntries(state.items, state.runs) : []),
 		[state.items, state.runs, idleHeight],
 	);
-	const { rows, after } = timelineWindow(entries, view);
+	const [jump, setJump] = useState<Jump | null>(null);
+	const { rows, after } = timelineWindow(
+		entries,
+		jump ? { ...view, focused: jump.key } : view,
+	);
 
 	const stuck = useRef(true);
 	const followedTop = useRef(0);
-	const seenItems = useRef(0);
+	const previous = useRef(state);
 	const settled = useRef(false);
 	const lastRenderedSeq = useRef(0);
-	const [unseen, setUnseen] = useState(false);
+	const [activity, setActivity] = useState<Jump | null>(null);
+	const [results, setResults] = useState<Jump[]>([]);
+	// An agent reply can arrive one frame before it is folded into its run.
+	const unseen =
+		results[0] ??
+		(activity &&
+		entries.some(
+			(entry) => entry.kind !== "group" && String(entry.seq) === activity.key,
+		)
+			? activity
+			: null);
+	const resultVisible = (id: RunId) => {
+		const bounds = feed.current
+			?.querySelector(`[data-result="${CSS.escape(id)}"]`)
+			?.getBoundingClientRect();
+		const viewport = scroller.current?.getBoundingClientRect();
+		return (
+			bounds &&
+			viewport &&
+			bounds.bottom > viewport.top &&
+			bounds.top < viewport.bottom
+		);
+	};
 
 	const syncWindow = (scrolling: boolean) => {
 		const element = scroller.current;
@@ -350,7 +370,13 @@ export const Timeline = ({
 			if (stuck.current && element.scrollTop === followedTop.current) return;
 			stuck.current =
 				element.scrollHeight - element.scrollTop - height < bottomSlackPx;
-			if (stuck.current) setUnseen(false);
+			if (stuck.current) setActivity(null);
+			if (results.length) {
+				const remaining = results.filter(
+					(target) => target.kind !== "result" || !resultVisible(target.runId),
+				);
+				if (remaining.length !== results.length) setResults(remaining);
+			}
 		} else if (stuck.current) {
 			element.scrollTop = element.scrollHeight;
 			followedTop.current = element.scrollTop;
@@ -403,7 +429,7 @@ export const Timeline = ({
 
 	const jumpToBottom = () => {
 		stuck.current = true;
-		setUnseen(false);
+		setActivity(null);
 		syncWindow(false);
 	};
 
@@ -411,10 +437,60 @@ export const Timeline = ({
 		const l0 = perfNow();
 		const element = scroller.current;
 		if (element !== null) {
-			const grew = state.items.length > seenItems.current;
-			seenItems.current = state.items.length;
-			if (!stuck.current && grew) setUnseen(true);
-			syncWindow(false);
+			const prior = previous.current;
+			previous.current = state;
+			if (jump) {
+				const row = feed.current?.querySelector<HTMLElement>(
+					`[data-row="${CSS.escape(jump.key)}"]`,
+				);
+				const result =
+					jump.kind === "result"
+						? row?.querySelector<HTMLElement>(
+								`[data-result="${CSS.escape(jump.runId)}"]`,
+							)
+						: null;
+				const target = result ?? row ?? element;
+				target.focus({ preventScroll: true });
+				element.scrollTop +=
+					target.getBoundingClientRect().top -
+					element.getBoundingClientRect().top;
+				stuck.current = false;
+				setJump(null);
+				syncWindow(true);
+			} else {
+				syncWindow(false);
+			}
+			if (prior.lastSeq > 0 && state.lastSeq > prior.lastSeq) {
+				if (!stuck.current && state.items.length > prior.items.length) {
+					const item = entries.findLast(
+						(entry) => entry.kind !== "group" && entry.seq > prior.lastSeq,
+					);
+					if (item) {
+						setActivity({
+							kind: item.kind === "message" ? "message" : "activity",
+							key: String(item.seq),
+						});
+					}
+				}
+				if (prior.runs !== state.runs) {
+					for (const run of state.runs.values()) {
+						if (
+							run.status.kind !== "finished" ||
+							prior.runs.get(run.id)?.status.kind === "finished" ||
+							run.status.outcome.kind === "cancelled"
+						) {
+							continue;
+						}
+						const key = run.triggerMessageId;
+						if (!resultVisible(run.id)) {
+							setResults((pending) => [
+								...pending,
+								{ kind: "result", key, runId: run.id },
+							]);
+						}
+					}
+				}
+			}
 			recordPhase("timelineLayout", l0);
 		}
 		if (!settled.current && state.lastSeq > lastRenderedSeq.current) {
@@ -447,11 +523,6 @@ export const Timeline = ({
 		observer.observe(list);
 		return () => observer.disconnect();
 	}, []);
-
-	const follow = useEffectEvent(jumpToBottom);
-	useEffect(() => {
-		if (followSignal !== 0) follow();
-	}, [followSignal]);
 
 	const clockKey = runClockKey(state.runs);
 	const handleKey = memberHandleKey(state.members);
@@ -492,6 +563,8 @@ export const Timeline = ({
 						at={entry.at}
 						memberById={memberById}
 						continued={entry.continued}
+						artifacts={state.artifacts}
+						onPreview={onPreview}
 						deliveryId={delivery.id}
 						onCiteAttachment={onCiteAttachment}
 					/>
@@ -702,6 +775,7 @@ export const Timeline = ({
 							<div
 								key={key}
 								className="timeline-row"
+								tabIndex={-1}
 								data-row={key}
 								data-trigger-id={
 									entry.kind === "group" ? entry.messageId : undefined
@@ -720,9 +794,24 @@ export const Timeline = ({
 				</div>
 			</div>
 			{unseen && (
-				<button type="button" className="new-pill" onClick={jumpToBottom}>
-					<ArrowDownIcon />
-					{t("新消息", "New messages")}
+				<button
+					type="button"
+					className="new-pill"
+					onClick={() => {
+						setJump(unseen);
+						if (unseen.kind === "result") {
+							setResults(results.slice(1));
+						} else {
+							setActivity(null);
+						}
+					}}
+				>
+					{unseen.kind !== "result" && <ArrowDownIcon />}
+					{unseen.kind === "result"
+						? t("查看运行结果", "View run result")
+						: unseen.kind === "message"
+							? t("新消息", "New messages")
+							: t("新动态", "New activity")}
 				</button>
 			)}
 		</div>

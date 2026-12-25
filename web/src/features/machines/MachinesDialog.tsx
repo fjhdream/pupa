@@ -6,7 +6,13 @@ import type {
 	Machine,
 	ProgramStatus,
 } from "@pupa/contract/web-api.ts";
-import { type FormEvent, useId, useState } from "react";
+import {
+	type FormEvent,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyBlock, CopyField } from "../../CopyField.tsx";
 import { Dialog } from "../../Dialog.tsx";
@@ -245,6 +251,38 @@ const MachineRow = ({
 	);
 };
 
+export function MachinesStatus({ state }: { state: MachinesState }) {
+	if (state.kind === "loading") {
+		return (
+			<p className="field-hint" role="status">
+				{t("正在载入你的机器…", "Loading your machines…")}
+			</p>
+		);
+	}
+	const error = state.kind === "failed" ? state.error : state.refreshError;
+	if (error) {
+		return (
+			<p className="form-error" role="alert">
+				{state.kind === "failed"
+					? t(
+							"没能载入机器，将自动重试。",
+							"Couldn’t load machines. Retrying automatically. ",
+						)
+					: t(
+							"机器状态未更新，显示上次结果，将自动重试。",
+							"Showing previous machine status. Retrying automatically. ",
+						)}
+				{errorText(error)}
+			</p>
+		);
+	}
+	return state.kind === "ready" && state.recovered ? (
+		<p className="field-hint" role="status">
+			{t("机器状态已更新", "Machine status updated")}
+		</p>
+	) : null;
+}
+
 const MachineList = ({
 	state,
 	onRevoked,
@@ -252,53 +290,38 @@ const MachineList = ({
 	state: MachinesState;
 	onRevoked: (id: MachineId) => void;
 }) => {
-	switch (state.kind) {
-		case "loading":
-			return (
-				<p className="field-hint">
-					{t("正在载入你的机器…", "Loading your machines…")}
-				</p>
-			);
-		case "failed":
-			return (
-				<p className="form-error" role="alert">
-					{t("没能载入机器：", "Couldn’t load machines. ")}
-					{errorText(state.error)}
-				</p>
-			);
-		case "ready":
-			return state.machines.length === 0 ? (
-				<p className="machines-empty">{t("还没有机器", "No machines yet")}</p>
-			) : (
-				<ul className="machines" aria-label={t("机器", "Machines")}>
-					{state.machines.map((machine) => (
-						<MachineRow
-							label={machineLabel(machine, state.machines)}
-							key={machine.id}
-							machine={machine}
-							onRevoked={onRevoked}
-						/>
-					))}
-				</ul>
-			);
-		default: {
-			const _exhaustive: never = state;
-			return _exhaustive;
-		}
-	}
+	if (state.kind !== "ready") return null;
+	return state.machines.length === 0 ? (
+		<p className="machines-empty">{t("还没有机器", "No machines yet")}</p>
+	) : (
+		<ul className="machines" aria-label={t("机器", "Machines")}>
+			{state.machines.map((machine) => (
+				<MachineRow
+					label={machineLabel(machine, state.machines)}
+					key={machine.id}
+					machine={machine}
+					onRevoked={onRevoked}
+				/>
+			))}
+		</ul>
+	);
 };
 
-const AddMachineForm = ({
+function AddMachineForm({
+	pending,
+	setPending,
 	onCreated,
 }: {
+	pending: boolean;
+	setPending: (pending: boolean) => void;
 	onCreated: (created: CreatedMachine) => void;
-}) => {
+}) {
 	const inputId = useId();
 	const [name, setName] = useState("");
-	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
+		if (pending || !name.trim()) return;
 		setPending(true);
 		setError(null);
 		const result = await api.createMachine({ name });
@@ -308,6 +331,9 @@ const AddMachineForm = ({
 	};
 	return (
 		<form className="field" onSubmit={submit}>
+			<span className="sr-only" role="status">
+				{pending && t("正在添加机器…", "Adding machine…")}
+			</span>
 			<label className="field-label" htmlFor={inputId}>
 				{t("机器名称", "Machine name")}
 			</label>
@@ -316,6 +342,7 @@ const AddMachineForm = ({
 					id={inputId}
 					className="input"
 					value={name}
+					readOnly={pending}
 					maxLength={60}
 					onChange={(event) => setName(event.target.value)}
 				/>
@@ -334,7 +361,7 @@ const AddMachineForm = ({
 			)}
 		</form>
 	);
-};
+}
 
 const NewMachine = ({
 	created,
@@ -381,9 +408,49 @@ const NewMachine = ({
 export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 	const { machines, refresh } = useMachines();
 	const [created, setCreated] = useState<CreatedMachine | null>(null);
+	const [pending, setPending] = useState(false);
+	const [leaving, setLeaving] = useState<"close" | "another" | null>(null);
+	const form = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		if (!leaving) {
+			form.current
+				?.querySelector<HTMLInputElement>(
+					created ? ".new-machine input" : ".inline-form input",
+				)
+				?.focus();
+		}
+	}, [created, leaving]);
+	function finish(action: "close" | "another") {
+		if (action === "close") return onClose();
+		setLeaving(null);
+		setCreated(null);
+	}
+	function requestLeave(action: "close" | "another") {
+		if (pending) return;
+		const connected =
+			machines.kind === "ready" &&
+			machines.machines.some(
+				(machine) => machine.id === created?.machine.id && machine.online,
+			);
+		if (created && !connected) {
+			setLeaving(action);
+		} else {
+			finish(action);
+		}
+	}
 	return (
-		<Dialog title={t("我的机器", "My machines")} onClose={onClose}>
-			<div className="form">
+		<Dialog
+			title={t("我的机器", "My machines")}
+			busy={pending}
+			onClose={onClose}
+			onCancel={(event) => {
+				if (event.target !== event.currentTarget) return;
+				event.preventDefault();
+				requestLeave("close");
+			}}
+		>
+			<div className="form" ref={form}>
+				<MachinesStatus state={machines} />
 				<MachineList
 					state={machines}
 					onRevoked={(id) => {
@@ -393,20 +460,66 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 				/>
 				{created === null ? (
 					<AddMachineForm
+						pending={pending}
+						setPending={setPending}
 						onCreated={(next) => {
 							setCreated(next);
 							void refresh();
 						}}
 					/>
 				) : (
-					<NewMachine created={created} onDone={() => setCreated(null)} />
+					<NewMachine
+						created={created}
+						onDone={() => requestLeave("another")}
+					/>
 				)}
 				<div className="dialog-actions">
-					<button type="button" className="button" onClick={onClose}>
+					<button
+						type="button"
+						className="button"
+						disabled={pending}
+						onClick={() => requestLeave("close")}
+					>
 						{t("完成", "Done")}
 					</button>
 				</div>
 			</div>
+			{leaving && (
+				<Dialog
+					title={t("已保存令牌？", "Saved your token?")}
+					onClose={() => setLeaving(null)}
+				>
+					<div className="form">
+						<p className="dialog-lead" data-copy="permission">
+							{t(
+								"离开后无法再查看令牌。若未保存，需撤销后重新添加机器。",
+								"You won’t see this token again. If you lose it, revoke the machine and add it again.",
+							)}
+						</p>
+						<div className="dialog-actions">
+							<button
+								type="button"
+								className="button"
+								onClick={() => setLeaving(null)}
+							>
+								{t("返回复制", "Go back and copy")}
+							</button>
+							<button
+								type="button"
+								className="button button-danger"
+								onClick={(event) => {
+									event.currentTarget.closest("dialog")?.close();
+									finish(leaving);
+								}}
+							>
+								{leaving === "close"
+									? t("仍然关闭", "Close anyway")
+									: t("继续添加", "Add another")}
+							</button>
+						</div>
+					</div>
+				</Dialog>
+			)}
 		</Dialog>
 	);
 };

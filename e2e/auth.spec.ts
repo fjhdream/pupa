@@ -75,6 +75,9 @@ test("wrong passwords in a row make the next sign-in wait, the form says it is c
 	await page.getByLabel("密码").fill(e2e.password);
 	await page.getByRole("button", { name: "登录", exact: true }).click();
 	await expect(card.getByRole("button", { name: "正在登录…" })).toBeDisabled();
+	await expect(card.getByLabel("邮箱")).not.toBeEditable();
+	await expect(card.getByLabel("密码")).not.toBeEditable();
+	await expect(card.getByRole("button", { name: "创建团队" })).toBeDisabled();
 	await expect(card.getByRole("status")).toHaveText(
 		"正在核对密码，连续输错后最多需等 8 秒。",
 	);

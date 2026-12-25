@@ -27,6 +27,51 @@ export function RowValue({ tone, text }: { tone?: "danger"; text: string }) {
 	);
 }
 
+export function Choice({
+	name,
+	checked,
+	onChoose,
+	icon,
+	title,
+	detail,
+}: {
+	name: string;
+	checked: boolean;
+	onChoose: () => void;
+	icon?: ReactNode;
+	title: string;
+	detail?: ReactNode;
+}) {
+	const id = useId();
+	return (
+		<label className="choice">
+			<input
+				type="radio"
+				name={name}
+				checked={checked}
+				aria-labelledby={`${id}-title`}
+				aria-describedby={detail === undefined ? undefined : `${id}-detail`}
+				onChange={onChoose}
+			/>
+			{icon && (
+				<span className="choice-icon" aria-hidden="true">
+					{icon}
+				</span>
+			)}
+			<span className="choice-text">
+				<span id={`${id}-title`} className="choice-title">
+					{title}
+				</span>
+				{detail !== undefined && (
+					<span id={`${id}-detail`} className="choice-detail">
+						{detail}
+					</span>
+				)}
+			</span>
+		</label>
+	);
+}
+
 interface RowProps {
 	name: string;
 	title: string;

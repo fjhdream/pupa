@@ -4,42 +4,47 @@ import {
 	type ListField,
 } from "@pupa/contract/context.ts";
 
-const sameList = (left: readonly string[], right: readonly string[]) =>
-	left.length === right.length &&
-	left.every((item, index) => item === right[index]);
+function sameList(left: readonly string[], right: readonly string[]) {
+	return (
+		left.length === right.length &&
+		left.every((item, index) => item === right[index])
+	);
+}
 
-export const patchesForText = (
+export function patchesForText(
 	field: "goal" | "focus" | "summary",
 	before: string,
 	after: string,
-): ContextPatch[] => {
+): ContextPatch[] {
 	const value = after.trim();
 	return value === before ? [] : [{ op: "set", field, value }];
-};
+}
 
-export const saveTextEdit = (
+export function saveTextEdit(
 	field: "goal" | "focus" | "summary",
 	base: string,
 	draft: string,
 	live: string,
-): { ok: true; patches: ContextPatch[] } | { ok: false } =>
-	base === live
+): { ok: true; patches: ContextPatch[] } | { ok: false } {
+	return base === live
 		? { ok: true, patches: patchesForText(field, live, draft) }
 		: { ok: false };
+}
 
-export const patchesForList = (
+export function patchesForList(
 	field: ListField,
 	before: readonly string[],
 	after: readonly string[],
-): ContextPatch[] => {
+): ContextPatch[] {
 	const next = after
 		.map((entry) => entry.trim())
 		.filter((entry) => entry !== "");
 	if (sameList(before, next)) return [];
-	const capped = (patches: ContextPatch[]) =>
-		patches.length <= contextLimits.patches
+	function capped(patches: ContextPatch[]) {
+		return patches.length <= contextLimits.patches
 			? patches
 			: [{ op: "set-list" as const, field, value: next }];
+	}
 	if (next.length === before.length) {
 		return capped(
 			next.flatMap((value, index) =>
@@ -60,14 +65,15 @@ export const patchesForList = (
 		);
 	}
 	return [{ op: "set-list", field, value: next }];
-};
+}
 
-export const saveListEdit = (
+export function saveListEdit(
 	field: ListField,
 	base: readonly string[],
 	draft: readonly string[],
 	live: readonly string[],
-): { ok: true; patches: ContextPatch[] } | { ok: false } =>
-	sameList(base, live)
+): { ok: true; patches: ContextPatch[] } | { ok: false } {
+	return sameList(base, live)
 		? { ok: true, patches: patchesForList(field, live, draft) }
 		: { ok: false };
+}

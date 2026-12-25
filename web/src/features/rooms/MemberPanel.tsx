@@ -108,9 +108,11 @@ function syncResult({
 	if (direction === "pull") {
 		return completed
 			? t("已拉取", "Pulled")
-			: t("已请求拉取", "Pull requested");
+			: t("已请求拉取，等待同步", "Pull queued");
 	}
-	return completed ? t("已推送", "Pushed") : t("已请求推送", "Push requested");
+	return completed
+		? t("已推送", "Pushed")
+		: t("已请求推送，等待同步", "Push queued");
 }
 
 function HumanRow({ person, isMe }: { person: HumanMember; isMe: boolean }) {
@@ -158,6 +160,12 @@ function AgentRow({
 	const [prevSyncedAt, setPrevSyncedAt] = useState<string | null>(
 		workspace?.lastSyncedAt ?? null,
 	);
+	const [queuedAt, setQueuedAt] = useState<RoomWorkspaceState>();
+	// Even an identical sync error arrives as a new workspace snapshot.
+	if (queuedAt && queuedAt !== workspace) {
+		setQueuedAt(undefined);
+		setFeedback(null);
+	}
 	const clearTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
 		undefined,
 	);
@@ -170,6 +178,7 @@ function AgentRow({
 	if (serverError !== prevServerError) {
 		setPrevServerError(serverError);
 		if (serverError !== null) {
+			setFeedback(null);
 			setManualOpen(null);
 		}
 	}
@@ -185,15 +194,10 @@ function AgentRow({
 	const syncedAt = workspace?.lastSyncedAt ?? null;
 	if (syncedAt !== prevSyncedAt) {
 		setPrevSyncedAt(syncedAt);
-		if (
-			syncedAt !== null &&
-			serverError === null &&
-			feedback?.tone === "error"
-		) {
-			setFeedback(null);
-		}
+		if (syncedAt !== null && serverError === null) setFeedback(null);
 	}
 
+	const busy = syncing !== null || savingMode;
 	const localError =
 		feedback?.tone === "error" ? errorText(feedback.error) : null;
 	const status =
@@ -206,7 +210,7 @@ function AgentRow({
 	function showStatus(next: WorkspaceFeedback) {
 		clearTimeout(clearTimer.current);
 		setFeedback(next);
-		if (next.tone === "ok") {
+		if (next.tone === "ok" && next.completed) {
 			clearTimer.current = setTimeout(
 				() => setFeedback(null),
 				feedbackTimeoutMs,
@@ -219,14 +223,11 @@ function AgentRow({
 	}
 
 	async function setMode(nextMode: SyncMode) {
-		if (
-			workspace === undefined ||
-			savingMode ||
-			workspace.syncMode === nextMode
-		) {
+		if (workspace === undefined || busy || workspace.syncMode === nextMode) {
 			return;
 		}
 		setSavingMode(true);
+		setQueuedAt(undefined);
 		setFeedback(null);
 		const result = await api.updateWorkspacePolicy(deliveryId, workspace.id, {
 			syncMode: nextMode,
@@ -243,10 +244,11 @@ function AgentRow({
 	}
 
 	async function sync(direction: Extract<SyncDirection, "pull" | "push">) {
-		if (workspace === undefined || syncing !== null) {
+		if (workspace === undefined || busy) {
 			return;
 		}
 		setSyncing(direction);
+		setQueuedAt(undefined);
 		setFeedback(null);
 		const result = await api.syncWorkspace(deliveryId, workspace.id, {
 			direction,
@@ -256,6 +258,7 @@ function AgentRow({
 			showError(result.error);
 			return;
 		}
+		if (result.value.status === "queued") setQueuedAt(workspace);
 		showStatus({
 			tone: "ok",
 			direction,
@@ -416,7 +419,7 @@ function AgentRow({
 							{formatLastSynced(workspace.lastSyncedAt)}
 						</span>
 					</div>
-					{status.kind === "error" && (
+					{status.kind === "error" && !queuedAt && !syncing && (
 						<p className="workspace-feedback" data-tone="error">
 							<span role="alert">
 								{!localError &&
@@ -441,11 +444,29 @@ function AgentRow({
 							/>
 						</p>
 					)}
+					<p
+						id={`${controlsId}-scope`}
+						className="workspace-feedback"
+						data-tone="info"
+						data-copy="permission"
+					>
+						{workspace.backing.kind === "host-mount"
+							? t(
+									"拉取更新 inbox，推送会发布 outbox 中的文件。挂载目录本身不参与同步。",
+									"Pull refreshes inbox. Push publishes outbox files. The mounted folder itself is not synced.",
+								)
+							: t(
+									"拉取会用远程工作桌和交付文件更新本地内容，可能覆盖未推送的修改。推送会同步工作区并发布 outbox 文件。",
+									"Pull updates the workspace and inbox from the remote desk and may overwrite local edits. Push syncs the workspace and publishes outbox files.",
+								)}
+					</p>
 					<div className="agent-workspace-controls">
 						<button
 							type="button"
 							className="workspace-action-btn"
-							aria-disabled={syncing !== null}
+							aria-disabled={busy}
+							aria-busy={syncing === "pull"}
+							aria-describedby={`${controlsId}-scope`}
 							onClick={() => void sync("pull")}
 						>
 							{syncing === "pull" ? <Spinner /> : <DownloadIcon />}
@@ -454,7 +475,9 @@ function AgentRow({
 						<button
 							type="button"
 							className="workspace-action-btn"
-							aria-disabled={syncing !== null}
+							aria-disabled={busy}
+							aria-busy={syncing === "push"}
+							aria-describedby={`${controlsId}-scope`}
 							onClick={() => void sync("push")}
 						>
 							{syncing === "push" ? <Spinner /> : <UploadIcon />}
@@ -463,7 +486,8 @@ function AgentRow({
 						<button
 							type="button"
 							className="workspace-mode-link"
-							aria-disabled={savingMode}
+							aria-disabled={busy}
+							aria-busy={savingMode}
 							onClick={() =>
 								void setMode(workspace.syncMode === "auto" ? "manual" : "auto")
 							}
@@ -473,8 +497,20 @@ function AgentRow({
 								: t("恢复自动", "Resume auto sync")}
 						</button>
 					</div>
-					{feedback?.tone === "ok" && status.kind !== "error" && (
-						<p className="workspace-feedback" data-tone="ok">
+					{busy && (
+						<p className="workspace-feedback" data-tone="info" role="status">
+							{savingMode
+								? t("正在保存同步方式…", "Saving sync mode…")
+								: syncing === "pull"
+									? t("正在拉取…", "Pulling…")
+									: t("正在推送…", "Pushing…")}
+						</p>
+					)}
+					{feedback?.tone === "ok" && (
+						<p
+							className="workspace-feedback"
+							data-tone={feedback.completed ? "ok" : "info"}
+						>
 							<span role="status">{syncResult(feedback)}</span>
 						</p>
 					)}

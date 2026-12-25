@@ -1,3 +1,4 @@
+import type { RoomState } from "@pupa/contract/room.ts";
 import {
 	type ArtifactSource,
 	cleanArtifactName,
@@ -40,6 +41,15 @@ export function editionCaption(edition: number, draft: boolean, count: number) {
 	return t(
 		`${title} · ${count} 项交付物`,
 		`${title} · ${count} ${count === 1 ? "deliverable" : "deliverables"}`,
+	);
+}
+
+export function draftSummary(state: RoomState, edited: string | null) {
+	const request = state.deliveryReview;
+	return (
+		edited ??
+		(request.kind === "review" ? request.summary : undefined) ??
+		defaultEditionSummary(state.context.focus)
 	);
 }
 

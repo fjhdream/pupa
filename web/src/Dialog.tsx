@@ -55,11 +55,13 @@ export function openModal(dialog: HTMLDialogElement | null) {
 
 export const Dialog = ({
 	title,
+	busy = false,
 	onCancel,
 	onClose,
 	children,
 }: {
 	title: string;
+	busy?: boolean;
 	onCancel?: ReactEventHandler<HTMLDialogElement>;
 	onClose: () => void;
 	children: ReactNode;
@@ -80,7 +82,8 @@ export const Dialog = ({
 			ref={ref}
 			className="dialog"
 			aria-labelledby={titleId}
-			onCancel={onCancel}
+			aria-busy={busy || undefined}
+			onCancel={busy ? (event) => event.preventDefault() : onCancel}
 			onClose={(event) => {
 				if (!event.currentTarget.open) onClose();
 			}}

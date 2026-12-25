@@ -1,7 +1,8 @@
 /* Animate the drawing, leaving the control and its hit area in place. */
 @media (prefers-reduced-motion: no-preference) {
 	:where(button:enabled, a[href], summary):focus-visible:not(
-			[aria-disabled="true"]
+			[aria-disabled="true"],
+			[aria-busy="true"]
 		)
 		.icon
 		use {
@@ -9,8 +10,10 @@
 	}
 
 	@media (hover: hover) {
-		.icon:hover:not(:where(button, a, summary, [aria-disabled="true"]) *) use,
-		:where(button:enabled, a[href], summary):hover:not([aria-disabled="true"])
+		:where(button:enabled, a[href], summary):hover:not(
+				[aria-disabled="true"],
+				[aria-busy="true"]
+			)
 			.icon
 			use {
 			animation: var(--ink-motion, none);
@@ -22,13 +25,14 @@
 .ink-draw,
 .ink-next,
 .ink-last {
-	--ink-motion: ink-write 380ms ease-out var(--ink-delay, 0ms) backwards;
+	--ink-motion: ink-write var(--duration-fast) ease-out var(--ink-delay, 0ms)
+		backwards;
 }
 .ink-next {
-	--ink-delay: 175ms;
+	--ink-delay: 30ms;
 }
 .ink-last {
-	--ink-delay: 350ms;
+	--ink-delay: 60ms;
 }
 @keyframes ink-write {
 	from {
@@ -48,7 +52,7 @@
 .ink-badge {
 	transform-box: fill-box;
 	transform-origin: center;
-	--ink-motion: ink-turn 820ms ease-in-out;
+	--ink-motion: ink-turn var(--duration-fast) ease-in-out;
 }
 @keyframes ink-turn {
 	37% {
@@ -63,17 +67,16 @@
 }
 
 .ink-point {
-	--ink-motion: ink-appear 180ms ease-out 230ms backwards;
-}
-.ink-imprint {
-	--ink-motion: ink-appear 180ms ease-out 215ms backwards;
+	--ink-delay: 50ms;
+	--ink-motion: ink-appear var(--duration-fast) ease-out var(--ink-delay)
+		backwards;
 }
 .ink-sun {
-	--ink-motion: ink-appear 340ms ease-out;
+	--ink-motion: ink-appear var(--duration-fast) ease-out;
 	--ink-start: translateY(1.65px);
 }
 .ink-arrow {
-	--ink-motion: ink-appear 340ms ease-out;
+	--ink-motion: ink-appear var(--duration-fast) ease-out;
 	--ink-start: translate(1.2px, -1.2px);
 }
 @keyframes ink-appear {
@@ -86,7 +89,7 @@
 .ink-leaf {
 	opacity: 0;
 	transform-origin: center;
-	--ink-motion: ink-leaf 680ms ease-in-out;
+	--ink-motion: ink-leaf var(--duration-fast) ease-in-out;
 }
 @keyframes ink-leaf {
 	from {
@@ -106,33 +109,33 @@
 .ink-page,
 .ink-previous,
 .ink-older {
-	--ink-motion: ink-lift 680ms ease-out var(--ink-delay, 0ms);
+	--ink-motion: ink-lift var(--duration-fast) ease-out var(--ink-delay, 0ms);
 }
 .ink-reply {
-	--ink-delay: 145ms;
+	--ink-delay: 30ms;
 }
 .ink-previous {
-	--ink-delay: 105ms;
+	--ink-delay: 30ms;
 }
 .ink-older {
-	--ink-delay: 210ms;
+	--ink-delay: 60ms;
 }
 .ink-original {
-	--ink-motion: ink-lift 610ms ease-out;
+	--ink-motion: ink-lift var(--duration-fast) ease-out;
 	--ink-peak: translate(-0.55px, -0.55px);
 }
 .ink-duplicate {
-	--ink-motion: ink-lift 610ms ease-out;
+	--ink-motion: ink-lift var(--duration-fast) ease-out;
 	--ink-peak: translate(0.95px, 0.95px);
 }
 .ink-folder {
 	transform-origin: 12px 19px;
-	--ink-motion: ink-lift 680ms ease-out;
+	--ink-motion: ink-lift var(--duration-fast) ease-out;
 	--ink-peak: scaleY(0.8);
 }
 .ink-screen {
 	transform-origin: 12px 15px;
-	--ink-motion: ink-lift 750ms ease-out;
+	--ink-motion: ink-lift var(--duration-fast) ease-out;
 	--ink-peak: scaleY(0.3);
 }
 @keyframes ink-lift {
@@ -142,54 +145,38 @@
 	}
 }
 
-.ink-plane {
-	transform-origin: center;
-	--ink-motion: ink-press 760ms ease-out;
-	--ink-start: translate(2.6px, -2.6px) scale(0.8);
-	--ink-peak: translate(-2.6px, 2.6px) scale(0.8);
-}
 .ink-pen {
-	--ink-motion: ink-press 735ms ease-out;
+	--ink-motion: ink-press var(--duration-fast) ease-out;
 	--ink-start: translate(-0.9px, 0.55px);
 	--ink-peak: translate(0.5px, -0.65px);
 }
 .ink-scan,
 .ink-scan-next {
-	--ink-motion: ink-press 760ms ease-out var(--ink-delay, 0ms);
+	--ink-motion: ink-press var(--duration-fast) ease-out var(--ink-delay, 0ms);
 	--ink-start: translateX(-1.1px);
 	--ink-peak: translateX(0.45px);
 }
 .ink-scan-next {
-	--ink-delay: 70ms;
-}
-.ink-stamp {
-	--ink-motion: ink-press 690ms ease-out;
-	--ink-start: translateY(-1.1px);
-	--ink-peak: translateY(2.65px);
+	--ink-delay: 30ms;
 }
 .ink-nod,
 .ink-nod-next {
-	--ink-motion: ink-press 750ms ease-out var(--ink-delay, 0ms);
+	--ink-motion: ink-press var(--duration-fast) ease-out var(--ink-delay, 0ms);
 	--ink-start: translateY(0.87px);
 	--ink-peak: translateY(-0.25px);
 }
 .ink-nod-next {
-	--ink-delay: 170ms;
+	--ink-delay: 30ms;
 }
 .ink-up {
-	--ink-motion: ink-press 760ms ease-out;
+	--ink-motion: ink-press var(--duration-fast) ease-out;
 	--ink-start: translateY(0.65px);
 	--ink-peak: translateY(-1.5px);
 }
 .ink-down {
-	--ink-motion: ink-press 760ms ease-out;
+	--ink-motion: ink-press var(--duration-fast) ease-out;
 	--ink-start: translateY(-1.9px);
 	--ink-peak: translateY(0.6px);
-}
-.ink-flag {
-	--ink-motion: ink-press 725ms ease-out;
-	--ink-start: translateY(-1.4px);
-	--ink-peak: translateY(0.7px);
 }
 @keyframes ink-press {
 	21% {

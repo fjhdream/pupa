@@ -53,3 +53,49 @@ test("replacing a final version requires fresh confirmation in files and proof",
 	await dialog.getByRole("button", { name: "设为终稿 v1" }).click();
 	await expect(proof.getByText("终稿", { exact: true })).toBeVisible();
 });
+
+test("a newly published version requires explicit approval of the old file", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "采纳期间更新");
+	async function publish(data: string) {
+		const response = await request.post(paths.uploadArtifact(id), {
+			headers: {
+				[artifactNameHeader]: "proof.md",
+				"content-type": "text/markdown",
+			},
+			data,
+		});
+		return UploadedArtifact.parse(await response.json()).artifact.id;
+	}
+	const first = await publish("一");
+	await page.goto(`/d/${id}`);
+	await page
+		.getByRole("log")
+		.getByRole("button", { name: "预览 proof.md v1" })
+		.click();
+	const proof = page.locator(".artifact-proof");
+	const url = paths.acceptArtifact(id, first);
+	await page.route(
+		`**${url}`,
+		async (route) => {
+			expect(route.request().postDataJSON().expectedLatestArtifactId).toBe(
+				first,
+			);
+			await publish("二");
+			await route.continue();
+		},
+		{ times: 1 },
+	);
+	const response = page.waitForResponse((res) => res.url().endsWith(url));
+	await proof.getByRole("button", { name: "仅设 v1 为文件终稿" }).click();
+	expect((await response).status()).toBe(409);
+	await expect(proof.getByRole("alert")).toContainText(/v2.*v1/);
+	await expect(proof.locator(".proof-stamp")).toHaveCount(0);
+	await proof.getByRole("button", { name: "将 v1 设为终稿" }).click();
+	const dialog = page.getByRole("dialog", { name: "将 v1 设为终稿？" });
+	await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
+	await dialog.getByRole("button", { name: "设为终稿 v1" }).click();
+	await expect(proof.locator(".proof-stamp")).toHaveText("终稿");
+});

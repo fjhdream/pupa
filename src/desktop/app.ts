@@ -432,8 +432,19 @@ const startDesktop = async (
 					? update.isPackaged
 					: app.isPackaged));
 
-	const installUpdateAndRestart = () => {
-		if (updater?.markRelaunchOnQuit()) {
+	const confirmRestart = async (message: string) => {
+		const { response } = await showWindowMessageBox({
+			type: "info",
+			message,
+			detail: t(
+				"请先保存未发送的消息、附件和修改。选择稍后，Pupa 将在退出时更新。",
+				"Save unsent messages, attachments and edits before restarting. Choose Later to update when you quit Pupa.",
+			),
+			buttons: [t("立即重启", "Restart now"), t("稍后", "Later")],
+			defaultId: 1,
+			cancelId: 1,
+		});
+		if (response === 0 && !quitting && updater?.markRelaunchOnQuit()) {
 			app.quit();
 		}
 	};
@@ -458,21 +469,12 @@ const startDesktop = async (
 					return;
 				}
 				case "ready": {
-					const { response } = await showWindowMessageBox({
-						type: "info",
-						message: t(
+					await confirmRestart(
+						t(
 							`Pupa v${outcome.version} 已准备好安装`,
 							`Pupa v${outcome.version} is ready to install`,
 						),
-						detail: t(
-							"重启后将替换为新版本。如果现在不重启，退出 Pupa 时也会完成更新。",
-							"Restart to install the update now, or it will install the next time you quit Pupa.",
-						),
-						buttons: [t("立即重启", "Restart now"), t("稍后", "Later")],
-						defaultId: 0,
-						cancelId: 1,
-					});
-					if (response === 0 && !quitting) installUpdateAndRestart();
+					);
 					return;
 				}
 				case "error": {
@@ -575,7 +577,10 @@ const startDesktop = async (
 							update: {
 								state: updater.state(),
 								checkForUpdates: () => void checkForUpdatesManually(),
-								installUpdate: installUpdateAndRestart,
+								installUpdate: () =>
+									void confirmRestart(
+										t("重启以更新 Pupa？", "Restart to update Pupa?"),
+									),
 							},
 						}),
 			}),

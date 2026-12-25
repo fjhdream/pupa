@@ -9,6 +9,7 @@ import type { StepView, ToolState } from "../runs/index.ts";
 import { stopLabel } from "../runs/index.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { useStepPage } from "./message-pages.ts";
+import { focusSummary } from "./RunActions.tsx";
 
 const toolStateLabel = {
 	get running() {
@@ -148,11 +149,15 @@ export function StepList({
 export function StopButton({
 	deliveryId,
 	run,
+	agentName,
+	multiple,
 	label,
 }: {
 	deliveryId: DeliveryId;
 	run: Run;
 	label?: string;
+	agentName?: string;
+	multiple?: boolean;
 }) {
 	const [stopping, setStopping] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
@@ -182,7 +187,15 @@ export function StopButton({
 				className="button button-small"
 				// A disabled button drops the focus to the top of the page.
 				aria-disabled={stopping}
-				onClick={() => void stop()}
+				aria-label={
+					multiple ? `${stopLabel(stopping)} ${agentName}` : undefined
+				}
+				aria-description={agentName}
+				onClick={(event) => {
+					if (stopping) return;
+					if (!label) focusSummary(event.currentTarget);
+					void stop();
+				}}
 			>
 				{label === undefined && <StopIcon />}
 				{stopping ? stopLabel(true) : (label ?? stopLabel(false))}

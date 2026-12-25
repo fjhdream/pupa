@@ -498,6 +498,7 @@ test("edition lifecycle supports zero-file review, direct finalization, post-fin
 		kind: "review",
 		sinceSeq: 3,
 		requestedBy: owner.id,
+		summary: "Decision ready for signoff",
 	});
 	assert.equal(effectiveReviewStatus(requested), "review");
 

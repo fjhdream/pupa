@@ -11,6 +11,7 @@ import {
 	useCallback,
 	useEffect,
 	useEffectEvent,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -49,7 +50,7 @@ import { Welcome } from "./Welcome.tsx";
 
 type MainView =
 	| { kind: "loading" }
-	| { kind: "failed"; message: string; error?: ClientError }
+	| { kind: "failed"; error: ClientError }
 	| { kind: "welcome" }
 	| { kind: "pick" }
 	| { kind: "missing" }
@@ -58,7 +59,7 @@ type MainView =
 
 type DirectoryLoad =
 	| { kind: "loading" }
-	| { kind: "failed"; message: string; error?: ClientError }
+	| { kind: "failed"; error: ClientError }
 	| { kind: "ready"; directory: Directory };
 
 const homeView = (page: OrgPage): MainView => {
@@ -68,7 +69,6 @@ const homeView = (page: OrgPage): MainView => {
 		case "failed":
 			return {
 				kind: "failed",
-				message: page.deliveries.message,
 				error: page.deliveries.error,
 			};
 		case "ready":
@@ -115,6 +115,7 @@ const useDirectory = () => {
 	const [load, setLoad] = useState<DirectoryLoad>({ kind: "loading" });
 	const deliveriesMarked = useRef(false);
 	const reload = useCallback(async () => {
+		setLoad({ kind: "loading" });
 		const [orgs, rooms] = await Promise.all([api.orgs(), api.listDeliveries()]);
 		if (!deliveriesMarked.current) {
 			deliveriesMarked.current = true;
@@ -128,13 +129,11 @@ const useDirectory = () => {
 		if (!orgs.ok) {
 			setLoad({
 				kind: "failed",
-				message: errorText(orgs.error),
 				error: orgs.error,
 			});
 		} else if (!rooms.ok) {
 			setLoad({
 				kind: "failed",
-				message: errorText(rooms.error),
 				error: rooms.error,
 			});
 		} else {
@@ -150,7 +149,23 @@ const useDirectory = () => {
 	useEffect(() => {
 		void reload();
 	}, [reload]);
-	return { load, reload };
+	const add = useCallback((item: Org | Delivery) => {
+		setLoad((previous) => {
+			if (previous.kind !== "ready") return previous;
+			const { orgs, rooms } = previous.directory;
+			return {
+				kind: "ready",
+				directory:
+					"role" in item
+						? { orgs: [...orgs, item], rooms }
+						: {
+								orgs,
+								rooms: [item, ...rooms.filter(({ id }) => id !== item.id)],
+							},
+			};
+		});
+	}, []);
+	return { load, reload, add };
 };
 
 const useDeliveries = (orgId: OrgId | null, openId: DeliveryId | null) => {
@@ -203,16 +218,24 @@ const useDeliveries = (orgId: OrgId | null, openId: DeliveryId | null) => {
 	const [lists, setLists] = useState<ReadonlyMap<OrgId, DeliveryList>>(
 		() => new Map(),
 	);
+	const latestList = useRef(new Map<OrgId, number>());
 	const fetchList = useCallback(async (id: OrgId) => {
+		const generation = (latestList.current.get(id) ?? 0) + 1;
+		latestList.current.set(id, generation);
+		setLists((previous) =>
+			previous.get(id)?.kind === "failed"
+				? new Map(previous).set(id, { kind: "loading" })
+				: previous,
+		);
 		const ticket = ++request.current;
 		const result = await api.orgDeliveries(id);
+		if (generation !== latestList.current.get(id)) return;
 		if (result.ok && ticket === request.current)
 			applyReviews(result.value.deliveries);
 		const list: DeliveryList = result.ok
 			? { kind: "ready", deliveries: newestFirst(result.value.deliveries) }
 			: {
 					kind: "failed",
-					message: errorText(result.error),
 					error: result.error,
 				};
 		setLists((previous) => new Map(previous).set(id, list));
@@ -233,11 +256,13 @@ const Notice = ({
 	title,
 	children,
 	onOpenNav,
+	loading = false,
 	mark = false,
 }: {
 	title: string;
-	children: ReactNode;
+	children?: ReactNode;
 	onOpenNav: () => void;
+	loading?: boolean;
 	mark?: boolean;
 }) => (
 	<div className="notice-view">
@@ -252,7 +277,7 @@ const Notice = ({
 				<MenuIcon />
 			</button>
 		</header>
-		<section className="notice">
+		<section className="notice" aria-live={loading ? "polite" : undefined}>
 			{mark && <BrandMark className="notice-mark" />}
 			<h1 className={mark ? "sr-only" : "notice-title"}>{title}</h1>
 			{children}
@@ -277,8 +302,12 @@ export const Workspace = ({
 	const directory = useDirectory();
 	const ready =
 		directory.load.kind === "ready" ? directory.load.directory : null;
+	const [homeOrg] = useState(() => readLastOrg(me.id));
+	const [lastOrg, setLastOrg] = useState(homeOrg);
 	const current =
-		ready === null ? null : currentOrg(route, ready, readLastOrg(me.id));
+		ready === null
+			? null
+			: currentOrg(route, ready, route.kind === "home" ? homeOrg : lastOrg);
 	const currentId = current?.id ?? null;
 	const orgList = useDeliveries(
 		currentId,
@@ -286,7 +315,10 @@ export const Workspace = ({
 	);
 	const { statuses, updateReview, refreshReviews } = orgList;
 	useEffect(() => {
-		if (currentId !== null) rememberOrg(me.id, currentId);
+		if (currentId !== null) {
+			setLastOrg(currentId);
+			rememberOrg(me.id, currentId);
+		}
 	}, [me.id, currentId]);
 	const page = ready === null ? null : orgPage(ready, current, orgList.list);
 	const [creatingIn, setCreatingIn] = useState<Org | null>(null);
@@ -298,7 +330,18 @@ export const Workspace = ({
 	useDocumentTitle(
 		view.kind === "room" ? `${view.delivery.title} · Pupa` : "Pupa",
 	);
-	const reload = () => Promise.all([directory.reload(), orgList.reload()]);
+	const reload = ready === null ? directory.reload : orgList.reload;
+	useLayoutEffect(() => {
+		const leave = () => {
+			setCreatingIn(null);
+			setDialog((active) =>
+				active === "members" || active === "new-org" ? null : active,
+			);
+			setNavOpen(false);
+		};
+		window.addEventListener("popstate", leave);
+		return () => window.removeEventListener("popstate", leave);
+	}, [setNavOpen]);
 
 	const openNav = () => setNavOpen(true);
 	const startCreating =
@@ -336,8 +379,9 @@ export const Workspace = ({
 				return (
 					<NewOrgDialog
 						onClose={closeDialog}
-						onCreated={async (org) => {
-							await directory.reload();
+						onCreated={(org, active) => {
+							directory.add(org);
+							if (!active) return;
 							closeDialog();
 							go(orgPagePath(org.id));
 						}}
@@ -363,14 +407,20 @@ export const Workspace = ({
 	const main = (() => {
 		switch (view.kind) {
 			case "loading":
-				return null;
+				return (
+					<Notice
+						title={t("正在载入交付…", "Loading deliveries…")}
+						onOpenNav={openNav}
+						loading
+					/>
+				);
 			case "failed":
 				return (
 					<Notice
 						title={t("载入交付失败", "Couldn’t load deliveries")}
 						onOpenNav={openNav}
 					>
-						<p>{view.message}</p>
+						<p>{errorText(view.error)}</p>
 						<div className="diag-actions">
 							<button
 								type="button"
@@ -381,7 +431,7 @@ export const Workspace = ({
 							</button>
 							<CopyDiagnosticsAction
 								clientError={view.error}
-								uiMessageShown={view.message}
+								uiMessageShown={errorText(view.error)}
 							/>
 						</div>
 					</Notice>
@@ -446,6 +496,7 @@ export const Workspace = ({
 						onReconnect={refreshReviews}
 						key={view.delivery.id}
 						me={me}
+						orgName={view.org?.name}
 						caller={callerOf(view.org)}
 						sandboxAgents={view.org?.sandboxAgents === true}
 						delivery={view.delivery}
@@ -480,7 +531,17 @@ export const Workspace = ({
 				elsewhere={page?.elsewhere ?? []}
 				selectedId={view.kind === "room" ? view.delivery.id : null}
 				onNew={startCreating}
+				onRetry={view.kind === "room" || navOpen ? reload : undefined}
 				onSelect={(id) => {
+					if (
+						page?.deliveries.kind === "ready" &&
+						!page.rooms.some((room) => room.id === id)
+					) {
+						const room = page.deliveries.deliveries.find(
+							(room) => room.id === id,
+						);
+						if (room) directory.add(room);
+					}
 					setNavOpen(false);
 					go(deliveryHref(id));
 				}}
@@ -505,10 +566,12 @@ export const Workspace = ({
 			</main>
 			{creatingIn !== null && (
 				<NewDeliveryDialog
-					orgId={creatingIn.id}
+					org={creatingIn}
 					onClose={() => setCreatingIn(null)}
-					onCreated={async (delivery) => {
-						await reload();
+					onCreated={(delivery, active) => {
+						directory.add(delivery);
+						void orgList.reload();
+						if (!active) return;
 						setCreatingIn(null);
 						go(deliveryHref(delivery.id));
 					}}

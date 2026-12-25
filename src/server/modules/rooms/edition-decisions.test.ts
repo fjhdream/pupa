@@ -21,6 +21,7 @@ import { ArtifactName } from "../../../../packages/contract/src/workspaces.ts";
 import { finishRun } from "./decisions.ts";
 import { readDeliverableReply } from "./deliverable-reply.ts";
 import {
+	acceptArtifact,
 	finalizeEdition,
 	registerDeliverable,
 	reopenDelivery,
@@ -334,6 +335,11 @@ test("registerDeliverable, requestDeliveryReview, finalizeEdition, and reopenDel
 	let state = baseRoom();
 	assert.equal(effectiveReviewStatus(state), "working");
 
+	const cleared = requestDeliveryReview(state, ana, { summary: "" });
+	assert.ok(cleared.ok);
+	assert.deepEqual(cleared.events, [
+		{ kind: "delivery.review_requested", requestedBy: ana.id, summary: "" },
+	]);
 	const reviewReq = requestDeliveryReview(state, ana, {
 		summary: "请核对讨论结论",
 	});
@@ -483,6 +489,43 @@ test("registerDeliverable, requestDeliveryReview, finalizeEdition, and reopenDel
 	assert.equal(effectiveReviewStatus(state), "review");
 });
 
+test("acceptArtifact checks the latest version and allows explicit approval of an older one", () => {
+	const room = baseRoom();
+	const published = registerDeliverable(room, ana, {
+		name: ArtifactName.parse("spec.md"),
+		source: { kind: "decision", statement: "初稿" },
+	});
+	const state = applyEvents(room, published.events);
+	const artifactId = published.id;
+	const first = state.artifacts.get(artifactId);
+	assert.ok(first);
+	const second = newId.artifact();
+	const revised = applyEvents(state, [
+		{
+			kind: "artifact.published",
+			artifact: {
+				...first,
+				id: second,
+				version: 2,
+				parentArtifactId: artifactId,
+			},
+		},
+	]);
+	assert.deepEqual(
+		acceptArtifact(revised, ana, artifactId, {
+			expectedAcceptedArtifactId: null,
+			expectedLatestArtifactId: artifactId,
+		}),
+		{ ok: false, rejection: { kind: "stale_acceptance" } },
+	);
+	assert.ok(
+		acceptArtifact(revised, ana, artifactId, {
+			expectedAcceptedArtifactId: null,
+			expectedLatestArtifactId: second,
+		}).ok,
+	);
+});
+
 test("finalizeEdition validates edition and acceptance CAS atomically before emitting artifact.accepted", () => {
 	let state = applyEvents(emptyRoom, [{ kind: "member.joined", member: ana }]);
 
@@ -501,6 +544,23 @@ test("finalizeEdition validates edition and acceptance CAS atomically before emi
 			strategy: "manual",
 		},
 	]);
+
+	const retained = finalizeEdition(state, ana, {
+		summary: "沿用既有采纳记录",
+		artifactIds: [v1.artifact.id],
+		expectedEditionNumber: 0,
+		acceptArtifacts: [
+			{
+				artifactId: v1.artifact.id,
+				expectedAcceptedArtifactId: v1.artifact.id,
+			},
+		],
+	});
+	assert.ok(retained.ok);
+	assert.deepEqual(
+		retained.events.map((event) => event.kind),
+		["edition.finalized"],
+	);
 
 	const v2 = registerDeliverable(state, ana, {
 		lineageKey: ArtifactName.parse("spec.md"),

@@ -7,7 +7,7 @@ import type { WorkspaceRoute } from "../../route.ts";
 export type DeliveryList =
 	| { kind: "loading" }
 	| { kind: "ready"; deliveries: readonly Delivery[] }
-	| { kind: "failed"; message: string; error?: ClientError };
+	| { kind: "failed"; error: ClientError };
 
 export type Directory = {
 	orgs: readonly Org[];

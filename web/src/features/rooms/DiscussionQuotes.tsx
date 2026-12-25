@@ -1,6 +1,6 @@
 import type { MemberId } from "@pupa/contract/ids.ts";
 import type { TimelineItem } from "@pupa/contract/room.ts";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n.ts";
 import { ChevronIcon } from "../../icons.tsx";
 import { Time } from "../../Time.tsx";
@@ -12,7 +12,7 @@ const batchSize = 10;
 function Quote({ item }: { item: Post }) {
 	const { value, retry } = useMessage(item.message);
 	return (
-		<li>
+		<li tabIndex={-1}>
 			<Time at={item.at} />
 			{value === undefined ? (
 				<span role="status">{t("正在加载消息…", "Loading message…")}</span>
@@ -46,6 +46,13 @@ export function DiscussionQuotes({
 	children: ReactNode;
 }) {
 	const [limit, setLimit] = useState(0);
+	const list = useRef<HTMLOListElement>(null);
+	useLayoutEffect(() => {
+		if (limit > batchSize) {
+			const next = list.current?.children.item(limit - batchSize);
+			if (next instanceof HTMLElement) next.focus();
+		}
+	}, [limit]);
 	const posts: Post[] = [];
 	// Mount only the requested quotes. Each old message can load a history page.
 	if (limit > 0) {
@@ -63,7 +70,7 @@ export function DiscussionQuotes({
 				<ChevronIcon />
 			</summary>
 			{limit > 0 && (
-				<ol className="colophon-quotes">
+				<ol ref={list} className="colophon-quotes">
 					{posts.slice(0, limit).map((item) => (
 						<Quote key={item.message.id} item={item} />
 					))}

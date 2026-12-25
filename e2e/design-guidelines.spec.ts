@@ -1,7 +1,16 @@
 import { expect, type Locator } from "@playwright/test";
+import { accountMenu, openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { test } from "./people.ts";
-import { addAgent, composer, createDelivery, send, timeline } from "./room.ts";
+import {
+	addAgent,
+	composer,
+	createDelivery,
+	createRoomWithAgent,
+	runGroup,
+	send,
+	timeline,
+} from "./room.ts";
 
 const phone = { width: 320, height: 640 };
 
@@ -31,10 +40,32 @@ test("icon motion follows hover, keyboard focus and reduced motion", async ({
 	await send.hover();
 	await expect(send.locator("use")).toHaveCSS("animation-name", "none");
 
+	await composer(page).fill("暂不发送");
+	await expect(send).toBeEnabled();
+	await send.hover();
+	await expect(send.locator("use")).toHaveCSS("animation-name", "none");
+	await page.getByRole("button", { name: "完整约定" }).click();
+	const flag = page.locator(".context-focus-block .ink-flag");
+	await page.locator(".context-focus-block .context-label-row svg").hover();
+	await expect(flag).toHaveCSS("animation-name", "none");
+
 	const discussion = page.getByRole("button", { name: "讨论", exact: true });
 	const bubble = discussion.locator(".ink-bubble");
 	await discussion.hover();
 	await expect(bubble).toHaveCSS("animation-name", "ink-lift");
+	await expect(bubble).toHaveCSS("animation-duration", "0.15s");
+	for (const state of ["disabled", "aria-disabled", "aria-busy"]) {
+		await discussion.evaluate(
+			(button, name) => button.setAttribute(name, "true"),
+			state,
+		);
+		await expect(bubble).toHaveCSS("animation-name", "none");
+		await discussion.evaluate(
+			(button, name) => button.removeAttribute(name),
+			state,
+		);
+		await expect(bubble).toHaveCSS("animation-name", "ink-lift");
+	}
 	await page.mouse.move(0, 0);
 	await expect(bubble).toHaveCSS("animation-name", "none");
 	await discussion.focus();
@@ -47,6 +78,123 @@ test("icon motion follows hover, keyboard focus and reduced motion", async ({
 	await expect(fold).toHaveCSS("animation-name", "none");
 	await discussion.hover();
 	await expect(bubble).toHaveCSS("animation-name", "none");
+});
+
+for (const reducedMotion of ["reduce", "no-preference"] as const) {
+	test(`only a newly confirmed edition may play the stamp once (${reducedMotion})`, async ({
+		page,
+		request,
+	}) => {
+		const delivery = await createDelivery(request, "落印时机");
+		await page.emulateMedia({ reducedMotion });
+		await page.addInitScript(`document.addEventListener("animationstart", (event) => {
+				if (event.animationName === "imprint") {
+					const { dataset } = document.documentElement;
+					dataset.imprints = String(Number(dataset.imprints ?? 0) + 1);
+				}
+			});`);
+		await page.goto(`/d/${delivery.id}`);
+		await send(page, "下周二发布");
+		const open = page.locator(".colophon-toggle");
+		await open.click();
+		const mark = page.getByRole("button", { name: "定稿盖章", exact: true });
+		await mark.hover();
+		for (const part of await mark.locator("use").all()) {
+			await expect(part).toHaveCSS("animation-name", "none");
+		}
+		await mark.click();
+		const dialog = page.getByRole("dialog", { name: "定稿第 1 版？" });
+		await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
+		await page.keyboard.press("Escape");
+		async function count() {
+			return Number(await page.locator("html").getAttribute("data-imprints"));
+		}
+		expect(await count()).toBe(0);
+		await mark.click();
+		await dialog.getByRole("button", { name: "定稿第 1 版" }).click();
+		const stamp = page.locator(".colophon-sheet .proof-stamp");
+		await expect(stamp).toHaveText("定稿");
+		const expected = reducedMotion === "reduce" ? 0 : 1;
+		await expect.poll(count).toBe(expected);
+		await expect(stamp).not.toHaveAttribute("data-just-finalized", "true");
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+		await expect(stamp).toHaveCSS("animation-name", "none");
+		await page.keyboard.press("Escape");
+		await open.click();
+		await expect(stamp).toHaveCSS("animation-name", "none");
+		expect(await count()).toBe(expected);
+		await page.reload();
+		await open.click();
+		await expect(stamp).toHaveCSS("animation-name", "none");
+		expect(await count()).toBe(0);
+	});
+}
+
+test("theme changes move only the selected marker and respect reduced motion", async ({
+	page,
+}) => {
+	await page.emulateMedia({ reducedMotion: "no-preference" });
+	await page.goto("/");
+	await openAccountMenu(page);
+	const picker = accountMenu(page).getByRole("group", { name: "外观" });
+	const thumb = picker.locator(".segmented-thumb");
+	await expect(thumb).toHaveCSS("transition-duration", "0.2s, 0.2s");
+	const dark = picker.getByTitle("夜间", { exact: true });
+	await dark.click();
+	await expect(dark.locator(".icon")).toHaveCSS("animation-name", "none");
+	await expect(dark.locator(".icon")).toHaveCSS("transition-property", "color");
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await picker.getByTitle("日间", { exact: true }).click();
+	await expect(picker.getByRole("radio", { name: "日间" })).toBeChecked();
+	await expect(thumb).toHaveCSS("transition-duration", "0s, 0s");
+});
+
+test("a collapsed run keeps separate touch targets for details and stop", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "收起后停止");
+	await page.setViewportSize(phone);
+	await page.goto(`/d/${delivery.id}`);
+	await send(page, `@claude ${e2e.holdTrigger}`);
+	const group = runGroup(page);
+	const toggle = group.locator(":scope > .run-header .run-toggle");
+	await touchTarget(toggle);
+	await toggle.click();
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	const stop = group.getByRole("button", { name: "停止", exact: true });
+	await touchTarget(stop);
+	await stop.click();
+	await expect(group).toHaveAttribute("data-state", "cancelled");
+	await expect(toggle).toBeFocused();
+});
+
+test("a small screen retains separate usable navigation and summary controls", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "按键命中区域");
+	await page.setViewportSize(phone);
+	await page.goto(`/d/${delivery.id}`);
+	const toggle = page.locator(".nav-toggle");
+	await touchTarget(toggle);
+	await toggle.click();
+	for (const selector of [
+		".nav-close",
+		".org-trigger",
+		".sidebar > .nav-button",
+		'.delivery-link[aria-current="page"]',
+	]) {
+		await touchTarget(page.locator(selector));
+	}
+	await expect(page.locator(".sidebar")).toHaveCSS(
+		"transition-duration",
+		/^0s(?:, 0s)?$/,
+	);
+	await page.keyboard.press("Escape");
+	await expect(toggle).toBeFocused();
+	await page.locator(".colophon-toggle").click();
+	await touchTarget(page.getByLabel("交付摘要"));
 });
 
 test("compact member actions retain permissions and return focus to the roster", async ({

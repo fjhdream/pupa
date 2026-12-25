@@ -4,7 +4,7 @@ import {
 	type ListField,
 	type SharedContext,
 } from "@pupa/contract/context.ts";
-import type { DeliveryId } from "@pupa/contract/ids.ts";
+import type { DeliveryId, UserId } from "@pupa/contract/ids.ts";
 import { PatchContextRequest } from "@pupa/contract/web-api.ts";
 import {
 	type FormEvent,
@@ -12,7 +12,7 @@ import {
 	useId,
 	useLayoutEffect,
 	useRef,
-	useState,
+	useSyncExternalStore,
 } from "react";
 import {
 	api,
@@ -33,16 +33,44 @@ import {
 	PencilIcon,
 	TargetIcon,
 } from "../../icons.tsx";
-import { saveListEdit, saveTextEdit } from "./context-edit.ts";
+import { patchesForList, saveListEdit, saveTextEdit } from "./context-edit.ts";
 import { agreementSections, type SectionId } from "./context-view.ts";
 
-type Row = { id: string; value: string };
+interface Row {
+	id: string;
+	value: string;
+}
 
 type Editor =
 	| { kind: "closed" }
 	| { kind: "focus"; value: string; base: string }
 	| { kind: "goal"; value: string; base: string }
 	| { kind: "list"; field: ListField; items: Row[]; base: readonly string[] };
+
+interface Draft {
+	editor: Editor;
+	review: "none" | "required" | "comparing";
+	phase: "idle" | "saving" | "syncing";
+	savedSeq?: number;
+	error: ClientError | "tooLong" | null;
+}
+
+const closed: Draft = {
+	editor: { kind: "closed" },
+	review: "none",
+	phase: "idle",
+	error: null,
+};
+
+// A save can finish while another delivery is open.
+const drafts = new Map<string, Draft>();
+const listeners = new Set<() => void>();
+function subscribe(notify: () => void) {
+	listeners.add(notify);
+	return () => {
+		listeners.delete(notify);
+	};
+}
 
 const sectionIcons = {
 	goal: <TargetIcon />,
@@ -51,38 +79,63 @@ const sectionIcons = {
 	openQuestions: <AskIcon />,
 } satisfies Record<SectionId, ReactNode>;
 
-const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+function oneLine(text: string) {
+	return text.replace(/\s+/g, " ").trim();
+}
 
-export const ContextCard = ({
+export function ContextCard({
+	userId,
 	loaded,
+	lastSeq,
 	deliveryId,
 	context,
 	open,
 	setOpen,
 }: {
+	userId: UserId;
 	deliveryId: DeliveryId;
 	loaded: boolean;
+	lastSeq: number;
 	context: SharedContext;
 	open: boolean;
 	setOpen: (value: boolean) => void;
-}) => {
-	const [editor, setEditor] = useState<Editor>({ kind: "closed" });
-	const [review, setReview] = useState<"none" | "required" | "comparing">(
-		"none",
+}) {
+	const key = `${userId}:${deliveryId}`;
+	function read() {
+		return drafts.get(key) ?? closed;
+	}
+	const { editor, review, phase, error, savedSeq } = useSyncExternalStore(
+		subscribe,
+		read,
 	);
+	function update(changes: Partial<Draft>) {
+		const draft = { ...read(), ...changes };
+		if (draft.editor.kind === "closed") {
+			drafts.delete(key);
+		} else {
+			drafts.set(key, draft);
+		}
+		for (const notify of listeners) {
+			notify();
+		}
+	}
+	function setEditor(editor: Editor) {
+		return update({ editor });
+	}
+	const saving = phase !== "idle";
+	const savingLabel =
+		phase === "saving"
+			? t("正在保存…", "Saving…")
+			: t("等待同步…", "Waiting for sync…");
 	const latestRef = useRef<HTMLDivElement>(null);
-	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState<ClientError | "tooLong" | null>(null);
-	const rows = useRef(0);
+	const focusRow = useRef<number | null>(null);
 	const toggleRef = useRef<HTMLButtonElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const lastSection = useRef<string | null>(null);
 	const panelId = useId();
-	const nextRow = (value = ""): Row => {
-		rows.current += 1;
-		return { id: `row-${rows.current}`, value };
-	};
-
+	function nextRow(value = ""): Row {
+		return { id: crypto.randomUUID(), value };
+	}
 	const preview = oneLine(context.focus);
 	const written = preview !== "";
 	// Creation and the opening step can arrive in separate frames. A legacy
@@ -103,32 +156,19 @@ export const ContextCard = ({
 		!open && written && editor.kind === "closed"
 			? t(`完整约定 · ${preview}`, `Show shared context · ${preview}`)
 			: actionLabel;
-	const closeEditor = () => {
-		setEditor({ kind: "closed" });
-		setReview("none");
-		setError(null);
-	};
-	const editorKey = (value: Editor) =>
-		value.kind === "list" ? `list:${value.field}` : value.kind;
-	const draftOf = (value: Editor) => {
-		if (value.kind === "focus" || value.kind === "goal") return value.value;
-		if (value.kind === "list") {
-			return value.items.map((item) => item.value).join("\n");
-		}
-		return "";
-	};
-
-	const closePanel = () => {
+	function closeEditor() {
+		return update(closed);
+	}
+	function closePanel() {
 		setOpen(false);
 		toggleRef.current?.focus();
-	};
+	}
 
-	const openPanel = () => {
+	function openPanel() {
 		if (editor.kind !== "closed") {
 			setOpen(true);
 			return;
 		}
-		setError(null);
 		if (quickEdit) {
 			setEditor({
 				kind: "focus",
@@ -139,7 +179,7 @@ export const ContextCard = ({
 			setEditor({ kind: "closed" });
 		}
 		setOpen(true);
-	};
+	}
 
 	const editing = editor.kind === "list" ? editor.field : editor.kind;
 	const decision =
@@ -158,8 +198,39 @@ export const ContextCard = ({
 						editor.value,
 						context[editor.kind],
 					);
-	const stale = decision?.ok === false || review === "required";
-	const comparing = !stale && review === "comparing";
+	const stale = !saving && (decision?.ok === false || review === "required");
+	useLayoutEffect(() => {
+		if (
+			!loaded ||
+			phase !== "syncing" ||
+			(savedSeq !== undefined && lastSeq < savedSeq)
+		) {
+			return;
+		}
+		const submittedVisible =
+			editor.kind === "list"
+				? patchesForList(
+						editor.field,
+						context[editor.field],
+						editor.items.map((row) => row.value),
+					).length === 0
+				: editor.kind !== "closed" &&
+					editor.value.trim() === context[editor.kind];
+		if (submittedVisible) {
+			closeEditor();
+		} else if (savedSeq !== undefined || !decision?.ok) {
+			update({ phase: "idle", review: "required" });
+		}
+	});
+
+	useLayoutEffect(() => {
+		if (focusRow.current === null) return;
+		bodyRef.current
+			?.querySelectorAll<HTMLInputElement>(".context-row input")
+			[focusRow.current]?.focus();
+		focusRow.current = null;
+	});
+	const comparing = !saving && !stale && review === "comparing";
 	useLayoutEffect(() => {
 		if (comparing) latestRef.current?.focus();
 	}, [comparing]);
@@ -183,13 +254,21 @@ export const ContextCard = ({
 	}, [open, editing]);
 
 	usePanelEscape(open && !saving, "agreement", () => {
-		if (stale || comparing) return closePanel();
-		if (editor.kind === "closed") setOpen(false);
-		closeEditor();
-		toggleRef.current?.focus();
+		if (editor.kind !== "closed") {
+			if (!bodyRef.current?.contains(document.activeElement)) {
+				setOpen(false);
+				return;
+			}
+			if (stale || comparing || !decision?.ok || decision.patches.length) {
+				return closePanel();
+			}
+			closeEditor();
+			return;
+		}
+		closePanel();
 	});
 
-	const save = async (
+	async function save(
 		patches: ContextPatch[],
 		base: {
 			goal?: string;
@@ -198,39 +277,28 @@ export const ContextCard = ({
 			decisions?: readonly string[];
 			openQuestions?: readonly string[];
 		},
-	) => {
+	) {
 		if (patches.length === 0) {
 			closeEditor();
 			return;
 		}
 		const parsed = PatchContextRequest.safeParse({ patches, base });
 		if (!parsed.success) {
-			setError("tooLong");
+			update({ error: "tooLong" });
 			return;
 		}
-		const saved = editorKey(editor);
-		const submitted = draftOf(editor);
-		setSaving(true);
-		setError(null);
+		update({ phase: "saving", error: null });
 		const result = await api.patchContext(deliveryId, parsed.data);
-		setSaving(false);
-		if (!result.ok) {
-			if (isApiError(result.error, "stale_context")) {
-				setReview("required");
-			} else {
-				setError(result.error);
-			}
-			return;
+		if (result.ok) {
+			update({ phase: "syncing", savedSeq: result.contextSeq });
+		} else if (isApiError(result.error, "stale_context")) {
+			update({ phase: "idle", review: "required" });
+		} else {
+			update({ phase: "idle", error: result.error });
 		}
-		setReview("none");
-		setEditor((current) =>
-			editorKey(current) === saved && draftOf(current) === submitted
-				? { kind: "closed" }
-				: current,
-		);
-	};
+	}
 
-	const onSubmit = (event: FormEvent) => {
+	function onSubmit(event: FormEvent) {
 		event.preventDefault();
 		if (saving || editor.kind === "closed" || decision === null) return;
 		if (!decision.ok || review === "required") {
@@ -241,12 +309,11 @@ export const ContextCard = ({
 					? { ...editor, base: context[editor.field] }
 					: { ...editor, base: context[editor.kind] },
 			);
-			setReview("comparing");
-			setError(null);
+			update({ review: "comparing", error: null });
 			return;
 		}
 		void save(decision.patches, { [editing]: editor.base });
-	};
+	}
 
 	const comparison = stale ? (
 		<p className="field-error" role="alert">
@@ -269,16 +336,23 @@ export const ContextCard = ({
 	) : null;
 	const actions = (
 		<div className="context-actions">
+			{saving && (
+				<span className="sr-only" role="status">
+					{savingLabel}
+				</span>
+			)}
 			<button
 				type="submit"
 				className="button button-primary button-small"
 				disabled={saving}
 			>
-				{stale
-					? t("对照最新内容", "Compare with latest")
-					: comparing
-						? t("保存我的修改", "Save my changes")
-						: t("保存", "Save")}
+				{saving
+					? savingLabel
+					: stale
+						? t("对照最新内容", "Compare with latest")
+						: comparing
+							? t("保存我的修改", "Save my changes")
+							: t("保存", "Save")}
 			</button>
 			<button
 				type="button"
@@ -310,8 +384,11 @@ export const ContextCard = ({
 				title={actionTitle}
 				onClick={() => {
 					if (saving) return;
-					if (open) closePanel();
-					else openPanel();
+					if (open) {
+						closePanel();
+					} else {
+						openPanel();
+					}
 				}}
 			>
 				{foldedDraft ? <DraftIcon /> : <AgreementIcon />}
@@ -322,7 +399,9 @@ export const ContextCard = ({
 					</span>
 				)}
 				{foldedDraft && (
-					<span className="file-count">{t("编辑中", "Editing")}</span>
+					<span className="file-count">
+						{saving ? savingLabel : t("编辑中", "Editing")}
+					</span>
 				)}
 			</button>
 			<span
@@ -492,6 +571,10 @@ export const ContextCard = ({
 												disabled={saving}
 												onClick={() => {
 													if (saving) return;
+													focusRow.current = Math.max(
+														0,
+														Math.min(index, editor.items.length - 2),
+													);
 													setEditor({
 														...editor,
 														items:
@@ -513,6 +596,7 @@ export const ContextCard = ({
 										disabled={saving}
 										onClick={() => {
 											if (saving) return;
+											focusRow.current = editor.items.length;
 											setEditor({
 												...editor,
 												items: [...editor.items, nextRow()],
@@ -540,22 +624,24 @@ export const ContextCard = ({
 			)}
 		</section>
 	);
-};
+}
 
-const EditButton = ({
+function EditButton({
 	label,
 	onClick,
 }: {
 	label: string;
 	onClick: () => void;
-}) => (
-	<button
-		type="button"
-		className="link-button is-icon"
-		aria-label={label}
-		title={label}
-		onClick={onClick}
-	>
-		<PencilIcon />
-	</button>
-);
+}) {
+	return (
+		<button
+			type="button"
+			className="link-button is-icon"
+			aria-label={label}
+			title={label}
+			onClick={onClick}
+		>
+			<PencilIcon />
+		</button>
+	);
+}

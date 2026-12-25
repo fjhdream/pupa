@@ -1,4 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { newId } from "../packages/contract/src/ids.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../packages/contract/src/version.ts";
 import { paths } from "../packages/contract/src/web-api.ts";
 import { createDelivery } from "./room.ts";
 
@@ -215,4 +220,102 @@ test("adding an agent configures that program's own flags", async ({
 		},
 	});
 	expect(confirmed.status()).toBe(201);
+});
+
+test("machine consent follows the effective program, permissions and workspace through polling", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "核对授权范围");
+	const ready = { state: "ready", installed: true, loggedIn: true };
+	const machine = {
+		id: newId.machine(),
+		name: "工作站",
+		online: true,
+		createdAt: new Date().toISOString(),
+		programs: {
+			"claude-code": ready,
+			codex: ready,
+			cursor: ready,
+			antigravity: ready,
+		},
+		mounts: [{ name: "repo", label: "仓库" }],
+	};
+	const other = { ...machine, name: "另一台", id: newId.machine() };
+	let machines = [machine, other];
+	let failed = false;
+	await page.route(`**${paths.machines}`, (route) =>
+		failed
+			? route.abort("connectionreset")
+			: route.fulfill({
+					headers: { [contractHeader]: contractVersion.web },
+					json: { machines },
+				}),
+	);
+	await page.goto(`/d/${delivery.id}`);
+	await page
+		.locator(".room-header")
+		.getByRole("button", { name: "添加 Agent" })
+		.click();
+	const dialog = page.getByRole("dialog", { name: "添加 Agent" });
+	function radio(name: string) {
+		return dialog.getByRole("radio", { name, exact: true });
+	}
+	const consent = dialog.getByRole("checkbox", {
+		name: /我同意交付里的所有人/,
+	});
+	const submit = dialog.getByRole("button", { name: "添加 Agent" });
+	await radio("工作站").check();
+	await consent.check();
+	await expect(submit).toBeEnabled();
+	await radio("Codex").check();
+	await expect(consent).not.toBeChecked();
+	await consent.check();
+	await radio("Claude Code").check();
+	await expect(consent).not.toBeChecked();
+	await consent.check();
+	await dialog.getByText("高级设置").click();
+	await dialog.getByRole("button", { name: /权限模式/ }).click();
+	await dialog.getByRole("radio", { name: /bypassPermissions/ }).check();
+	await expect(consent).not.toBeChecked();
+	const risk = dialog.getByRole("checkbox", {
+		name: /我了解放宽或关闭这些限制/,
+	});
+	for (const target of ["仓库", "手动同步", "另一台", "工作站"]) {
+		await risk.check();
+		await consent.check();
+		await expect(submit).toBeEnabled();
+		await radio(target).check();
+		await expect(consent).not.toBeChecked();
+		await expect(risk).not.toBeChecked();
+		await expect(submit).toBeDisabled();
+	}
+	await radio("仓库").check();
+	await risk.check();
+	await consent.check();
+	failed = true;
+	await expect(
+		dialog.getByRole("alert").filter({ hasText: "机器状态未更新" }),
+	).toBeVisible();
+	await expect(submit).toBeDisabled();
+	failed = false;
+	await expect(dialog.getByText("机器状态已更新")).toBeVisible();
+	await expect(submit).toBeEnabled();
+	machine.mounts = [];
+	await expect(dialog.getByText(/挂载目录「repo」不可用/)).toBeVisible();
+	await expect(radio("Pupa 远程工作桌")).not.toBeChecked();
+	await expect(submit).toBeDisabled();
+	await radio("Pupa 远程工作桌").check();
+	await expect(risk).not.toBeChecked();
+	await expect(consent).not.toBeChecked();
+	await risk.check();
+	await consent.check();
+	machines = [other];
+	await expect(dialog.getByText(/所选运行位置不可用/)).toBeVisible();
+	await expect(radio("服务器")).not.toBeChecked();
+	await expect(radio("另一台")).not.toBeChecked();
+	await expect(submit).toBeDisabled();
+	await radio("另一台").check();
+	await expect(consent).not.toBeChecked();
+	await expect(risk).not.toBeChecked();
 });

@@ -1,7 +1,7 @@
 import { type ESTree, type Plugin, parseSync, Visitor } from "vite";
 
-// Keep both languages available offline after startup. Only fixed pairs go in
-// the catalog. Values from the room and dynamic messages stay at the call site.
+// Keep both languages available offline after startup. Only static text goes
+// in the catalog. Values from the room stay at the call site.
 export function interfaceCopy(): Plugin {
 	const pairs = new Map<string, number>();
 	let href = "";
@@ -43,19 +43,38 @@ export function interfaceCopy(): Plugin {
 				if (call.callee.type !== "Identifier" || call.callee.name !== "t") {
 					return;
 				}
-				const [zh, en] = call.arguments;
-				if (
-					zh?.type !== "Literal" ||
-					typeof zh.value !== "string" ||
-					en?.type !== "Literal" ||
-					typeof en.value !== "string"
-				) {
-					return;
+				if (call.start < cursor || call.arguments.length !== 2) return;
+				let slot = 0;
+				const texts = [];
+				let args = "";
+				for (const literal of call.arguments) {
+					if (literal.type === "Literal" && typeof literal.value === "string") {
+						if (/\{\d+\}/.test(literal.value)) return;
+						texts.push(literal.value);
+						continue;
+					}
+					if (literal.type !== "TemplateLiteral") {
+						if (literal.type === "SpreadElement") return;
+						texts.push(`{${slot++}}`);
+						args += `,(${source.slice(literal.start, literal.end)})`;
+						continue;
+					}
+					let text = "";
+					for (const [i, part] of literal.quasis.entries()) {
+						const cooked = part.value.cooked;
+						if (cooked == null || /\{\d+\}/.test(cooked)) return;
+						text += cooked;
+						const expr = literal.expressions[i];
+						if (!expr) continue;
+						text += `{${slot++}}`;
+						args += `,\`\${${source.slice(expr.start, expr.end)}}\``;
+					}
+					texts.push(text);
 				}
-				const pair = JSON.stringify([zh.value, en.value]);
+				const pair = JSON.stringify(texts);
 				const index = pairs.get(pair) ?? pairs.size;
 				pairs.set(pair, index);
-				output += `${source.slice(cursor, call.start)}t.label(${index})`;
+				output += `${source.slice(cursor, call.start)}t(${index}${args})`;
 				cursor = call.end;
 			}
 			new Visitor({ CallExpression: visitCallExpression }).visit(program);

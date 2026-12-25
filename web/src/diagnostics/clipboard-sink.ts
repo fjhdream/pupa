@@ -49,6 +49,9 @@ type TextAreaLike = {
 };
 
 type DocumentLike = {
+	activeElement?: {
+		focus?: (options: { preventScroll: boolean }) => void;
+	} | null;
 	body: DomParentLike | null;
 	visibilityState?: string;
 	createElement: (tag: "textarea") => TextAreaLike;
@@ -111,6 +114,7 @@ const copySelection = (text: string, parent: DomParentLike | null): boolean => {
 		left: "0",
 		opacity: "0",
 	});
+	const focused = doc.activeElement;
 	target.append(area);
 	try {
 		area.focus({ preventScroll: true });
@@ -120,6 +124,7 @@ const copySelection = (text: string, parent: DomParentLike | null): boolean => {
 		return false;
 	} finally {
 		area.remove();
+		focused?.focus?.({ preventScroll: true });
 	}
 };
 

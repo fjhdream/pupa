@@ -120,3 +120,40 @@ test("窄屏逐张重试，关闭预览后完整显示原缩略图", async ({ pa
 	await buttons.first().press("Enter");
 	await expect(page.getByRole("textbox", { name: "消息" })).toBeFocused();
 });
+
+test("paste reports unsupported files and permanent upload errors require replacement", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "粘贴失败");
+	await page.goto(`/d/${delivery.id}`);
+	const field = page.getByRole("textbox", { name: "消息" });
+	await field.waitFor();
+	await page.evaluate(`(() => {
+		const element = document.querySelector(".composer textarea");
+		const data = new DataTransfer();
+		data.items.add(new File(["bad"], "bad.zip", { type: "application/zip" }));
+		element.dispatchEvent(
+			new ClipboardEvent("paste", {
+				clipboardData: data,
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	})()`);
+	await expect(page.locator(".composer-error")).toContainText("bad.zip");
+	await page.route("**/images/uploads", (route) =>
+		route.fulfill({
+			status: 400,
+			json: { error: { code: "invalid_request", message: "Invalid image" } },
+		}),
+	);
+	await page.locator(".composer input[type=file]").setInputFiles({
+		name: "invalid.png",
+		mimeType: "image/png",
+		buffer: Buffer.from("invalid"),
+	});
+	await expect(page.locator(".attach-tray")).toContainText("更换文件");
+	await expect(page.getByRole("button", { name: /重试上传/ })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: /移除图片/ })).toBeEnabled();
+});

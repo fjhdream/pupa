@@ -99,7 +99,11 @@ const note = (line: string) => process.stderr.write(`${line}\n`);
 const rel = (path: string) => relative(repoRoot, path) || ".";
 
 const git = (...args: string[]) =>
-	execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+	execFileSync("git", args, {
+		cwd: repoRoot,
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
 
 const childEnv = (settings: Record<string, string>) => ({
 	...Object.fromEntries(

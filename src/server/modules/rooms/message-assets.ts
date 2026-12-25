@@ -114,7 +114,7 @@ export const bindMessageAssets = async ({
 	reused: readonly ImageId[];
 }): Promise<
 	| { ok: true; images: MessageImage[]; toPromote: AssetPromotion[] }
-	| { ok: false; reason: AssetBindFailure }
+	| { ok: false; reason: AssetBindFailure; imageId: ImageId }
 > => {
 	const bound = referencedImageIds(state);
 	const images: MessageImage[] = [];
@@ -122,12 +122,12 @@ export const bindMessageAssets = async ({
 
 	for (const imageId of requested) {
 		if (bound.has(imageId) || images.some((image) => image.id === imageId)) {
-			return { ok: false, reason: "bound" };
+			return { ok: false, reason: "bound", imageId };
 		}
 		const claim = await store.imageClaim(deliveryId, imageId);
 		if (claim !== undefined) {
 			if (claim.status === "committed" || claim.messageId !== null) {
-				return { ok: false, reason: "bound" };
+				return { ok: false, reason: "bound", imageId };
 			}
 			const nowIso = new Date().toISOString();
 			if (
@@ -135,7 +135,7 @@ export const bindMessageAssets = async ({
 				(claim.expiresAt !== null &&
 					Date.parse(claim.expiresAt) <= Date.parse(nowIso))
 			) {
-				return { ok: false, reason: "missing" };
+				return { ok: false, reason: "missing", imageId };
 			}
 			const boundClaim = await store.bindImageClaimToMessage({
 				deliveryId,
@@ -149,9 +149,9 @@ export const bindMessageAssets = async ({
 					after !== undefined &&
 					(after.status === "committed" || after.messageId !== null)
 				) {
-					return { ok: false, reason: "bound" };
+					return { ok: false, reason: "bound", imageId };
 				}
-				return { ok: false, reason: "missing" };
+				return { ok: false, reason: "missing", imageId };
 			}
 			images.push(claimToMessageImage(boundClaim));
 			toPromote.push({
@@ -162,7 +162,7 @@ export const bindMessageAssets = async ({
 			continue;
 		}
 		const legacy = readImage(dataDir, deliveryId, imageId);
-		if (legacy === undefined) return { ok: false, reason: "missing" };
+		if (legacy === undefined) return { ok: false, reason: "missing", imageId };
 		images.push(legacy.image);
 	}
 
@@ -170,7 +170,7 @@ export const bindMessageAssets = async ({
 		if (images.some((image) => image.id === imageId)) continue;
 		const isCommitted =
 			bound.has(imageId) || (await store.hasImageRef(deliveryId, imageId));
-		if (!isCommitted) return { ok: false, reason: "missing" };
+		if (!isCommitted) return { ok: false, reason: "missing", imageId };
 		const claim = await store.imageClaim(deliveryId, imageId);
 		if (claim !== undefined) {
 			images.push(claimToMessageImage(claim));
@@ -189,7 +189,7 @@ export const bindMessageAssets = async ({
 			continue;
 		}
 		const legacy = readImage(dataDir, deliveryId, imageId);
-		if (legacy === undefined) return { ok: false, reason: "missing" };
+		if (legacy === undefined) return { ok: false, reason: "missing", imageId };
 		images.push(legacy.image);
 	}
 

@@ -29,6 +29,7 @@ import {
 	type ReplyOf,
 } from "@pupa/contract/route.ts";
 import {
+	contextSequenceHeader,
 	contractHeader,
 	contractQuery,
 	contractVersion,
@@ -70,7 +71,7 @@ const UnknownApiError = z.object({
 });
 
 export type Result<T> =
-	| { ok: true; value: T }
+	| { ok: true; value: T; contextSeq?: number }
 	| { ok: false; error: ClientError };
 
 const sessionListeners = new Set<() => void>();
@@ -175,7 +176,12 @@ const parseResponse = async <T>(
 	const payload = await readBody(response).catch(() => undefined);
 	if (response.ok) {
 		const parsed = schema.safeParse(payload);
-		if (parsed.success) return { ok: true, value: parsed.data };
+		if (parsed.success) {
+			const seq = Number(response.headers.get(contextSequenceHeader));
+			return Number.isSafeInteger(seq) && seq > 0
+				? { ok: true, value: parsed.data, contextSeq: seq }
+				: { ok: true, value: parsed.data };
+		}
 		const error: ClientError = {
 			kind: "unexpected",
 			status: response.status,
@@ -271,6 +277,7 @@ const request = async <T>(
 				? { headers: tracedHeaders(traceId), signal }
 				: {
 						method: write.method,
+						signal,
 						headers: tracedHeaders(traceId, {
 							"content-type": "application/json",
 						}),
@@ -318,6 +325,9 @@ const call = <R extends AnyRoute>(
 					method: route.method,
 					body: route.method === "POST" ? (input.body ?? {}) : undefined,
 				},
+		route.pattern === webApi.syncWorkspace.pattern
+			? undefined
+			: AbortSignal.timeout(30_000),
 	);
 
 const legacyUploadImage = async (

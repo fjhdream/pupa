@@ -693,6 +693,7 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 		await expect(dialog.locator("#warn")).toBeHidden();
 
 		await address.fill(server.url);
+		await expect(dialog.locator("#leave")).toContainText("未发送的消息");
 		await dialog.getByRole("button", { name: "连接" }).click();
 		const serviceOrigin = new URL(server.url).origin;
 		const second = await pageAt(started.app, serviceOrigin);
@@ -1287,6 +1288,27 @@ test("an update downloaded through the system proxy is staged, and Pupa -> 重�
 			enabled: true,
 		});
 
+		const warning = await app.evaluate(async ({ dialog, Menu }, id) => {
+			const prompt = Promise.withResolvers<Electron.MessageBoxOptions>();
+			dialog.showMessageBox = async (
+				...args:
+					| [Electron.MessageBoxOptions]
+					| [Electron.BaseWindow, Electron.MessageBoxOptions]
+			) => {
+				prompt.resolve(args.length === 1 ? args[0] : args[1]);
+				return { response: 1, checkboxChecked: false };
+			};
+			Menu.getApplicationMenu()?.getMenuItemById(id)?.click();
+			return prompt.promise;
+		}, updateMenuId);
+		expect(warning.detail).toContain("unsent messages");
+		expect(warning.defaultId).toBe(warning.cancelId);
+		await app.evaluate(({ dialog }) => {
+			dialog.showMessageBox = async () => ({
+				response: 0,
+				checkboxChecked: false,
+			});
+		});
 		const exited = once(started.child, "exit");
 		await choose(started, updateMenuId);
 		expect(await exited).toEqual([0, null]);

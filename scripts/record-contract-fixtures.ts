@@ -185,6 +185,16 @@ try {
 		ana.post(paths.messages(delivery.id), message),
 		message,
 	);
+	const receipt = {
+		body: "",
+		clientMessageId: message.clientMessageId,
+		checkOnly: true,
+	};
+	await recorded(
+		"postMessage",
+		ana.post(paths.messages(delivery.id), receipt),
+		receipt,
+	);
 	const png = Buffer.from(
 		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
 		"base64",
@@ -241,6 +251,7 @@ try {
 	const withImage = {
 		body: "看这张图",
 		images: [uploaded.image.id],
+		imageOrder: [uploaded.image.id],
 		clientMessageId: newId.clientMessage(),
 		sync: { pull: true, push: false },
 	};
@@ -249,7 +260,10 @@ try {
 		ana.post(paths.messages(delivery.id), withImage),
 		withImage,
 	);
-	const promoteBody = { summary: "从聊天附件收录" };
+	const promoteBody = {
+		summary: "从聊天附件收录",
+		expectedLatestSourceId: null,
+	};
 	await recorded(
 		"promoteImage",
 		ana.post(paths.promoteImage(delivery.id, uploaded.image.id), promoteBody),
@@ -351,7 +365,10 @@ try {
 	);
 	assert.equal(await downloadedArtifact.text(), artifactBytes.toString("utf8"));
 
-	const acceptRequest = { note: "确认作为正式版本" };
+	const acceptRequest = {
+		note: "确认作为正式版本",
+		expectedLatestArtifactId: uploadedArtifact.artifact.id,
+	};
 	await recorded(
 		"acceptArtifact",
 		ana.post(

@@ -1,11 +1,10 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { ArtifactId, EditionId, MemberId } from "@pupa/contract/ids.ts";
+import type { EditionId, MemberId } from "@pupa/contract/ids.ts";
 import {
 	editionContributors,
 	latestArtifactSeq,
 	latestArtifacts,
 	latestEdition,
-	type MemberContributionCount,
 	orderedEditions,
 	type RoomArtifactRecord,
 	type RoomState,
@@ -19,7 +18,6 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { fullTimestamp, proofDate } from "../../format.ts";
 import { t } from "../../i18n.ts";
@@ -36,33 +34,27 @@ import {
 import { memberDisplayName } from "../../labels.ts";
 import { reviewLabels, reviewOf } from "../../review.ts";
 import {
-	ArtifactKindIcon,
-	DeliverableKindBadge,
-	ExternalOpen,
-} from "./ArtifactPanel.tsx";
-import {
 	type ConfirmFinalizeSnapshot,
 	FinalizeEditionDialog,
 	ProofSheet,
 	ReopenDeliveryDialog,
 } from "./ColophonDialogs.tsx";
+import { ContributorRow, ManifestItem } from "./ColophonRows.tsx";
 import {
-	artifactMetaLine,
-	artifactSecondaryExcerpt,
 	defaultEditionSummary,
+	draftSummary,
 	editionCaption,
-	externalUrlOf,
 } from "./deliverables.ts";
 import "./artifact-proof.css";
 
 export interface ColophonDraft {
 	readonly summary: string | null;
-	readonly excludedIds: ReadonlySet<ArtifactId>;
+	readonly excluded: ReadonlyMap<RoomArtifactRecord["lineageKey"], number>;
 }
 
 export const emptyColophonDraft: ColophonDraft = {
 	summary: null,
-	excludedIds: new Set(),
+	excluded: new Map(),
 };
 
 interface DeliveryColophonProps {
@@ -72,6 +64,10 @@ interface DeliveryColophonProps {
 	readonly canAccept: boolean;
 	readonly editionId?: EditionId;
 	readonly draft: ColophonDraft;
+	readonly justFinalized: boolean;
+	readonly onFinalized: (id: EditionId) => void;
+	readonly saving: boolean;
+	readonly onSavingChange: (pending: boolean) => void;
 	readonly onDraftChange: Dispatch<SetStateAction<ColophonDraft>>;
 	readonly onSelectEdition: (editionId?: EditionId) => void;
 	readonly onOpenArtifact: (artifact: RoomArtifactRecord) => void;
@@ -84,163 +80,6 @@ interface DeliveryColophonProps {
 	readonly modal: boolean;
 }
 
-const unknownMember = {
-	kind: "human" as const,
-	userId: undefined,
-	get displayName() {
-		return t("未知成员", "Unknown member");
-	},
-};
-
-function ContribChip({
-	member,
-	count,
-	unit,
-}: {
-	readonly member: Member | typeof unknownMember;
-	readonly count?: number;
-	readonly unit?: (count: number) => string;
-}) {
-	return (
-		<>
-			<Avatar member={member} size="sm" />
-			<span className="colophon-contrib-name">{member.displayName}</span>
-			{member.kind === "agent" && <span className="badge">Agent</span>}
-			{count !== undefined && unit !== undefined && (
-				<span className="colophon-contrib-count">
-					{count} {unit(count)}
-				</span>
-			)}
-		</>
-	);
-}
-
-function ContributorRow({
-	label,
-	memberId,
-	items,
-	unit,
-	memberById,
-	renderDiscussion,
-}: {
-	readonly label: string;
-	readonly memberId?: MemberId | null;
-	readonly items?: readonly MemberContributionCount[];
-	readonly unit?: (count: number) => string;
-	readonly memberById: ReadonlyMap<MemberId, Member>;
-	readonly renderDiscussion?: (id: MemberId, chip: ReactNode) => ReactNode;
-}) {
-	if (items !== undefined) {
-		if (items.length === 0) return null;
-		return (
-			<div className="colophon-contrib-row">
-				<dt>{label}</dt>
-				<dd>
-					<ul className="colophon-contrib-list">
-						{items.map(({ memberId: id, count }) => {
-							const chip = (
-								<ContribChip
-									key={id}
-									member={memberById.get(id) ?? unknownMember}
-									count={count}
-									unit={unit}
-								/>
-							);
-							return renderDiscussion ? (
-								<li key={id}>{renderDiscussion(id, chip)}</li>
-							) : (
-								<li key={id} className="colophon-contrib-chip">
-									{chip}
-								</li>
-							);
-						})}
-					</ul>
-				</dd>
-			</div>
-		);
-	}
-	const member =
-		memberId !== undefined && memberId !== null
-			? memberById.get(memberId)
-			: undefined;
-	if (member === undefined) return null;
-	return (
-		<div className="colophon-contrib-row">
-			<dt>{label}</dt>
-			<dd>
-				<span className="colophon-contrib-chip">
-					<ContribChip member={member} />
-				</span>
-			</dd>
-		</div>
-	);
-}
-
-function ManifestItem({
-	artifact,
-	memberById,
-	selectable,
-	included,
-	onToggle,
-	onOpen,
-}: {
-	readonly artifact: RoomArtifactRecord;
-	readonly memberById: ReadonlyMap<MemberId, Member>;
-	readonly selectable: boolean;
-	readonly included: boolean;
-	readonly onToggle?: (id: ArtifactId) => void;
-	readonly onOpen: (artifact: RoomArtifactRecord) => void;
-}) {
-	const externalUrl = externalUrlOf(artifact.source);
-	const excerpt = artifactSecondaryExcerpt(artifact.source, artifact.summary);
-	return (
-		<li
-			className="colophon-manifest-item"
-			data-excluded={selectable && !included ? "true" : undefined}
-		>
-			{selectable && onToggle !== undefined && (
-				<label className="colophon-check">
-					<input
-						type="checkbox"
-						checked={included}
-						aria-label={t(`包含 ${artifact.name}`, `Include ${artifact.name}`)}
-						onChange={() => onToggle(artifact.id)}
-					/>
-				</label>
-			)}
-			<button
-				type="button"
-				className="colophon-item-link"
-				title={artifact.name}
-				aria-label={t(
-					`查看 ${artifact.name} v${artifact.version}`,
-					`View ${artifact.name} v${artifact.version}`,
-				)}
-				onClick={() => onOpen(artifact)}
-			>
-				<ArtifactKindIcon source={artifact.source} />
-				<span className="colophon-item-body">
-					<span className="colophon-item-head">
-						<strong>{artifact.name}</strong>
-						<DeliverableKindBadge source={artifact.source} />
-						<span className="artifact-version">v{artifact.version}</span>
-					</span>
-					<span className="colophon-item-meta">
-						<span>{memberDisplayName(memberById, artifact.createdBy)}</span>
-						<span>{artifactMetaLine(artifact.source)}</span>
-					</span>
-					{excerpt !== undefined && (
-						<span className="colophon-item-excerpt">{excerpt}</span>
-					)}
-				</span>
-			</button>
-			{externalUrl !== undefined && (
-				<ExternalOpen url={externalUrl} name={artifact.name} />
-			)}
-		</li>
-	);
-}
-
 export function DeliveryColophon({
 	delivery,
 	state,
@@ -248,6 +87,10 @@ export function DeliveryColophon({
 	canAccept,
 	editionId,
 	draft,
+	justFinalized,
+	onFinalized,
+	saving,
+	onSavingChange,
 	onDraftChange,
 	onSelectEdition,
 	onOpenArtifact,
@@ -269,16 +112,76 @@ export function DeliveryColophon({
 	const nextEditionNumber = (currentLatestEdition?.number ?? 0) + 1;
 
 	const latest = latestArtifacts(state);
-	const effectiveSummary =
-		draft.summary ?? defaultEditionSummary(state.context.focus);
-	const { excludedIds } = draft;
+	const effectiveSummary = draftSummary(state, draft.summary);
+	const { excluded } = draft;
+	const request =
+		state.deliveryReview.kind === "review" ? state.deliveryReview : undefined;
+	const latestSeq = latestArtifactSeq(state);
+	const [openedSeq] = useState(latestSeq);
+	const changed =
+		latestSeq !== openedSeq ||
+		latest.some(
+			(item) =>
+				excluded.has(item.lineageKey) &&
+				excluded.get(item.lineageKey) !== item.version,
+		);
+	const [played, setPlayed] = useState<EditionId>();
+	const animate =
+		justFinalized &&
+		selectedEdition !== undefined &&
+		played !== selectedEdition.id;
+	useLayoutEffect(() => {
+		if (!animate) return;
+		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+			setPlayed(editionId);
+			return;
+		}
+		const timeout = window.setTimeout(() => setPlayed(editionId), 300);
+		return () => window.clearTimeout(timeout);
+	}, [animate, editionId]);
 	const [busyAction, setBusyAction] = useState<
 		"finalize" | "review" | "reopen" | null
 	>(null);
-	const [error, setError] = useState<ClientError | "limit" | null>(null);
+	const [error, setError] = useState<ClientError | "limit" | "changed" | null>(
+		null,
+	);
 	const [confirmFinalize, setConfirmFinalize] =
 		useState<ConfirmFinalizeSnapshot | null>(null);
 	const [reopenOpen, setReopenOpen] = useState(false);
+	useLayoutEffect(() => {
+		if (
+			confirmFinalize !== null &&
+			(confirmFinalize.expectedLatestArtifactSeq !== latestSeq ||
+				confirmFinalize.expectedEditionNumber !== nextEditionNumber - 1 ||
+				confirmFinalize.summary !== defaultEditionSummary(effectiveSummary) ||
+				!canAccept ||
+				selectedEdition !== undefined)
+		) {
+			setConfirmFinalize(null);
+			setError("changed");
+		}
+		if (
+			reopenOpen &&
+			busyAction === null &&
+			(!canAccept ||
+				review !== "final" ||
+				selectedEdition?.id !== currentLatestEdition?.id)
+		) {
+			setReopenOpen(false);
+			setError("changed");
+		}
+	}, [
+		confirmFinalize,
+		latestSeq,
+		nextEditionNumber,
+		effectiveSummary,
+		canAccept,
+		selectedEdition,
+		reopenOpen,
+		busyAction,
+		review,
+		currentLatestEdition?.id,
+	]);
 	const [reopenReason, setReopenReason] = useState("");
 	const [reopenError, setReopenError] = useState<ClientError | null>(null);
 	const editionLabel = t("交付印本", "Delivery edition");
@@ -347,7 +250,7 @@ export function DeliveryColophon({
 	const viewingDraft = selectedEdition === undefined;
 	const showDraftOption = hasLiveDraft || viewingDraft;
 	const selectedDraftArtifacts = latest.filter(
-		(item) => !excludedIds.has(item.id),
+		(item) => !excluded.has(item.lineageKey),
 	);
 	const displayedArtifacts = viewingDraft
 		? latest
@@ -379,15 +282,13 @@ export function DeliveryColophon({
 		onSelectEdition(next);
 	}
 
-	function toggleIncluded(id: ArtifactId) {
+	function toggleIncluded(artifact: RoomArtifactRecord) {
 		onDraftChange((prev) => {
-			const next = new Set(prev.excludedIds);
-			if (next.has(id)) {
-				next.delete(id);
-			} else {
-				next.add(id);
+			const next = new Map(prev.excluded);
+			if (!next.delete(artifact.lineageKey)) {
+				next.set(artifact.lineageKey, artifact.version);
 			}
-			return { ...prev, excludedIds: next };
+			return { ...prev, excluded: next };
 		});
 	}
 
@@ -395,20 +296,23 @@ export function DeliveryColophon({
 		if (busyAction !== null) return;
 		setError(null);
 		setBusyAction("finalize");
+		onSavingChange(true);
 		const result = await api.finalizeEdition(delivery.id, {
 			summary: snapshot.summary,
 			artifactIds: snapshot.artifactIds,
 			expectedEditionNumber: snapshot.expectedEditionNumber,
 			expectedLatestArtifactSeq: snapshot.expectedLatestArtifactSeq,
 		});
+		onSavingChange(false);
 		setBusyAction(null);
 		if (!result.ok) {
 			setError(result.error);
 			return;
 		}
-		onDraftChange(emptyColophonDraft);
-		focusOutcomeNext.current = true;
-		onSelectEdition(result.value.edition.id);
+		focusOutcomeNext.current =
+			document.activeElement === document.body ||
+			!!document.activeElement?.closest(".artifact-proof");
+		onFinalized(result.value.edition.id);
 	}
 
 	function startFinalize() {
@@ -427,6 +331,7 @@ export function DeliveryColophon({
 				: { previousEditionNumber: currentLatestEdition.number }),
 		};
 		if (
+			changed ||
 			snapshot.artifactIds.length === 0 ||
 			currentLatestEdition !== undefined
 		) {
@@ -440,11 +345,10 @@ export function DeliveryColophon({
 		if (busyAction !== null) return;
 		setError(null);
 		setBusyAction("review");
+		onSavingChange(true);
 		const trimmed = defaultEditionSummary(effectiveSummary);
-		const result = await api.requestReview(
-			delivery.id,
-			trimmed === "" ? {} : { summary: trimmed },
-		);
+		const result = await api.requestReview(delivery.id, { summary: trimmed });
+		onSavingChange(false);
 		setBusyAction(null);
 		if (!result.ok) setError(result.error);
 	}
@@ -569,7 +473,13 @@ export function DeliveryColophon({
 									>
 										{proofDate(selectedEdition.finalizedAt)}
 									</time>
-									<span className="proof-stamp">{t("定稿", "Signed off")}</span>
+									<span
+										className="proof-stamp"
+										data-just-finalized={animate ? "true" : undefined}
+										onAnimationEnd={() => setPlayed(selectedEdition.id)}
+									>
+										{t("定稿", "Signed off")}
+									</span>
 								</>
 							) : (
 								<span className="colophon-draft-status" data-review={review}>
@@ -580,12 +490,23 @@ export function DeliveryColophon({
 						</div>
 					</div>
 
-					{(showSummaryInput || readonlySummary !== "") && (
+					{(showSummaryInput ||
+						readonlySummary !== "" ||
+						(viewingDraft && request?.requestedBy)) && (
 						<section
 							className="colophon-section"
 							aria-label={showSummaryInput ? undefined : summaryLabel}
 						>
 							<h2 className="colophon-heading">{summaryLabel}</h2>
+							{viewingDraft && request?.requestedBy && (
+								<span>
+									{memberDisplayName(memberById, request.requestedBy)}{" "}
+									{t("已提交确认", "submitted for review")}
+									{request.summary !== undefined &&
+										request.summary !== effectiveSummary &&
+										` · ${request.summary}`}
+								</span>
+							)}
 							{showSummaryInput ? (
 								<label className="field">
 									<span className="sr-only">{summaryLabel}</span>
@@ -594,7 +515,7 @@ export function DeliveryColophon({
 										className="input"
 										maxLength={400}
 										value={effectiveSummary}
-										disabled={busyAction !== null}
+										disabled={busyAction !== null || saving}
 										placeholder={t("一句交付摘要（可选）", "Optional summary")}
 										aria-label={summaryLabel}
 										onChange={(event) => {
@@ -625,6 +546,14 @@ export function DeliveryColophon({
 								</span>
 							)}
 						</div>
+						{viewingDraft && changed && (
+							<span role="status">
+								{t(
+									"清单已更新，请核对新版和排除项。",
+									"Review changes and exclusions.",
+								)}
+							</span>
+						)}
 						{displayedArtifacts.length === 0 ? (
 							<p className="colophon-empty">
 								{t("无文件直接定稿", "Sign off without files")}
@@ -640,7 +569,8 @@ export function DeliveryColophon({
 										artifact={artifact}
 										memberById={memberById}
 										selectable={viewingDraft && canAccept}
-										included={!excludedIds.has(artifact.id)}
+										disabled={busyAction !== null || saving}
+										included={!excluded.has(artifact.lineageKey)}
 										onToggle={toggleIncluded}
 										onOpen={onOpenArtifact}
 									/>
@@ -724,12 +654,14 @@ export function DeliveryColophon({
 			<div className="proof-actions">
 				{error !== null && (
 					<span className="form-error" role="alert">
-						{error === "limit"
-							? t(
-									"单版最多纳入 64 项交付物，请取消部分勾选。",
-									"An edition can include up to 64 deliverables. Deselect some items.",
-								)
-							: errorText(error)}
+						{error === "changed"
+							? t("内容已变更，请重新核对印本。", "Review the updated edition.")
+							: error === "limit"
+								? t(
+										"单版最多纳入 64 项交付物，请取消部分勾选。",
+										"An edition can include up to 64 deliverables. Deselect some items.",
+									)
+								: errorText(error)}
 					</span>
 				)}
 				{selectedEdition !== undefined ? (
@@ -764,7 +696,7 @@ export function DeliveryColophon({
 								<button
 									type="button"
 									className="button"
-									disabled={busyAction !== null}
+									disabled={busyAction !== null || saving}
 									onClick={() => {
 										setError(null);
 										setReopenOpen(true);
@@ -775,14 +707,15 @@ export function DeliveryColophon({
 								</button>
 							)}
 					</>
+				) : review === "final" && currentLatestEdition ? (
+					latestLink
 				) : canAccept ? (
 					<>
-						{review === "final" && latestLink}
 						{review === "working" && (
 							<button
 								type="button"
 								className="button"
-								disabled={busyAction !== null}
+								disabled={busyAction !== null || saving}
 								onClick={() => void submitReviewRequest()}
 							>
 								{busyAction === "review" ? <Spinner /> : <ProofreadIcon />}
@@ -794,7 +727,7 @@ export function DeliveryColophon({
 						<button
 							type="button"
 							className="button button-primary"
-							disabled={busyAction !== null}
+							disabled={busyAction !== null || saving}
 							onClick={startFinalize}
 						>
 							{busyAction === "finalize" ? <Spinner /> : <ApproveIcon />}
@@ -810,7 +743,7 @@ export function DeliveryColophon({
 				)}
 			</div>
 
-			{confirmFinalize !== null && (
+			{confirmFinalize !== null && canAccept && (
 				<FinalizeEditionDialog
 					deliveryTitle={delivery.title}
 					snapshot={confirmFinalize}

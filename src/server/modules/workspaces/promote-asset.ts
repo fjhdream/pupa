@@ -1,7 +1,5 @@
 import type { Hono } from "hono";
-import type { EventBody } from "../../../../packages/contract/src/events.ts";
 import {
-	type DeliveryId,
 	ImageId,
 	type MemberId,
 	newId,
@@ -14,7 +12,7 @@ import {
 import {
 	ArtifactName,
 	cleanArtifactName,
-	type RoomArtifact,
+	RoomArtifact,
 	type Sha256,
 } from "../../../../packages/contract/src/workspaces.ts";
 import { type Gate, mount, notFound, withBody } from "../../http.ts";
@@ -26,19 +24,15 @@ import {
 	sha256OfStream,
 } from "../images/index.ts";
 import type { Seat } from "../rooms/index.ts";
-import {
-	artifactRowToRoomArtifact,
-	type RoomTransactionRunner,
-} from "./server-workspace.ts";
+import { artifactRowToRoomArtifact } from "./server-workspace.ts";
 import type { WorkspacesStore } from "./store.ts";
 
 export const promoteImageToArtifact = async ({
 	store,
 	objectStore,
 	dataDir,
-	append,
-	inTransaction,
-	deliveryId,
+	room,
+	expectedLatestSourceId,
 	imageId,
 	memberId,
 	name,
@@ -48,15 +42,12 @@ export const promoteImageToArtifact = async ({
 	store: WorkspacesStore;
 	objectStore: ObjectStore;
 	dataDir: string;
-	append: (events: readonly EventBody[]) => Promise<unknown>;
-	inTransaction?: RoomTransactionRunner;
-	deliveryId: DeliveryId;
+	room: Seat["room"];
 	imageId: ImageId;
 	memberId: MemberId;
-	name?: string;
-	summary?: string;
 	nowIso: string;
-}): Promise<RoomArtifact | undefined> => {
+} & PromoteImageRequest): Promise<RoomArtifact | undefined> => {
+	const deliveryId = room.delivery.id;
 	if (!(await store.hasImageRef(deliveryId, imageId))) return undefined;
 
 	const claim = await store.imageClaim(deliveryId, imageId);
@@ -145,10 +136,26 @@ export const promoteImageToArtifact = async ({
 
 	const cleanName = ArtifactName.parse(cleanArtifactName(name ?? defaultName));
 	const trimmedSummary = summary?.trim();
-	const runTx: RoomTransactionRunner =
-		inTransaction ??
-		((work) => store.transaction(deliveryId, () => work(append)));
-	return runTx(async (txAppend) => {
+	return room.transaction(async () => {
+		if (expectedLatestSourceId !== undefined) {
+			const artifacts = [...room.state().artifacts.values()];
+			// Older publications have no source ID. Reuse an identical file without inventing one.
+			const latest =
+				artifacts.findLast((artifact) => artifact.sourceImageId === imageId) ??
+				artifacts.findLast(
+					(artifact) =>
+						artifact.sourceImageId === undefined &&
+						artifact.runId === null &&
+						artifact.workspaceId === null &&
+						artifact.name === cleanName &&
+						artifact.source.kind === "file" &&
+						artifact.source.mediaType === mediaType &&
+						artifact.source.sha256 === sha256,
+				);
+			if ((latest?.id ?? null) !== expectedLatestSourceId) {
+				return latest && RoomArtifact.parse(latest);
+			}
+		}
 		const row = await store.insertRoomArtifact({
 			id: newId.artifact(),
 			deliveryId,
@@ -166,8 +173,11 @@ export const promoteImageToArtifact = async ({
 				: { summary: trimmedSummary }),
 			createdAt: nowIso,
 		});
-		const artifact = artifactRowToRoomArtifact(row);
-		await txAppend([{ kind: "artifact.published", artifact }]);
+		const artifact = {
+			...artifactRowToRoomArtifact(row),
+			sourceImageId: imageId,
+		};
+		await room.append([{ kind: "artifact.published", artifact }]);
 		return artifact;
 	});
 };
@@ -196,14 +206,10 @@ export const mountPromoteImageRoute = (
 				store,
 				objectStore,
 				dataDir,
-				append: (events) => room.append(events),
-				inTransaction: (work) =>
-					room.transaction(() => work((events) => room.append(events))),
-				deliveryId: room.delivery.id,
+				room,
 				imageId: imageId.data,
 				memberId: member.id,
-				name: body.name,
-				summary: body.summary,
+				...body,
 				nowIso: new Date().toISOString(),
 			});
 			if (artifact === undefined) return notFound(c);

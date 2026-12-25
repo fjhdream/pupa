@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { idPrefix } from "../packages/contract/src/ids.ts";
+import { paths } from "../packages/contract/src/web-api.ts";
 import { openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
@@ -162,4 +163,66 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	await expect(
 		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
 	).toHaveAccessibleDescription("离线");
+});
+
+test("machine creation protects its one-time token through Escape, Done and Add another", async ({
+	page,
+}) => {
+	await page.goto("/");
+	const dialog = await openMachinesDialog(page);
+	const field = dialog.getByLabel("机器名称");
+	await field.fill("令牌交接测试机");
+	const hold = Promise.withResolvers<void>();
+	const created = Promise.withResolvers<number>();
+	await page.route(`**${paths.machines}`, async (route) => {
+		if (route.request().method() !== "POST") return route.continue();
+		const response = await route.fetch();
+		created.resolve(response.status());
+		await hold.promise;
+		await route.fulfill({ response });
+	});
+	const done = dialog.getByRole("button", { name: "完成" });
+	await dialog.getByRole("button", { name: "添加机器" }).click();
+	try {
+		expect(await created.promise).toBe(201);
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveAttribute("aria-busy", "true");
+		await expect(done).toBeDisabled();
+		await expect(field).not.toBeEditable();
+	} finally {
+		hold.resolve();
+	}
+	const token = dialog.getByRole("textbox", { name: "令牌" });
+	await expect(token).toBeFocused();
+	await expect(token).toBeInViewport();
+	const leave = page.getByRole("dialog", { name: "已保存令牌？" });
+	const back = leave.getByRole("button", { name: "返回复制" });
+	const another = dialog.getByRole("button", { name: "再添加一台机器" });
+	for (const action of [done, null, another]) {
+		if (action) {
+			await action.click();
+		} else {
+			await page.keyboard.press("Escape");
+		}
+		await expect(back).toBeFocused();
+		if (action) {
+			await back.click();
+		} else {
+			await page.keyboard.press("Escape");
+		}
+		await expect(token).toBeFocused();
+	}
+	expect(
+		await page.evaluate(() =>
+			[localStorage, sessionStorage].some((store) =>
+				/pmt_[A-Za-z0-9_-]{43}/.test(JSON.stringify(store)),
+			),
+		),
+	).toBe(false);
+	await another.click();
+	await leave.getByRole("button", { name: "继续添加" }).click();
+	await expect(token).toHaveCount(0);
+	await expect(field).toBeFocused();
+	await done.click();
+	await expect(dialog).toBeHidden();
 });

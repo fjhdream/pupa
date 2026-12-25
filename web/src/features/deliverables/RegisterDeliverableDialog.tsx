@@ -253,6 +253,9 @@ export function RegisterDeliverableDialog({
 		setForm((prev) => ({ ...prev, [key]: value }));
 	}
 
+	const suggested =
+		form.kind === "link" ? detectDeliverableFromUrl(form.linkUrl) : undefined;
+
 	function onUrlChange(field: "codeUrl" | "linkUrl", rawUrl: string) {
 		const detected = detectDeliverableFromUrl(rawUrl);
 		setForm((prev) => {
@@ -260,6 +263,14 @@ export function RegisterDeliverableDialog({
 			if (detected === undefined) return next;
 			const autoName = !prev.nameTouched || prev.name.trim() === "";
 			if (detected.kind === "code-ref") {
+				if (field === "linkUrl") {
+					return {
+						...next,
+						linkCategory: "other",
+						lineageKey: "",
+						...(autoName ? { name: detected.suggestedName } : {}),
+					};
+				}
 				return {
 					...next,
 					kind: "code-ref",
@@ -419,7 +430,11 @@ export function RegisterDeliverableDialog({
 	}
 
 	return (
-		<Dialog title={t("登记交付物", "Register deliverable")} onClose={onClose}>
+		<Dialog
+			title={t("登记交付物", "Register deliverable")}
+			busy={submitting}
+			onClose={onClose}
+		>
 			<form className="deliverable-form" onSubmit={(e) => void onSubmit(e)}>
 				<RadioGroup
 					legend={t("交付形态", "Deliverable type")}
@@ -549,6 +564,16 @@ export function RegisterDeliverableDialog({
 							placeholder="https://…"
 							onChange={(v) => onUrlChange("linkUrl", v)}
 						/>
+						{suggested?.kind === "code-ref" && (
+							<button
+								type="button"
+								className="button"
+								disabled={submitting}
+								onClick={() => onUrlChange("codeUrl", form.linkUrl)}
+							>
+								{t("改为登记代码 PR 或提交", "Register as PR or commit")}
+							</button>
+						)}
 						<SelectField
 							label={t("类别", "Category")}
 							value={form.linkCategory}

@@ -260,6 +260,8 @@ export const PostMessageRequest = z
 		body: z.string().overwrite(blankAsEmpty).max(20000),
 		images: z.array(ImageId).max(imageLimits.maxCount).optional(),
 		reusedImages: z.array(ImageId).max(imageLimits.maxCount).optional(),
+		imageOrder: z.array(ImageId).max(imageLimits.maxCount).optional(),
+		checkOnly: z.literal(true).optional(),
 		// Present only when this assignment changes that agent's saved value.
 		// Absent entries keep the agent's saved thinking, or the verified
 		// official default, on the queued run. It does not change the agent.
@@ -282,10 +284,20 @@ export const PostMessageRequest = z
 			(message.images?.length ?? 0) + (message.reusedImages?.length ?? 0) <=
 			imageLimits.maxCount,
 	)
+	.refine(({ images = [], reusedImages = [], imageOrder }) => {
+		if (!imageOrder) return true;
+		const ids = new Set([...images, ...reusedImages]);
+		return (
+			imageOrder.length === images.length + reusedImages.length &&
+			imageOrder.every((id) => ids.delete(id)) &&
+			ids.size === 0
+		);
+	})
 	.refine(
-		(message) =>
-			message.body.length > 0 ||
-			(message.images?.length ?? 0) + (message.reusedImages?.length ?? 0) > 0,
+		({ checkOnly, body, clientMessageId, images = [], reusedImages = [] }) => {
+			const empty = !body && !images.length && !reusedImages.length;
+			return checkOnly ? empty && clientMessageId !== undefined : !empty;
+		},
 	);
 export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
 // Since web 2.3, events?history=paged starts with a named history event
@@ -334,6 +346,7 @@ export type UploadedArtifact = z.infer<typeof UploadedArtifact>;
 
 export const PromoteImageRequest = z
 	.object({
+		expectedLatestSourceId: ArtifactId.nullable().optional(),
 		name: z.string().trim().min(1).max(160).optional(),
 		summary: z.string().trim().max(400).optional(),
 	})
@@ -341,6 +354,7 @@ export const PromoteImageRequest = z
 export type PromoteImageRequest = z.infer<typeof PromoteImageRequest>;
 
 export const AcceptArtifactRequest = z.object({
+	expectedLatestArtifactId: ArtifactId.optional(),
 	expectedAcceptedArtifactId: ArtifactId.nullable().optional(),
 	note: z.string().trim().max(400).optional(),
 });

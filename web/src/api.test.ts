@@ -763,3 +763,22 @@ test("deliverable, review-request, edition, and reopen endpoints match v3.1 web 
 		"交付物或定稿版次已变更，请核对最新印本后重新确认。",
 	);
 });
+
+test("a stalled form request unlocks without silently repeating the write", async (t) => {
+	const timeout = t.mock.method(AbortSignal, "timeout", () =>
+		AbortSignal.abort(new DOMException("timeout", "TimeoutError")),
+	);
+	const send = t.mock.method(
+		globalThis,
+		"fetch",
+		async (_path: string, options: RequestInit) => {
+			options.signal?.throwIfAborted();
+			throw new Error("missing deadline");
+		},
+	);
+	const result = await api.createOrg({ name: "超时测试" });
+	assert.equal(send.mock.callCount(), 1);
+	assert.equal(timeout.mock.calls[0]?.arguments[0], 30000);
+	assert.ok(!result.ok);
+	assert.match(errorText(result.error), /结果尚未确认/);
+});

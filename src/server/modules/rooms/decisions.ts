@@ -9,12 +9,10 @@ import {
 	Handle,
 	type HumanMember,
 	handleFromName,
-	type Member,
 	type Role,
 	type RunFailure,
 } from "../../../../packages/contract/src/events.ts";
 import {
-	type ArtifactId,
 	type MachineId,
 	type MemberId,
 	type MessageId,
@@ -42,23 +40,20 @@ import {
 	type Thinking,
 } from "../../../../packages/contract/src/thinking.ts";
 import type {
-	AcceptArtifactRequest,
 	AddAgentRequest,
 	ContextBase,
 	Email,
 	User,
 } from "../../../../packages/contract/src/web-api.ts";
-import {
-	type AcceptancePolicy,
-	type AcceptanceStrategy,
-	type AgentWorkspace,
-	defaultAcceptancePolicy,
-	type MachineMount,
-	type MessageSyncOverride,
-	type MountName,
-	type SyncMode,
-	type UnpushedWork,
-	type WorkspaceBacking,
+import type {
+	AcceptancePolicy,
+	AgentWorkspace,
+	MachineMount,
+	MessageSyncOverride,
+	MountName,
+	SyncMode,
+	UnpushedWork,
+	WorkspaceBacking,
 } from "../../../../packages/contract/src/workspaces.ts";
 import type { Invite, MachineRecord, OrgInvite } from "../../store.ts";
 import { handedOver, runThinking } from "./agent-handoff.ts";
@@ -743,50 +738,7 @@ export const finishRun = (
 	}
 };
 
-export const acceptArtifact = (
-	state: RoomState,
-	actor: Member,
-	artifactId: ArtifactId,
-	{ note, expectedAcceptedArtifactId }: AcceptArtifactRequest = {},
-	policy: AcceptancePolicy = defaultAcceptancePolicy,
-): Decision<ArtifactId> => {
-	const artifact = state.artifacts.get(artifactId);
-	if (artifact === undefined) {
-		return reject({ kind: "artifact_not_found" });
-	}
-	let strategy: AcceptanceStrategy;
-	if (actor.kind === "human") strategy = "manual";
-	else if (policy.kind === "tiered") strategy = "auto-merge";
-	else if (policy.kind === "lead-agent" && actor.id === policy.leadMemberId)
-		strategy = "lead-agent";
-	else return reject({ kind: "acceptance_forbidden", policy: policy.kind });
-
-	const current =
-		state.acceptedArtifacts.get(artifact.lineageKey)?.artifactId ?? null;
-	if (
-		expectedAcceptedArtifactId !== undefined &&
-		expectedAcceptedArtifactId !== current
-	) {
-		return reject({ kind: "stale_acceptance" });
-	}
-	const trimmedNote = note?.trim();
-	return {
-		ok: true,
-		id: artifact.id,
-		events: [
-			{
-				kind: "artifact.accepted",
-				artifactId: artifact.id,
-				lineageKey: artifact.lineageKey,
-				acceptedBy: actor.id,
-				strategy,
-				...(trimmedNote === undefined || trimmedNote === ""
-					? {}
-					: { note: trimmedNote }),
-			},
-		],
-	};
-};
+export { acceptArtifact } from "./edition-decisions.ts";
 
 export const updateWorkspacePolicy = (
 	state: RoomState,

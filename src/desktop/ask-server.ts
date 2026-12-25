@@ -87,7 +87,7 @@ input[type="url"] {
 }
 input[type="url"]::placeholder { color: var(--ink-muted); }
 input[type="url"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
-#warn, #error {
+#leave, #warn, #error {
   margin: 10px 0 0;
   font-size: 13px;
   line-height: 1.45;
@@ -138,7 +138,8 @@ ${pickerStyle}
 <label class="field-label" for="url"></label>
 ${languagePicker}
 </div>
-<input id="url" type="url" autofocus placeholder="https://app.test" autocomplete="off" aria-describedby="warn error">
+<input id="url" type="url" autofocus placeholder="https://app.test" autocomplete="off" aria-describedby="leave warn error">
+<p id="leave" hidden></p>
 <p id="warn" aria-live="polite" hidden></p>
 <p id="error" role="alert"></p>
 <div class="actions">
@@ -156,6 +157,7 @@ function localize() {
 }
 const url = document.getElementById("url");
 url.value = ${JSON.stringify(current.ok ? current.origin : "")};
+const leave = document.getElementById("leave");
 const warn = document.getElementById("warn");
 const errorEl = document.getElementById("error");
 const send = (kind, payload) => console.log("pupa-server\\t" + kind + "\\t" + payload);
@@ -163,9 +165,12 @@ const loopback = (host) => host === "localhost" || host === "::1" || host === "[
 const submit = () => send("submit", url.value);
 const refresh = () => {
   errorEl.textContent = validationError ? t(...validationError) : "";
+  leave.hidden = true;
   let showWarn = "";
   try {
     const parsed = new URL(url.value.trim());
+    leave.hidden = !${current.ok} || parsed.origin === ${JSON.stringify(current.ok ? current.origin : "")} || !["http:", "https:"].includes(parsed.protocol);
+    leave.textContent = t("切换服务将关闭当前窗口。请先保存未发送的消息、附件和修改。", "Switching servers closes this window. Save unsent messages, attachments and edits first.");
     if (parsed.protocol === "http:" && !loopback(parsed.hostname)) {
       showWarn = t(...${JSON.stringify(unencryptedWarning)});
     }
@@ -201,7 +206,7 @@ export const askServerUrl = (
 			BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
 		const win = new BrowserWindow({
 			width: 480,
-			height: 320,
+			height: 384,
 			...(parent === undefined ? {} : { parent, modal: true }),
 			show: false,
 			resizable: false,

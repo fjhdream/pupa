@@ -270,6 +270,7 @@ export function AcceptButton({
 	onAccept: (
 		artifactId: ArtifactId,
 		expectedAcceptedArtifactId: ArtifactId | null,
+		expectedLatestArtifactId: ArtifactId,
 	) => void;
 }) {
 	const accepted = state.acceptedArtifacts.get(artifact.lineageKey);
@@ -296,7 +297,7 @@ export function AcceptButton({
 				onClick={() =>
 					confirm
 						? setConfirmation({ accepted, latestId: latest.id })
-						: onAccept(artifact.id, null)
+						: onAccept(artifact.id, null, latest.id)
 				}
 			>
 				{pending ? <Spinner /> : <ApproveIcon />}
@@ -369,7 +370,7 @@ export function AcceptButton({
 								disabled={disabled}
 								onClick={(event) => {
 									event.currentTarget.closest("dialog")?.close();
-									onAccept(artifact.id, current?.id ?? null);
+									onAccept(artifact.id, current?.id ?? null, latest.id);
 								}}
 							>
 								{t(
@@ -425,7 +426,9 @@ export function ArtifactPanel({
 		}
 	}
 	const [acceptingId, setAcceptingId] = useState<ArtifactId | null>(null);
-	const [error, setError] = useState<ClientError | "tooLarge" | null>(null);
+	const [error, setError] = useState<
+		ClientError | "tooLarge" | "changed" | null
+	>(null);
 
 	const acceptedCount = artifacts.filter(
 		(item) =>
@@ -473,17 +476,23 @@ export function ArtifactPanel({
 	async function accept(
 		artifactId: ArtifactId,
 		expectedAcceptedArtifactId: ArtifactId | null,
+		expectedLatestArtifactId: ArtifactId,
 	) {
 		returnTo.current = artifactId;
 		setAcceptingId(artifactId);
 		setError(null);
 		const result = await api.acceptArtifact(deliveryId, artifactId, {
 			expectedAcceptedArtifactId,
+			expectedLatestArtifactId,
 		});
 		setAcceptingId(null);
 		if (!result.ok) {
 			returnTo.current = null;
-			setError(result.error);
+			setError(
+				result.error.kind === "api" && result.error.code === "stale_acceptance"
+					? "changed"
+					: result.error,
+			);
 		}
 	}
 
@@ -507,7 +516,7 @@ export function ArtifactPanel({
 					className="artifact-compact-toggle"
 					aria-label={t(
 						`房间产物 · 交付文件 · ${previewText}`,
-						`Deliverables · ${previewText}`,
+						`Files · Deliverables · ${previewText}`,
 					)}
 					title={previewText}
 					aria-expanded={open}
@@ -571,12 +580,17 @@ export function ArtifactPanel({
 					)}
 					{error !== null && (
 						<p className="field-error" role="alert">
-							{error === "tooLarge"
+							{error === "changed"
 								? t(
-										"文件超过 100 MB 上限，无法上传。",
-										"The file exceeds the 100 MB upload limit.",
+										"文件版本或终稿已变更，请核对最新版本后重新确认。",
+										"The latest or final file version changed. Check it before approving again.",
 									)
-								: errorText(error)}
+								: error === "tooLarge"
+									? t(
+											"文件超过 100 MB 上限，无法上传。",
+											"The file exceeds the 100 MB upload limit.",
+										)
+									: errorText(error)}
 						</p>
 					)}
 					{artifacts.length === 0 ? (

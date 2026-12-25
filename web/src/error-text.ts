@@ -94,6 +94,16 @@ export function errorText(error: ClientError): string {
 				? t(error.message, apiErrorText.program_not_ready())
 				: apiErrorText[error.code]();
 		case "network":
+			if (
+				error.method === "POST" &&
+				error.cause instanceof DOMException &&
+				error.cause.name === "TimeoutError"
+			) {
+				return t(
+					"请求超时，结果尚未确认。请先核对是否已生效，再决定是否重试。",
+					"The request timed out. Check whether it took effect before retrying.",
+				);
+			}
 			return t(
 				"连不上 Pupa 服务。请确认它正在运行，然后重试。",
 				"Can’t reach Pupa. Check that the server is running and try again.",

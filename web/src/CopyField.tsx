@@ -12,11 +12,12 @@ const copyText = {
 		return t("已复制", "Copied");
 	},
 	get failed() {
-		return t("复制失败", "Copy failed");
+		return t("复制失败，重试", "Copy failed, retry");
 	},
 } satisfies Record<CopyState, string>;
 
 const copySelection = (text: string, parent: ParentNode) => {
+	const focused = document.activeElement;
 	const area = document.createElement("textarea");
 	area.value = text;
 	area.readOnly = true;
@@ -33,6 +34,7 @@ const copySelection = (text: string, parent: ParentNode) => {
 		return false;
 	} finally {
 		area.remove();
+		if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
 	}
 };
 
@@ -45,7 +47,7 @@ export const CopyButton = ({
 }) => {
 	const [state, setState] = useState<CopyState>("idle");
 	useEffect(() => {
-		if (state === "idle") return;
+		if (state !== "copied") return;
 		const timer = setTimeout(() => setState("idle"), 2000);
 		return () => clearTimeout(timer);
 	}, [state]);
@@ -99,7 +101,7 @@ export const CopyField = ({
 					aria-labelledby={labelId}
 					onFocus={(event) => event.target.select()}
 				/>
-				<CopyButton text={value} label={copyLabel} />
+				<CopyButton key={value} text={value} label={copyLabel} />
 			</div>
 		</div>
 	);
@@ -117,7 +119,7 @@ export const CopyBlock = ({
 	<figure className="field copy-block" aria-label={label}>
 		<div className="copy-block-head">
 			<span className="field-label">{label}</span>
-			<CopyButton text={value} label={copyLabel} />
+			<CopyButton key={value} text={value} label={copyLabel} />
 		</div>
 		<pre>
 			<code>{value}</code>

@@ -69,3 +69,88 @@ test("the drawer wraps focus, yields to menus and resets on resize", async ({
 	await page.setViewportSize({ width: 390, height: 800 });
 	await expect(page.locator(".sidebar")).toBeHidden();
 });
+
+test("creation stays bound to the current team and submits once even when the list lags", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "原交付");
+	await page.goto(`/d/${delivery.id}`);
+	await expect(
+		page.locator('.delivery-link[aria-current="page"]'),
+	).toBeVisible();
+	const org = await page.locator(".org-trigger").textContent();
+	expect(org).toBeTruthy();
+	await page.locator(".sidebar > .nav-button").click();
+	const dialog = page.getByRole("dialog", { name: "新建交付" });
+	await expect(dialog).toContainText(org?.trim() ?? "");
+	const title = dialog.getByLabel("标题");
+	await title.fill("同一次决定");
+	let posts = 0;
+	const pending = Promise.withResolvers<void>();
+	await page.route("**/api/orgs/*/deliveries", async (route) => {
+		if (route.request().method() === "POST") {
+			posts++;
+			const response = await route.fetch();
+			await pending.promise;
+			await route.fulfill({ response });
+		} else {
+			await route.abort();
+		}
+	});
+	await title.press("Enter");
+	await expect(dialog).toHaveAttribute("aria-busy", "true");
+	await expect(title).not.toBeEditable();
+	await title.press("Enter");
+	await page.keyboard.press("Escape");
+	await expect(dialog).toBeVisible();
+	pending.resolve();
+	await expect(dialog).toBeHidden();
+	await expect(page.locator(".room-header")).toContainText("同一次决定");
+	await expect(
+		page.locator(".sidebar").getByRole("button", { name: "重试" }),
+	).toBeVisible();
+	await page.unroute("**/api/orgs/*/deliveries");
+	await page.locator(".sidebar").getByRole("button", { name: "重试" }).click();
+	await expect(page.locator('.delivery-link[aria-current="page"]')).toHaveText(
+		"同一次决定",
+	);
+	expect(posts).toBe(1);
+});
+
+test("a late creation updates the list after Back without closing another draft", async ({
+	page,
+	request,
+}) => {
+	const a = await createDelivery(request, "退回的交付");
+	const b = await createDelivery(request, "切换后的交付");
+	await page.goto(`/d/${a.id}`);
+	await page.locator(`.delivery-link[href="/d/${b.id}"]`).click();
+	await expect(page.locator(".room-header")).toContainText(b.title);
+	const pending = Promise.withResolvers<void>();
+	const created = Promise.withResolvers<void>();
+	await page.route("**/api/orgs/*/deliveries", async (route) => {
+		if (route.request().method() !== "POST") return route.continue();
+		const response = await route.fetch();
+		created.resolve();
+		await pending.promise;
+		await route.fulfill({ response });
+	});
+	const create = page.locator(".sidebar > .nav-button");
+	const dialog = page.getByRole("dialog", { name: "新建交付" });
+	const title = dialog.getByLabel("标题");
+	await create.click();
+	await title.fill("晚到的交付");
+	await title.press("Enter");
+	await created.promise;
+	await page.goBack();
+	await expect(dialog).toBeHidden();
+	await create.click();
+	await title.fill("下一份草稿");
+	pending.resolve();
+	await expect(
+		page.locator(".delivery-link").filter({ hasText: "晚到的交付" }),
+	).toHaveCount(1);
+	await expect(title).toHaveValue("下一份草稿");
+	await expect(page).toHaveURL(`/d/${a.id}`);
+});

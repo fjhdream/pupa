@@ -6,10 +6,9 @@ import type {
 	MemberId,
 	RunId,
 } from "@pupa/contract/ids.ts";
-import { followUpRun, type Run } from "@pupa/contract/room.ts";
+import type { Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
 import { agentHostOf } from "../../agent-hosts.ts";
-import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { duration } from "../../format.ts";
 import { t, useLocale } from "../../i18n.ts";
@@ -23,13 +22,7 @@ import {
 	Spinner,
 	StopIcon,
 } from "../../icons.tsx";
-import {
-	failureSentence,
-	hostLabel,
-	inSandbox,
-	memberDisplayName,
-	retryWarning,
-} from "../../labels.ts";
+import { failureSentence, hostLabel, memberDisplayName } from "../../labels.ts";
 import { pollWhileVisible } from "../../visibility.ts";
 import {
 	type AnsweredAsk,
@@ -51,6 +44,7 @@ import {
 	type RunAsks,
 	type RunConclusion,
 	type RunState,
+	retryAttempt,
 	runConclusion,
 	runState,
 	stepCount,
@@ -61,6 +55,7 @@ import {
 } from "../runs/index.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { OwnerAsk } from "./OwnerAsk.tsx";
+import { RecoveryActions, recoverable } from "./RunActions.tsx";
 import { StepList, StopButton } from "./RunParts.tsx";
 
 const useNow = (ticking: boolean) => {
@@ -188,7 +183,7 @@ const FailureNote = (props: {
 	host: AgentHost | undefined;
 	failure: RunFailure;
 }) => (
-	<div className="run-error">
+	<div className="run-error" data-result={props.runId} tabIndex={-1}>
 		<FailureCopy {...props} />
 	</div>
 );
@@ -204,7 +199,7 @@ const FailureConclusion = ({
 	agentName: string;
 	failure: RunFailure;
 }) => (
-	<div className="run-conclusion">
+	<div className="run-conclusion" data-result={props.runId} tabIndex={-1}>
 		<p className="run-conclusion-who">
 			<span className="run-conclusion-mark" aria-hidden="true">
 				<CrossIcon />
@@ -232,113 +227,6 @@ const ownsOf = (
 	return machineId !== null && ownsMachine(machineId);
 };
 
-const recoverable = (run: Run) => {
-	if (run.status.kind !== "finished" || run.status.outcome.kind !== "failed") {
-		return null;
-	}
-	const { failure } = run.status.outcome;
-	if (
-		failure.reason === "machine-disconnected" ||
-		failure.reason === "machine-offline" ||
-		failure.reason === "machine-revoked"
-	) {
-		return failure;
-	}
-	return null;
-};
-
-const RecoveryActions = ({
-	deliveryId,
-	run,
-	memberById,
-	owns,
-	blockedHint,
-	followedUp,
-}: {
-	deliveryId: DeliveryId;
-	run: Run;
-	memberById: ReadonlyMap<MemberId, Member>;
-	owns: boolean;
-	blockedHint: string | null;
-	followedUp: boolean;
-}) => {
-	const failure = recoverable(run);
-	const host = agentHostOf(memberById, run.agentId);
-	const machineId = host?.kind === "machine" ? host.machineId : null;
-	const sandbox = inSandbox(host);
-	const revoked = failure?.reason === "machine-revoked";
-	const [error, setError] = useState<ClientError | null>(null);
-	if (failure === null || machineId === null || followedUp) return null;
-	const retry = async () => {
-		setError(null);
-		const result = await api.retryRun(deliveryId, run.id);
-		if (!result.ok) setError(result.error);
-	};
-	const reconnect = async () => {
-		setError(null);
-		const result = await api.reconnectMachine(machineId);
-		if (!result.ok) setError(result.error);
-	};
-	const retryHint = revoked
-		? failureSentence(failure, host)
-		: (blockedHint ?? retryWarning());
-	const notes =
-		!revoked && !owns && !sandbox
-			? [
-					t(
-						"只有这台电脑的主人能重试连接。",
-						"Only the machine owner can reconnect.",
-					),
-					retryHint,
-				]
-			: [retryHint];
-	return (
-		<div className="run-recovery">
-			{error !== null && (
-				<span className="run-stop-error" role="alert">
-					{errorText(error)}
-					<CopyDiagnosticsAction
-						clientError={error}
-						causal={{ deliveryId, runId: run.id, machineId }}
-					/>
-				</span>
-			)}
-			{!revoked && !sandbox && (
-				<button
-					type="button"
-					className="button button-small"
-					title={
-						owns
-							? undefined
-							: t(
-									"只有这台电脑的主人能重试连接。",
-									"Only the machine owner can reconnect.",
-								)
-					}
-					disabled={!owns}
-					onClick={() => void reconnect()}
-				>
-					{t("重连机器", "Reconnect machine")}
-				</button>
-			)}
-			<button
-				type="button"
-				className="button button-small"
-				title={retryHint}
-				disabled={revoked || blockedHint !== null}
-				onClick={() => void retry()}
-			>
-				{t("重新发起这条任务", "Retry this task")}
-			</button>
-			{notes.map((note) => (
-				<p key={note} className="run-recovery-note">
-					{note}
-				</p>
-			))}
-		</div>
-	);
-};
-
 const WatchRow = ({ line }: { line: WatchLine }) => {
 	const copy = watchCopy(line);
 	const detailId = useId();
@@ -350,6 +238,21 @@ const WatchRow = ({ line }: { line: WatchLine }) => {
 						type="button"
 						className="run-watch-control"
 						aria-describedby={detailId}
+						aria-controls={line.runId}
+						title={t(
+							`查看 @${line.handle} 的步骤`,
+							`Show steps for @${line.handle}`,
+						)}
+						onClick={() => {
+							const target = document.getElementById(line.runId);
+							target
+								?.closest(".run")
+								?.querySelector<HTMLButtonElement>(
+									':scope > .run-header .run-toggle[aria-expanded="false"]',
+								)
+								?.click();
+							target?.focus();
+						}}
 					>
 						<span className="run-watch-icon">
 							<EyeIcon />
@@ -398,9 +301,11 @@ const RunRow = memo(
 		watches,
 		answered,
 		nestOutcome,
+		showDetails,
+		multiple,
 		owns,
 		blockedHint,
-		followedUp,
+		retryKey,
 	}: {
 		deliveryId: DeliveryId;
 		row: GroupedRun;
@@ -409,9 +314,11 @@ const RunRow = memo(
 		watches: readonly WatchLine[];
 		answered: readonly AnsweredAsk[];
 		nestOutcome: boolean;
+		showDetails: boolean;
+		multiple: boolean;
 		owns: boolean;
 		blockedHint: string | null;
-		followedUp: boolean;
+		retryKey: RunId | null;
 	}) => {
 		useLocale();
 		const { run, reply } = row;
@@ -420,8 +327,10 @@ const RunRow = memo(
 		const over = run.status.kind === "finished";
 		const now = useNow(state === "running" || state === "resumed");
 		const [stepsExpanded, setStepsExpanded] = useState(false);
-		const steps = pairSteps(run.steps, over);
-		const visibleSteps = stepsToShow(steps, state, stepsExpanded);
+		const steps = pairSteps(run.steps, over, run.restartSteps);
+		const visibleSteps = showDetails
+			? stepsToShow(steps, state, stepsExpanded)
+			: [];
 		const startedAt =
 			run.status.kind === "queued" ? null : run.status.startedAt;
 		const meta = [
@@ -458,13 +367,15 @@ const RunRow = memo(
 			</>
 		);
 		const hasNotes = answered.length > 0 || unpushed !== null;
-		const showNotes = hasNotes && (!over || stepsExpanded);
-		const canToggle = over && (steps.length > 0 || hasNotes);
+		const showNotes = showDetails && hasNotes && (!over || stepsExpanded);
+		const canToggle = showDetails && over && (steps.length > 0 || hasNotes);
 		const toggle = () => setStepsExpanded((open) => !open);
 
 		return (
 			<section
 				className="run-agent"
+				id={run.id}
+				tabIndex={-1}
 				data-state={state}
 				data-expanded={stepsExpanded}
 				aria-label={t(
@@ -490,21 +401,27 @@ const RunRow = memo(
 					) : (
 						<div className="run-toggle">{title}</div>
 					)}
-					{!over && <StopButton deliveryId={deliveryId} run={run} />}
-					{over && recoverable(run) !== null && (
+					{!over && (
+						<StopButton
+							multiple={multiple}
+							agentName={agentName}
+							deliveryId={deliveryId}
+							run={run}
+						/>
+					)}
+					{over && retryKey !== null && (
 						<RecoveryActions
+							key={retryKey}
 							deliveryId={deliveryId}
 							run={run}
 							memberById={memberById}
 							owns={owns}
 							blockedHint={blockedHint}
-							followedUp={followedUp}
 						/>
 					)}
 				</div>
-				{watches.map((line) => (
-					<WatchRow key={line.runId} line={line} />
-				))}
+				{showDetails &&
+					watches.map((line) => <WatchRow key={line.runId} line={line} />)}
 				{nestOutcome &&
 					run.status.kind === "finished" &&
 					run.status.outcome.kind === "failed" && (
@@ -541,7 +458,7 @@ const RunRow = memo(
 						)}
 					</div>
 				)}
-				{state === "running" && steps.length > latestStepCount && (
+				{showDetails && !over && steps.length > latestStepCount && (
 					<button
 						type="button"
 						className="run-more"
@@ -554,6 +471,7 @@ const RunRow = memo(
 				)}
 				{nestOutcome && reply !== null && (
 					<MessageRow
+						resultId={run.id}
 						message={reply.message}
 						at={reply.at}
 						memberById={memberById}
@@ -587,6 +505,7 @@ const RunConclusionView = ({
 		case "reply":
 			return (
 				<MessageRow
+					resultId={runId}
 					message={conclusion.message.message}
 					at={conclusion.message.at}
 					memberById={memberById}
@@ -648,10 +567,11 @@ export const RunGroup = memo(
 				? t("收起执行记录", "Collapse run history")
 				: groupSummary(plain, true)
 			: summary;
-		const outside = conclusionPlacement(active) === "before-summary";
+		const outside =
+			!expanded || conclusionPlacement(active) === "before-summary";
 		const rowsId = useId();
 		const agentName = (row: GroupedRun) =>
-			memberById.get(row.run.agentId)?.displayName ?? "Agent";
+			memberDisplayName(memberById, row.run.agentId);
 		const conclusions = outside
 			? runs.flatMap((row) => {
 					const conclusion = runConclusion(row);
@@ -665,9 +585,7 @@ export const RunGroup = memo(
 		};
 		// The request already names the only agent there is to report on.
 		const bare = runs.every((row) => asksOf(row).holding);
-		const asking = runs.some(
-			(row) => asksOf(row).open.length > 0 || asksOf(row).owed.length > 0,
-		);
+
 		return (
 			<>
 				{conclusions.map(({ row, conclusion }) => (
@@ -720,13 +638,32 @@ export const RunGroup = memo(
 							</button>
 						</div>
 					)}
-					{(expanded || asking) && (
-						<div id={rowsId}>
-							{runs.flatMap((row) => {
-								const { holding, open, answered, owed } = asksOf(row);
-								return [
-									expanded && !holding && (
+					{runs.map(({ run }) =>
+						run.restartSteps?.length ? (
+							<p key={run.id} className="run-recovery-note" role="status">
+								{t(
+									`${memberDisplayName(memberById, run.agentId)} 已从头重新运行，上次做过的修改可能会再做一遍。`,
+									`${memberDisplayName(memberById, run.agentId)} restarted and may repeat edits.`,
+								)}
+							</p>
+						) : null,
+					)}
+					<div id={rowsId}>
+						{runs.flatMap((row) => {
+							const { holding, open, answered, owed } = asksOf(row);
+							// The recovery card already offers the same action for a single task.
+							const retryKey =
+								!row.singleRecovery && recoverable(row.run)
+									? retryAttempt(plain, row.run)
+									: null;
+							return [
+								!holding &&
+									(expanded ||
+										row.run.status.kind !== "finished" ||
+										retryKey !== null) && (
 										<RunRow
+											showDetails={expanded}
+											multiple={runs.length > 1}
 											key={row.run.id}
 											deliveryId={deliveryId}
 											row={row}
@@ -737,37 +674,36 @@ export const RunGroup = memo(
 											nestOutcome={!outside}
 											owns={ownsOf(row.run, memberById, ownsMachine)}
 											blockedHint={blocked.get(row.run.agentId)?.hint ?? null}
-											followedUp={followUpRun(plain, row.run) !== undefined}
+											retryKey={retryKey}
 										/>
 									),
-									...open.map((command) => (
-										<OwnerAsk
-											key={command.id}
-											deliveryId={deliveryId}
-											command={command}
-											run={row.run}
-											agentName={agentName(row)}
-											ownerName={memberDisplayName(memberById, command.ownerId)}
-											mine={command.ownerId === selfId}
-											computer={computerOf(row)}
-										/>
-									)),
-									...owed.map((commandId) => (
-										<p
-											key={commandId}
-											className="ask-owed"
-											data-copy="permission"
-										>
-											{t(
-												`已允许。「${computerOf(row)}」上线后继续。`,
-												`Allowed. Continues when “${computerOf(row)}” is online.`,
-											)}
-										</p>
-									)),
-								];
-							})}
-						</div>
-					)}
+								...open.map((command) => (
+									<OwnerAsk
+										key={command.id}
+										deliveryId={deliveryId}
+										command={command}
+										run={row.run}
+										agentName={agentName(row)}
+										ownerName={memberDisplayName(memberById, command.ownerId)}
+										mine={command.ownerId === selfId}
+										computer={computerOf(row)}
+									/>
+								)),
+								...owed.map((commandId) => (
+									<p
+										key={commandId}
+										className="ask-owed"
+										data-copy="permission"
+									>
+										{t(
+											`已允许。「${computerOf(row)}」上线后继续。`,
+											`Allowed. Continues when “${computerOf(row)}” is online.`,
+										)}
+									</p>
+								)),
+							];
+						})}
+					</div>
 				</section>
 			</>
 		);

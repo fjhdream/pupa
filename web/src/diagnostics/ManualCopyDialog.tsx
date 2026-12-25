@@ -49,6 +49,16 @@ export const ManualCopyDialog = ({
 
 export const ManualCopyDialogHost = () => {
 	const text = useManualCopyText();
+	useEffect(() => {
+		if (text === null) return;
+		return () => {
+			if (document.activeElement === document.body) {
+				document
+					.querySelector<HTMLElement>(".account-trigger")
+					?.focus({ preventScroll: true });
+			}
+		};
+	}, [text]);
 	return text === null ? null : (
 		<ManualCopyDialog key={text} text={text} onClose={closeManualCopy} />
 	);

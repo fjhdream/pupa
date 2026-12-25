@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	type EventBody,
 	Handle,
 	type RunOutcome,
 	type RunStep,
 } from "@pupa/contract/events.ts";
 import { newId } from "@pupa/contract/ids.ts";
-import { defaultClaudePermissions } from "@pupa/contract/permissions.ts";
 import {
-	emptyRoom,
 	followUpRun,
 	type Run,
 	type RunStatus,
@@ -26,6 +23,7 @@ import {
 	groupSummary,
 	memberHandleKey,
 	moreStepsLabel,
+	retryAttempt,
 	runClockKey,
 	runConclusion,
 	runState,
@@ -36,65 +34,15 @@ import {
 	watchLinesByAsker,
 } from "./run-group.ts";
 
-const owner = {
-	id: newId.member(),
-	kind: "human" as const,
-	handle: Handle.parse("ana"),
-	displayName: "Ana",
-	userId: newId.user(),
-	role: "owner" as const,
-};
-const claude = {
-	id: newId.member(),
-	kind: "agent" as const,
-	handle: Handle.parse("claude"),
-	displayName: "Claude",
-	agent: {
-		runner: "claude-code" as const,
-		model: "claude-haiku-5-5" as const,
-		host: { kind: "server" as const },
-		permissions: defaultClaudePermissions,
-	},
-};
-const reviewer = {
-	id: newId.member(),
-	kind: "agent" as const,
-	handle: Handle.parse("reviewer"),
-	displayName: "Reviewer",
-	agent: {
-		runner: "claude-code" as const,
-		model: "claude-sonnet-5-5" as const,
-		host: { kind: "server" as const },
-		permissions: defaultClaudePermissions,
-	},
-};
-const scribe = {
-	id: newId.member(),
-	kind: "agent" as const,
-	handle: Handle.parse("scribe"),
-	displayName: "Scribe",
-	agent: {
-		runner: "claude-code" as const,
-		model: "claude-haiku-5-5" as const,
-		host: { kind: "server" as const },
-		permissions: defaultClaudePermissions,
-	},
-};
-
-const deliveryId = newId.delivery();
-
-const at = (second: number) =>
-	new Date(Date.UTC(2026, 10, 25, 11, 6, second)).toISOString();
-
-const fold = (bodies: EventBody[]) =>
-	bodies
-		.map((body, index) => ({
-			deliveryId,
-			seq: index + 1,
-			at: at(index),
-			...body,
-		}))
-		.reduce(reduceRoom, emptyRoom);
+import {
+	at,
+	claude,
+	deliveryId,
+	fold,
+	owner,
+	reviewer,
+	scribe,
+} from "./run-test-helpers.ts";
 
 const failedTool: RunStep[] = [
 	{ kind: "tool", callId: "bash", tool: "Bash", summary: "pnpm test" },
@@ -527,6 +475,7 @@ test("a running row keeps the latest steps and a finished row hides them until e
 	const steps = [1, 2, 3, 4];
 	assert.deepEqual(stepsToShow(steps, "running", false), [2, 3, 4]);
 	assert.deepEqual(stepsToShow(steps, "running", true), steps);
+	assert.deepEqual(stepsToShow([1, 2], "waiting", false), [1, 2]);
 	assert.deepEqual(stepsToShow(steps, "succeeded", false), []);
 	assert.deepEqual(stepsToShow(steps, "succeeded", true), steps);
 	assert.deepEqual(stepsToShow(steps, "failed", false), []);
@@ -695,6 +644,16 @@ test("one retry updates that agent's result without hiding its original failure"
 	again.triggerMessageId = triggerMessageId;
 	assert.equal(followUpRun([failed, again], failed), again);
 	assert.equal(followUpRun([failed], failed), undefined);
+	const failedAgain = { ...failed, id: newId.run() };
+	assert.equal(retryAttempt([failed], failed), failed.id);
+	assert.equal(retryAttempt([failed, again], failed), null);
+	assert.equal(
+		retryAttempt(
+			[failed, failedAgain, { ...again, agentId: newId.member() }],
+			failed,
+		),
+		failedAgain.id,
+	);
 	const queued = { ...again, status: { kind: "queued" as const } };
 	assert.equal(groupSummary([failed, queued]), "1 个 Agent · 第 2 次排队中");
 	assert.equal(groupSummary([failed, again]), "1 个 Agent · 第 2 次完成");
@@ -829,4 +788,49 @@ test("switching languages keeps retry attempts distinct from agents", (t) => {
 	);
 	applyLanguage("zh-CN", []);
 	assert.equal(groupSummary([first, retry]), "1 个 Agent · 第 2 次排队中");
+});
+
+test("waiting for a connection is distinct from queued work", () => {
+	assert.equal(
+		groupSummary([
+			bare({ kind: "waiting", startedAt: null, since: at(2), deadline: at(9) }),
+			bare({ kind: "queued" }),
+		]),
+		"2 个 Agent · 1 个等待连接 · 1 个排队中",
+	);
+});
+
+test("restart markers survive later steps and keep reused tool ids separate", () => {
+	const runId = newId.run();
+	const tool = {
+		kind: "tool" as const,
+		callId: "same",
+		tool: "Bash",
+		summary: "ls",
+	};
+	const state = fold([
+		{
+			kind: "run.queued",
+			run: { id: runId, agentId: claude.id, triggerMessageId: newId.message() },
+		},
+		{ kind: "run.started", runId },
+		{ kind: "run.progress", runId, step: tool },
+		{ kind: "run.resumed", runId, interruptedMs: 3000, reran: true },
+		{ kind: "run.progress", runId, step: tool },
+		{
+			kind: "run.progress",
+			runId,
+			step: { kind: "tool-result", callId: "same", ok: false },
+		},
+		{ kind: "run.resumed", runId, interruptedMs: 1000, reran: false },
+		{
+			kind: "run.finished",
+			runId,
+			outcome: { kind: "succeeded", replyMessageId: newId.message() },
+		},
+	]);
+	const run = state.runs.get(runId);
+	assert.ok(run);
+	assert.deepEqual(run.restartSteps, [1]);
+	assert.match(groupSummary([run]), /1 步失败/);
 });

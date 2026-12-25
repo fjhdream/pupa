@@ -33,7 +33,10 @@ import {
 } from "../../../../../packages/contract/src/programs.ts";
 import { followUpRun } from "../../../../../packages/contract/src/room.ts";
 import { offersThinking } from "../../../../../packages/contract/src/thinking.ts";
-import type { Version } from "../../../../../packages/contract/src/version.ts";
+import {
+	contextSequenceHeader,
+	type Version,
+} from "../../../../../packages/contract/src/version.ts";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
@@ -821,6 +824,13 @@ export const deliveryRoutes = (
 				const repeated =
 					key === undefined ? undefined : await store.messageByClientId(key);
 				if (repeated !== undefined) return posted(repeated);
+				if (request.checkOnly) return notFound(c);
+				function ordered(images: MessageImage[]) {
+					const order = request.imageOrder;
+					return order
+						? images.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+						: images;
+				}
 				const state = room.state();
 				const { members } = state;
 				const { admissions, contracts } =
@@ -842,13 +852,14 @@ export const deliveryRoutes = (
 							body,
 							admissions,
 							(machineId) => contracts.get(machineId),
-							resolvedAssets.length > 0 ? resolvedAssets : undefined,
+							resolvedAssets.length > 0 ? ordered(resolvedAssets) : undefined,
 						)
 					: mentionBlock(members, body, admissions);
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
 				const toPromote: AssetPromotion[] = [];
+				let refusedImage: ImageId | undefined;
 				const outcome = await room
 					.transaction(async () => {
 						const id = newId.message();
@@ -866,13 +877,16 @@ export const deliveryRoutes = (
 							requested,
 							reused,
 						});
-						if (!bound.ok) throw new PostRefused(bound.reason);
+						if (!bound.ok) {
+							refusedImage = bound.imageId;
+							throw new PostRefused(bound.reason);
+						}
 						toPromote.push(...bound.toPromote);
 						const decision = postMessage(
 							room.state(),
 							member,
 							body,
-							bound.images,
+							ordered(bound.images),
 							request.thinking ?? [],
 							id,
 							request.sync,
@@ -894,10 +908,17 @@ export const deliveryRoutes = (
 						c,
 						409,
 						"invalid_request",
-						"That image is already part of a message.",
+						`Attachment ${refusedImage} is already part of a message.`,
 					);
 				}
-				if (outcome === "missing") return notFound(c);
+				if (outcome === "missing") {
+					return fail(
+						c,
+						404,
+						"not_found",
+						`Attachment ${refusedImage} is not available.`,
+					);
+				}
 				if (outcome === "thinking") {
 					return fail(
 						c,
@@ -944,7 +965,7 @@ export const deliveryRoutes = (
 					const decision = patchContext(room.state(), member, patches, base);
 					if (!decision.ok) return decision;
 					if (decision.events.length > 0) await room.append(decision.events);
-					return decision;
+					return { ok: true as const, seq: room.state().lastSeq };
 				});
 				if (!written.ok) {
 					return written.reason === "stale"
@@ -961,6 +982,7 @@ export const deliveryRoutes = (
 								"That agreement patch does not apply. Send a non-empty patch, and include the current value of each field you change as base.",
 							);
 				}
+				c.header(contextSequenceHeader, String(written.seq));
 				return c.body(null, 204);
 			},
 		),

@@ -5,7 +5,12 @@ import { pollWhileVisible } from "../../visibility.ts";
 
 export type MachinesState =
 	| { kind: "loading" }
-	| { kind: "ready"; machines: readonly Machine[] }
+	| {
+			kind: "ready";
+			machines: readonly Machine[];
+			refreshError?: ClientError;
+			recovered?: boolean;
+	  }
 	| { kind: "failed"; error: ClientError };
 
 export const useMachines = () => {
@@ -20,9 +25,17 @@ export const useMachines = () => {
 		if (ask < answered.current) return;
 		answered.current = ask;
 		setMachines((current) => {
-			if (result.ok) return { kind: "ready", machines: result.value.machines };
+			if (result.ok) {
+				return {
+					kind: "ready",
+					machines: result.value.machines,
+					recovered:
+						current.kind === "failed" ||
+						(current.kind === "ready" && !!current.refreshError),
+				};
+			}
 			return current.kind === "ready"
-				? current
+				? { ...current, refreshError: result.error, recovered: false }
 				: { kind: "failed", error: result.error };
 		});
 	}, []);

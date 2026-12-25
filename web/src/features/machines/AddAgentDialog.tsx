@@ -23,14 +23,7 @@ import {
 } from "@pupa/contract/thinking.ts";
 import type { AgentPlacement } from "@pupa/contract/web-api.ts";
 import type { MountName, SyncMode } from "@pupa/contract/workspaces.ts";
-import {
-	type FormEvent,
-	type ReactNode,
-	useCallback,
-	useId,
-	useRef,
-	useState,
-} from "react";
+import { type FormEvent, useCallback, useId, useRef, useState } from "react";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
 import { locale, t } from "../../i18n.ts";
@@ -63,9 +56,9 @@ import {
 	placementOf,
 	resolveWorkspaceBacking,
 } from "./agent-host.ts";
-import { Presence, ProgramMarks } from "./MachinesDialog.tsx";
+import { MachinesStatus, Presence, ProgramMarks } from "./MachinesDialog.tsx";
 import { useMachines } from "./machines.ts";
-import { Tag } from "./permission-row.tsx";
+import { Choice, Tag } from "./permission-row.tsx";
 
 const addErrorText = (error: ClientError, host: AgentPlacement["kind"]) => {
 	if (!isApiError(error, "forbidden")) return errorText(error);
@@ -80,55 +73,9 @@ const addErrorText = (error: ClientError, host: AgentPlacement["kind"]) => {
 			);
 };
 
-const Choice = ({
-	name,
-	checked,
-	onChoose,
-	icon,
-	title,
-	detail,
-}: {
-	name: string;
-	checked: boolean;
-	onChoose: () => void;
-	icon?: ReactNode;
-	title: string;
-	detail?: ReactNode;
-}) => {
-	const id = useId();
-	return (
-		<label className="choice">
-			<input
-				type="radio"
-				name={name}
-				checked={checked}
-				aria-labelledby={`${id}-title`}
-				aria-describedby={detail === undefined ? undefined : `${id}-detail`}
-				onChange={onChoose}
-			/>
-			{icon && (
-				<span className="choice-icon" aria-hidden="true">
-					{icon}
-				</span>
-			)}
-			<span className="choice-text">
-				<span id={`${id}-title`} className="choice-title">
-					{title}
-				</span>
-				{detail !== undefined && (
-					<span id={`${id}-detail`} className="choice-detail">
-						{detail}
-					</span>
-				)}
-			</span>
-		</label>
-	);
-};
-
 function focusNameOnOpen(input: HTMLInputElement | null) {
 	if (input) input.autofocus = true;
 }
-
 export const AddAgentDialog = ({
 	members,
 	deliveryId,
@@ -200,20 +147,17 @@ export const AddAgentDialog = ({
 		machines: myMachines,
 	});
 	const chosenKey = host === null ? null : hostKey(host);
-	const [trackedHost, setTrackedHost] = useState<HostKey | null>(chosenKey);
-	if (chosenKey !== trackedHost) {
-		setTrackedHost(chosenKey);
-		setConfirmed(null);
-		setConsentedTo(null);
-		setSelectedMount(null);
-	}
+	const machine = host?.kind === "machine" ? host.machine : null;
+	const machineName = machine && machineLabel(machine, myMachines);
+	const mount = machine?.mounts.find((item) => item.name === selectedMount);
+	const stale = machines.kind === "ready" && !!machines.refreshError;
 	const backing =
 		host === null ? null : resolveWorkspaceBacking(host, selectedMount);
 	const placement = host === null ? null : placementOf(host, consentedTo);
 	const admission =
 		host?.kind === "machine"
 			? admissionOf(
-					machineLabel(host.machine, myMachines),
+					machineName ?? host.machine.name,
 					runner,
 					host.machine.online ? "online" : "offline",
 					host.machine.programs[runner],
@@ -225,9 +169,25 @@ export const AddAgentDialog = ({
 	);
 	const preferred = models[0] ?? defaultModel[runner];
 	const model = pickedModel ?? preferred;
+	// A poll can change the displayed target without a radio change event.
+	const scope = JSON.stringify([
+		chosenKey,
+		machineName,
+		runner,
+		model,
+		permissions,
+		backing,
+		mount?.label,
+		syncMode,
+	]);
+	const [reviewedScope, setReviewedScope] = useState(scope);
+	if (reviewedScope !== scope) {
+		setReviewedScope(scope);
+		setConfirmed(null);
+		setConsentedTo(null);
+	}
 	if (pickedModel !== null && !models.includes(pickedModel)) {
 		setPickedModel(null);
-		setConsentedTo(null);
 		setThinking(initialThinking(runner, preferred));
 		setThinkingOpen(null);
 		setMissingEffort(null);
@@ -338,10 +298,28 @@ export const AddAgentDialog = ({
 	};
 
 	const disabledReason = () => {
+		if (host === null && picked !== null) {
+			return t(
+				"所选运行位置不可用，请重新选择。",
+				"Run location unavailable. Choose another.",
+			);
+		}
 		if (host === null) {
 			return machines.kind === "loading"
 				? t("正在载入运行位置…", "Loading run locations…")
 				: t("暂无可用的运行位置。", "No run locations available.");
+		}
+		if (machine && stale) {
+			return t(
+				"请等待机器状态更新。",
+				"Wait for the machine status to update.",
+			);
+		}
+		if (!backing) {
+			return t(
+				`挂载目录「${selectedMount}」不可用，请在高级设置中重选工作区。`,
+				`Mount “${selectedMount}” is unavailable. Choose a workspace in Advanced settings.`,
+			);
 		}
 		if (programHint !== null) {
 			return admission?.kind === "checking"
@@ -403,9 +381,13 @@ export const AddAgentDialog = ({
 	};
 
 	return (
-		<Dialog title={t("添加 Agent", "Add agent")} onClose={onClose}>
+		<Dialog
+			title={t("添加 Agent", "Add agent")}
+			busy={pending}
+			onClose={onClose}
+		>
 			<form className="form add-agent-form" onSubmit={submit}>
-				<div className="add-agent-scroll">
+				<div className="add-agent-scroll" inert={pending}>
 					<div className="field-row">
 						<div className="field">
 							<label htmlFor={`${id}-name-input`} className="field-label">
@@ -492,12 +474,6 @@ export const AddAgentDialog = ({
 										setName(defaultNames[option]);
 										if (typedHandle === null) setError(null);
 									}
-									if (
-										option !== "claude-code" &&
-										(picked === "server" || picked === "sandbox")
-									) {
-										setPicked(null);
-									}
 								}}
 								title={runnerLabels[option]}
 							/>
@@ -532,6 +508,7 @@ export const AddAgentDialog = ({
 					</label>
 					<fieldset className="field choices">
 						<legend className="field-label">{t("运行位置", "Run on")}</legend>
+						<MachinesStatus state={machines} />
 						{serverAllowed && (
 							<Choice
 								name={`${id}-host`}
@@ -581,7 +558,7 @@ export const AddAgentDialog = ({
 								}
 							/>
 						))}
-						{host === null ? (
+						{host === null && picked === null ? (
 							<NoPlacement
 								canUseServer={canUseServer}
 								machines={machines}
@@ -647,7 +624,7 @@ export const AddAgentDialog = ({
 								}
 								onChange={onPermissions}
 							/>
-							{host !== null && backing !== null && (
+							{host !== null && (
 								<fieldset className="field choices">
 									<legend className="field-label">
 										{t("工作区与同步", "Workspace and sync")}
@@ -666,7 +643,7 @@ export const AddAgentDialog = ({
 										<>
 											<Choice
 												name={`${id}-backing`}
-												checked={backing.kind === "remote-desk"}
+												checked={backing?.kind === "remote-desk"}
 												onChoose={() => setSelectedMount(null)}
 												icon={<LayersIcon />}
 												title={deskTitle}
@@ -677,10 +654,13 @@ export const AddAgentDialog = ({
 													key={mount.name}
 													name={`${id}-backing`}
 													checked={
-														backing.kind === "host-mount" &&
+														backing?.kind === "host-mount" &&
 														backing.mountName === mount.name
 													}
-													onChoose={() => setSelectedMount(mount.name)}
+													onChoose={() => {
+														setPicked(host.machine.id);
+														setSelectedMount(mount.name);
+													}}
 													icon={<FolderIcon />}
 													title={mount.label}
 													detail={
@@ -770,14 +750,15 @@ export const AddAgentDialog = ({
 							)}
 						</p>
 					)}
-					{host?.kind === "machine" && (
+					{machine && machineName && backing && (
 						<MachineConsent
-							label={machineLabel(host.machine, myMachines)}
+							label={machineName}
 							quota={quotaLabels[runner]}
-							consented={consentedTo === host.machine.id}
-							onConsent={(consented) =>
-								setConsentedTo(consented ? host.machine.id : null)
-							}
+							consented={consentedTo === machine.id}
+							onConsent={(consented) => {
+								setPicked(machine.id);
+								setConsentedTo(consented ? machine.id : null);
+							}}
 						/>
 					)}
 				</div>
@@ -789,7 +770,10 @@ export const AddAgentDialog = ({
 				{reason !== null && !pending && (
 					<p
 						className={
-							host === null || programHint !== null || placement === null
+							(host === null && picked === null) ||
+							(backing &&
+								(programHint !== null ||
+									(placement === null && !needsConfirmation && !stale)))
 								? "sr-only"
 								: "form-status"
 						}
@@ -799,8 +783,18 @@ export const AddAgentDialog = ({
 						{reason}
 					</p>
 				)}
+				{pending && (
+					<p className="sr-only" role="status">
+						{t("正在添加 Agent…", "Adding agent…")}
+					</p>
+				)}
 				<div className="dialog-actions">
-					<button type="button" className="button" onClick={onClose}>
+					<button
+						type="button"
+						className="button"
+						disabled={pending}
+						onClick={onClose}
+					>
 						{t("取消", "Cancel")}
 					</button>
 					<button
