@@ -801,6 +801,28 @@ test("Grok CLI models is ready when the process exits and a child keeps stdout o
 	}
 });
 
+test("an answer that arrives just after the program has ended counts", async (t) => {
+	const root = mkdtempSync(join(tmp, "pupa-probe-late-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	writeFileSync(
+		join(root, "codex"),
+		`#!/bin/sh
+case "$*" in
+	--version) echo "codex-cli 0.98.0" ;;
+	"login status") (sleep 0.1; echo "Logged in using ChatGPT") & ;;
+	"debug models") echo '{"models":[]}' ;;
+esac
+`,
+		{ mode: 0o755 },
+	);
+	const { codex } = await probePrograms(
+		new AbortController().signal,
+		undefined,
+		{ env: { PATH: [root, "/usr/bin", "/bin"].join(delimiter) } },
+	);
+	assert.deepEqual(codex, { installed: true, loggedIn: true, hint: null });
+});
+
 test("an aborted probe does not report a guess", async () => {
 	const signal = AbortSignal.abort();
 	await assert.rejects(
