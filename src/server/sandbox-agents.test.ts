@@ -6,6 +6,7 @@ import { Handle } from "../../packages/contract/src/events.ts";
 import type { DeliveryId, MemberId } from "../../packages/contract/src/ids.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
 import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
 	type AgentReadinessList,
 	OrgList,
@@ -140,6 +141,9 @@ test("a server that cannot wake sandboxes refuses sandbox agents and blocks ment
 });
 
 const reply = "云端沙箱里的回复。";
+// Long enough to connect on a busy computer. The program checks whether it is
+// idle when a pull ends, so a shorter time would not make it exit sooner.
+const soonIdleMs = 2_000;
 
 async function sandboxRoom(
 	t: TestContext,
@@ -149,16 +153,23 @@ async function sandboxRoom(
 		limits = {},
 		driver,
 		intercept,
+		probe,
 	}: {
 		runner?: AgentRunner;
 		idleExitMs?: number;
 		limits?: Partial<Limits>;
 		driver?: FakeSandboxDriver;
 		intercept?: (request: Request) => Response | undefined;
+		probe?: Parameters<typeof sandboxPlatform>[0]["probe"];
 	} = {},
 ) {
 	let url = "";
-	const platform = sandboxPlatform({ url: () => url, runner, idleExitMs });
+	const platform = sandboxPlatform({
+		url: () => url,
+		runner,
+		idleExitMs,
+		...(probe === undefined ? {} : { probe }),
+	});
 	const pupa = await startPupa({
 		runner: refuseOnServer,
 		sandboxDriver: driver ?? platform.driver,
@@ -222,6 +233,12 @@ function oneSandbox(sandboxes: () => FakeSandbox[]) {
 	assert.ok(sandbox);
 	assert.deepEqual(others, []);
 	return sandbox;
+}
+
+// A server that waits longer than usual for a program to connect asks again and
+// finds it running, so only the starts say how often the sandbox was woken.
+function startsOf(sandbox: FakeSandbox) {
+	return sandbox.launches.filter((outcome) => outcome === "started").length;
 }
 
 test("an owner adds an agent in a cloud sandbox, and the room sees it preparing, then awake, then asleep", async (t) => {
@@ -295,7 +312,7 @@ async function asleep(
 
 test("mentions while the sandbox sleeps wait, wake it once, and get their replies", async (t) => {
 	const { ana, delivery, driver, sandboxes } = await sandboxRoom(t, {
-		idleExitMs: 300,
+		idleExitMs: soonIdleMs,
 	});
 	const cloud = await addAgent(ana.client, delivery.id, "cloud", {
 		kind: "sandbox",
@@ -321,12 +338,12 @@ test("mentions while the sandbox sleeps wait, wake it once, and get their replie
 		).length,
 		2,
 	);
-	assert.deepEqual(oneSandbox(sandboxes).launches, ["started", "started"]);
+	assert.equal(startsOf(oneSandbox(sandboxes)), 2);
 });
 
 test("a pull asked of a sleeping sandbox wakes it, and the sync completes", async (t) => {
 	const { pupa, ana, delivery, sandboxes } = await sandboxRoom(t, {
-		idleExitMs: 300,
+		idleExitMs: soonIdleMs,
 	});
 	const cloud = await addAgent(ana.client, delivery.id, "cloud", {
 		kind: "sandbox",
@@ -348,12 +365,12 @@ test("a pull asked of a sleeping sandbox wakes it, and the sync completes", asyn
 	);
 
 	assert.equal(settled?.status, "completed");
-	assert.deepEqual(oneSandbox(sandboxes).launches, ["started", "started"]);
+	assert.equal(startsOf(oneSandbox(sandboxes)), 2);
 });
 
 test("a mention just after the program exits idle, while the machine still looks online, gets a reply", async (t) => {
 	const { ana, delivery, sandboxes } = await sandboxRoom(t, {
-		idleExitMs: 300,
+		idleExitMs: soonIdleMs,
 		limits: { disconnectGraceMs: 6_000 },
 	});
 	const cloud = await addAgent(ana.client, delivery.id, "cloud", {
@@ -374,7 +391,38 @@ test("a mention just after the program exits idle, while the machine still looks
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 
 	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
-	assert.deepEqual(oneSandbox(sandboxes).launches, ["started", "started"]);
+	assert.equal(startsOf(oneSandbox(sandboxes)), 2);
+});
+
+test("a mention waits in line while a connected sandbox has not reported its programs yet", async (t) => {
+	const probing = Promise.withResolvers<void>();
+	const report = Promise.withResolvers<void>();
+	t.after(() => report.resolve());
+	const { ana, delivery } = await sandboxRoom(t, {
+		probe: async () => {
+			probing.resolve();
+			await report.promise;
+			return readyReport();
+		},
+	});
+	const cloud = await addAgent(ana.client, delivery.id, "cloud", {
+		kind: "sandbox",
+	});
+	await probing.promise;
+	assert.equal(
+		standing(await readinessOf(ana.client, delivery), cloud),
+		"preparing",
+	);
+
+	await say(ana.client, delivery.id, "@cloud 在吗");
+	report.resolve();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	assert.equal(
+		standing(await readinessOf(ana.client, delivery), cloud),
+		"awake",
+	);
 });
 
 test("a run in flight goes on when the server launches its sandbox again", async (t) => {

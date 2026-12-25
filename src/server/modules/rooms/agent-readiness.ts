@@ -35,8 +35,15 @@ export function machineStanding(
 ): MachineStanding {
 	const status = view.programs[runner];
 	if (view.online) {
+		const unreported =
+			state.sandbox === true && wakesSandboxes && status.state === "checking";
 		return {
-			admission: admissionOf(machineName, runner, "online", status),
+			admission: admissionOf(
+				machineName,
+				runner,
+				unreported ? "preparing" : "online",
+				status,
+			),
 			contract:
 				state.contractVersion === null
 					? undefined
