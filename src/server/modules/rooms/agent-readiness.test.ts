@@ -6,6 +6,7 @@ import {
 	admissionOf,
 	blocksImageMention,
 	blocksMention,
+	checkingPrograms,
 	offlinePrograms,
 	programsFromReport,
 	readyReport,
@@ -99,6 +100,31 @@ test("a connected sandbox machine is held to what its program reports, like any 
 		undefined,
 	);
 	assert.deepEqual(standing.contract, versionOf(contract));
+});
+
+test("a connected sandbox machine the server can wake is preparing until it reports its programs", () => {
+	const connected = { online: true, programs: checkingPrograms() };
+	const seen = {
+		contractVersion: contract,
+		lastSeenAt: "2026-12-18T00:01:00.000Z",
+	};
+	const wakes = { withinGrace: false, wakesSandboxes: true };
+	assert.deepEqual(
+		machineStanding(
+			agent,
+			machineState({ ...seen, sandbox: true }),
+			connected,
+			wakes,
+		),
+		{
+			admission: { kind: "ready", resting: "preparing" },
+			contract: versionOf(contract),
+		},
+	);
+
+	const own = machineStanding(agent, machineState(seen), connected, wakes);
+	assert.equal(own.admission.kind, "checking");
+	assert.equal(blocksMention(own.admission), true);
 });
 
 test("a member's own offline machine is offline whether or not the server wakes sandboxes", () => {

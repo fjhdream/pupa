@@ -153,10 +153,12 @@ export function sandboxPlatform({
 	url,
 	runner,
 	idleExitMs,
+	probe = async () => readyReport(),
 }: {
 	url: () => string;
 	runner: AgentRunner;
 	idleExitMs: number;
+	probe?: () => Promise<ReturnType<typeof readyReport>>;
 }) {
 	const programs = new Set<Promise<unknown>>();
 	const workspacesRoot = tempDir();
@@ -172,7 +174,7 @@ export function sandboxPlatform({
 				log: quietLog,
 				signal,
 				retryDelaysMs: [5, 5],
-				probe: async () => readyReport(),
+				probe,
 				idleExitMs,
 				childrenDir: workspacesRoot,
 			});

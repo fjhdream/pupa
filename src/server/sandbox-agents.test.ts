@@ -6,6 +6,7 @@ import { Handle } from "../../packages/contract/src/events.ts";
 import type { DeliveryId, MemberId } from "../../packages/contract/src/ids.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
 import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
 	type AgentReadinessList,
 	OrgList,
@@ -149,16 +150,23 @@ async function sandboxRoom(
 		limits = {},
 		driver,
 		intercept,
+		probe,
 	}: {
 		runner?: AgentRunner;
 		idleExitMs?: number;
 		limits?: Partial<Limits>;
 		driver?: FakeSandboxDriver;
 		intercept?: (request: Request) => Response | undefined;
+		probe?: Parameters<typeof sandboxPlatform>[0]["probe"];
 	} = {},
 ) {
 	let url = "";
-	const platform = sandboxPlatform({ url: () => url, runner, idleExitMs });
+	const platform = sandboxPlatform({
+		url: () => url,
+		runner,
+		idleExitMs,
+		...(probe === undefined ? {} : { probe }),
+	});
 	const pupa = await startPupa({
 		runner: refuseOnServer,
 		sandboxDriver: driver ?? platform.driver,
@@ -375,6 +383,37 @@ test("a mention just after the program exits idle, while the machine still looks
 
 	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
 	assert.deepEqual(oneSandbox(sandboxes).launches, ["started", "started"]);
+});
+
+test("a mention waits in line while a connected sandbox has not reported its programs yet", async (t) => {
+	const probing = Promise.withResolvers<void>();
+	const report = Promise.withResolvers<void>();
+	t.after(() => report.resolve());
+	const { ana, delivery } = await sandboxRoom(t, {
+		probe: async () => {
+			probing.resolve();
+			await report.promise;
+			return readyReport();
+		},
+	});
+	const cloud = await addAgent(ana.client, delivery.id, "cloud", {
+		kind: "sandbox",
+	});
+	await probing.promise;
+	assert.equal(
+		standing(await readinessOf(ana.client, delivery), cloud),
+		"preparing",
+	);
+
+	await say(ana.client, delivery.id, "@cloud 在吗");
+	report.resolve();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	assert.equal(
+		standing(await readinessOf(ana.client, delivery), cloud),
+		"awake",
+	);
 });
 
 test("a run in flight goes on when the server launches its sandbox again", async (t) => {
