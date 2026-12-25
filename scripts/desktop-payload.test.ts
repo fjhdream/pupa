@@ -36,6 +36,12 @@ test("desktop ships JavaScript, the sandbox preload and the separate Claude hook
 		const emitted = path.replace(/\.ts$/, ".js");
 		assert.ok(existsSync(join(dir, emitted)), emitted);
 	}
+	const machine = spawnSync(
+		process.execPath,
+		[join(dir, "src/machine/main.js"), "--help"],
+		{ encoding: "utf8" },
+	);
+	assert.equal(machine.status, 0, machine.stderr);
 	assert.equal(existsSync(join(dir, "src/server/migrations")), false);
 	const hookFiles = [...closureOf(repo, "src/runtime/runners/confine-hook.ts")];
 	assert.ok(hookFiles.length > 0);

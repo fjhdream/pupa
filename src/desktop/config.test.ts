@@ -3,9 +3,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { residentDir } from "../machine/resident.ts";
+import { savedTokenDir } from "../machine/saved-token.ts";
 import { loadDesktopConfig, saveServerAddress } from "./config.ts";
 
 const userData = "/tmp/pupa-fake-profile";
+const protectedDirs = [userData, savedTokenDir(), residentDir()];
 const databaseUrl = "postgres://pupa:pupa@127.0.0.1:5432/pupa";
 
 const tempDirs: string[] = [];
@@ -31,7 +34,7 @@ test("protects the profile, uses the bundled web UI and ignores server settings"
 			},
 			userData,
 		);
-		assert.deepEqual(config.isolation.denyRead, [userData]);
+		assert.deepEqual(config.isolation.denyRead, protectedDirs);
 		assert.deepEqual(config.server, {
 			ok: true,
 			origin: "https://app.pupa-ai.com",
@@ -48,7 +51,7 @@ test("protects an old external data directory as well as the profile", () => {
 	);
 
 	assert.deepEqual(config.isolation.denyRead, [
-		userData,
+		...protectedDirs,
 		"/tmp/pupa-elsewhere",
 	]);
 });

@@ -11,7 +11,10 @@ import {
 	ApiError,
 	type ApiErrorCode,
 } from "../../packages/contract/src/errors.ts";
-import type { RunStep } from "../../packages/contract/src/events.ts";
+import {
+	type RunStep,
+	runnerOrder,
+} from "../../packages/contract/src/events.ts";
 import {
 	type MachineConnectionId,
 	newId,
@@ -125,6 +128,8 @@ export type MachineOptions = {
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	graceMs?: number;
 	idleExitMs?: number;
+	/** Resolves once another check is wanted since `probe` last began. */
+	untilRecheck?: () => Promise<void>;
 	maxJobs?: number;
 	childrenDir?: string;
 	diagnostics?: MachineDiagnostics;
@@ -328,6 +333,7 @@ export const runMachine = async ({
 	probe,
 	graceMs = 120_000,
 	idleExitMs,
+	untilRecheck,
 	maxJobs = defaultMaxJobs,
 	childrenDir,
 	diagnostics,
@@ -1542,8 +1548,11 @@ export const runMachine = async ({
 			Math.max(30, Math.floor(leaseTtlMs / 3)),
 		);
 
-		const probeAndReport = (async () => {
-			const stop = AbortSignal.any([signal, sessionSignal]);
+		// Resolves with what the page now shows, or nothing when the session ends.
+		async function checkAndReport(
+			stop: AbortSignal,
+			earlier?: MachineProgramsReport["programs"],
+		): Promise<MachineProgramsReport["programs"] | undefined> {
 			let programs: MachineProgramsReport["programs"];
 			try {
 				programs = await check(stop);
@@ -1552,11 +1561,21 @@ export const runMachine = async ({
 					return;
 				}
 				log.error("machine.probe_failed", { error });
-				sessionEnding.abort();
-				return;
+				if (earlier === undefined) sessionEnding.abort();
+				return earlier;
 			}
 			if (stop.aborted) {
 				return;
+			}
+			for (const runner of runnerOrder) {
+				// A busy computer may not answer in time. That is no news about a
+				// program that worked.
+				if (
+					programs[runner].problem === "timeout" &&
+					earlier?.[runner].loggedIn
+				) {
+					programs[runner] = earlier[runner];
+				}
 			}
 			let delayMs = minBackoffMs;
 			let logged = false;
@@ -1585,7 +1604,7 @@ export const runMachine = async ({
 						cursor: programs.cursor.loggedIn,
 						antigravity: programs.antigravity.loggedIn,
 					});
-					return;
+					return programs;
 				}
 				if (res.status === 400 || res.status === 409) {
 					if (res.status === 400) {
@@ -1606,6 +1625,19 @@ export const runMachine = async ({
 				}
 				await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
 				delayMs = Math.min(delayMs * 2, maxBackoffMs);
+			}
+		}
+
+		const programsLoop = (async () => {
+			const stop = AbortSignal.any([signal, sessionSignal]);
+			const ended = new Promise<void>((resolve) => {
+				stop.addEventListener("abort", () => resolve(), { once: true });
+			});
+			let reported = await checkAndReport(stop);
+			while (untilRecheck !== undefined && reported !== undefined) {
+				await Promise.race([untilRecheck(), ended]);
+				if (stop.aborted) return;
+				reported = await checkAndReport(stop, reported);
 			}
 		})();
 
@@ -1803,7 +1835,7 @@ export const runMachine = async ({
 		})();
 
 		try {
-			await Promise.all([probeAndReport, heartbeatLoop, pullLoop]);
+			await Promise.all([programsLoop, heartbeatLoop, pullLoop]);
 		} finally {
 			sessionHealthy = false;
 			diag.setSessionState({ online: false });

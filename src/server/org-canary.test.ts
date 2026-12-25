@@ -349,6 +349,7 @@ const webRecipes: {
 const machineRecipes: {
 	[K in MachineName]: (s: Sweep) => MachineShot<(typeof machineApi)[K]>[];
 } = {
+	self: (s) => s.machineTokens.map((token) => ({ token })),
 	jobs: (s) => s.machineTokens.map((token) => ({ token })),
 	heartbeat: (s) =>
 		s.machineTokens.map((token) => ({

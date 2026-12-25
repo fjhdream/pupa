@@ -1026,6 +1026,49 @@ test("only a program the machine reported as usable can be added or mentioned", 
 	assert.deepEqual(calls, ["claude"]);
 });
 
+test("a later check of the programs that fails or times out keeps the connection and what was usable", async (t) => {
+	let connections = 0;
+	const { ana, connect, online } = await setUp(t, async (request) => {
+		if ((await readHeartbeat(request))?.register) connections += 1;
+		return undefined;
+	});
+	const notUsable = { installed: true, loggedIn: false, hint: "Not usable." };
+	const checks = [
+		async () => readyReport(),
+		async () => {
+			throw new Error("no more processes");
+		},
+		async () => ({
+			...readyReport(),
+			"claude-code": { ...notUsable, problem: "timeout" as const },
+			codex: { ...notUsable, problem: "logged-out" as const },
+		}),
+	];
+	let asked = Promise.withResolvers<void>();
+	connect(refuseOnServer, {
+		probe: async () => {
+			asked = Promise.withResolvers();
+			const check = checks.shift();
+			assert.ok(check !== undefined);
+			return check();
+		},
+		untilRecheck: () => asked.promise,
+	});
+	await online(true);
+
+	asked.resolve();
+	await eventually(() => checks.length === 1, "the second check failed");
+	asked.resolve();
+	await eventually(
+		async () =>
+			(await machinesOf(ana.client))[0]?.programs.codex.state === "not-ready",
+		"the third check is reported",
+	);
+	const [machine] = await machinesOf(ana.client);
+	assert.equal(machine?.programs["claude-code"].state, "ready");
+	assert.equal(connections, 1);
+});
+
 test("mentioning an agent whose program is no longer usable does not send the job", async (t) => {
 	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
 	const first = connect(createScriptedRunner({ reply: "once" }));

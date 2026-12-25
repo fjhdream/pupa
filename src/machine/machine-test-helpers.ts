@@ -86,6 +86,7 @@ export const setUp = async (
 			probe = async () => readyReport(),
 			graceMs,
 			idleExitMs,
+			untilRecheck,
 		}: {
 			token?: MachineToken;
 			log?: Logger;
@@ -93,6 +94,7 @@ export const setUp = async (
 			probe?: (signal: AbortSignal) => Promise<ReturnType<typeof readyReport>>;
 			graceMs?: number;
 			idleExitMs?: number;
+			untilRecheck?: () => Promise<void>;
 		} = {},
 	) => {
 		const stopping = new AbortController();
@@ -107,6 +109,7 @@ export const setUp = async (
 			probe,
 			graceMs,
 			idleExitMs,
+			untilRecheck,
 			childrenDir: workspacesRoot,
 		});
 		running.catch(() => {});
