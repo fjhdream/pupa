@@ -417,6 +417,8 @@ test("at a narrow width the nav toggle and the drawer clear the window controls"
 	for (const path of ["/", `/d/${deliveryId}`]) {
 		await window.goto(`${origin}${path}`);
 		await expect(toggle).toBeVisible();
+		// The loading page has a button of its own, which the room replaces.
+		await expect(window.getByText("正在载入交付…")).toBeHidden();
 		const bar = await readTitleBar(window);
 		expect((await toggle.boundingBox())?.x).toBeGreaterThanOrEqual(bar.x);
 		expect(bar.covered).toEqual([]);
