@@ -191,16 +191,18 @@ test("the connect command leaves the machine connected, also after a restart, a 
 				? new Response(null, { status: 503 })
 				: undefined,
 		);
-	mkdirSync(join(home, "slides"));
+	mkdirSync(join(home, "slides=2026"));
 
-	const first = await connect(["--mount", "slides=./slides"], token);
+	const first = await connect(["--mount", "slides=./slides=2026"], token);
 	assert.equal(first.code, 0, first.output);
 	assert.match(first.output, /Connected as Ana's laptop\./);
 	assert.match(first.output, /connect\.sh \| sh -s -- --uninstall/);
 	const [before] = services.running();
 	const [connected] = await machinesOf(client);
 	assert.equal(connected?.online, true);
-	assert.deepEqual(connected.mounts, [{ name: "slides", label: "slides" }]);
+	assert.deepEqual(connected.mounts, [
+		{ name: "slides", label: "slides=2026" },
+	]);
 
 	const again = await connect();
 	assert.equal(again.code, 0, again.output);
@@ -431,7 +433,8 @@ test("a CLI installed after the start becomes usable on SIGHUP, and a run in pro
 	writeFileSync(join(home, "run-may-end"), "");
 	const events = await readEvents(client, delivery.id, finishedRuns(2));
 	for (const runId of queuedRunIds(events)) {
-		assert.equal(outcomeOf(events, runId)?.kind, "succeeded");
+		const outcome = outcomeOf(events, runId);
+		assert.equal(outcome?.kind, "succeeded", JSON.stringify(outcome));
 	}
 	assert.ok(events.every(({ kind }) => kind !== "run.waiting"));
 });

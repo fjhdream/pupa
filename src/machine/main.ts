@@ -390,8 +390,12 @@ if (installs) {
 			server: settings.data.server,
 			options: {
 				dir: explicitDir ? resolvedRoot.path : undefined,
-				mounts: parsedMounts.mounts.map(
-					({ name, label, rootPath }) => `${name}:${label}=${rootPath}`,
+				// A label with "=" is the name of the folder. It could not be read
+				// back, and without it the service finds the same one.
+				mounts: parsedMounts.mounts.map(({ name, label, rootPath }) =>
+					label.includes("=")
+						? `${name}=${rootPath}`
+						: `${name}:${label}=${rootPath}`,
 				),
 				allowRead: settings.data.allowRead,
 				allowDomains: settings.data.allowDomains,
