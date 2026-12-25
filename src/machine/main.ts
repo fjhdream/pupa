@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -428,6 +429,42 @@ function restartHelps(error: unknown): boolean {
 	);
 }
 
+const workspaceRoots = [
+	resolvedRoot.path,
+	...parsedMounts.mounts.map((mount) => mount.rootPath),
+];
+
+// macOS asks the person before a background program may read Documents or
+// another protected folder, and the read waits for the answer. A check of the
+// programs starts in such a folder and would time out meanwhile.
+async function waitForFolders() {
+	for (const path of workspaceRoots) {
+		const slow = setTimeout(() => {
+			log.warn("machine.waiting_for_folder", {
+				path,
+				hint: "If macOS asks whether Pupa may access this folder, click Allow. This computer is offline until the folder can be read.",
+			});
+		}, 2_000);
+		try {
+			await readdir(path);
+		} catch (error) {
+			const { code } = error as NodeJS.ErrnoException;
+			if (code === "EPERM" || code === "EACCES") {
+				log.error("machine.folder_refused", {
+					path,
+					code,
+					hint: "Agents cannot work in this folder. On macOS, check System Settings > Privacy & Security > Files and Folders.",
+				});
+			}
+		} finally {
+			clearTimeout(slow);
+		}
+	}
+}
+// A read that waits cannot be cancelled. SIGTERM still ends the process here,
+// because it has no handler yet.
+if (values.service) await waitForFolders();
+
 const stopping = new AbortController();
 const stop = (signal: NodeJS.Signals) => {
 	if (stopping.signal.aborted) return;
@@ -439,10 +476,7 @@ process.on("SIGTERM", stop);
 
 const diagnostics = createMachineDiagnostics({
 	mountCount: parsedMounts.mounts.length,
-	workspaceRoots: [
-		resolvedRoot.path,
-		...parsedMounts.mounts.map((mount) => mount.rootPath),
-	],
+	workspaceRoots,
 });
 
 try {

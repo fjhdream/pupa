@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -128,6 +129,11 @@ async function setUp(
 				[entry, "--server", server.url, "--service", ...args],
 				{ env },
 			),
+		saveToken() {
+			const tokens = join(home, ".pupa", "machine-tokens");
+			mkdirSync(tokens, { recursive: true });
+			writeFileSync(join(tokens, encodeURIComponent(server.url)), token);
+		},
 		resident: join(home, ".pupa", "resident"),
 		tokens: join(home, ".pupa", "machine-tokens"),
 		record: join(
@@ -165,9 +171,10 @@ const appLauncher = {
 	version: "1.0.0",
 };
 
-function recordAppInstallation(path: string, server: string) {
+function recordAppInstallation(path: string, server: string, dir?: string) {
 	mkdirSync(dirname(path), { recursive: true });
 	const options = {
+		dir,
 		mounts: [],
 		allowRead: ["/opt/recorded"],
 		allowDomains: [],
@@ -239,7 +246,7 @@ case "$*" in
 	*)
 		cat >/dev/null
 		touch "$HOME/run-started"
-		while [ ! -e "$HOME/run-may-end" ]; do sleep 0.05; done
+		while [ -e "$HOME" ] && [ ! -e "$HOME/run-may-end" ]; do sleep 0.05; done
 		echo '{"type":"item.completed","item":{"id":"1","type":"agent_message","text":"Done."}}'
 		echo '{"type":"turn.completed"}'
 		;;
@@ -293,7 +300,7 @@ case "$*" in
 	"auth status")
 		answer=$(cat "$HOME/claude-login")
 		touch "$HOME/claude-asked"
-		while [ ! -e "$HOME/claude-may-answer" ]; do sleep 0.05; done
+		while [ -e "$HOME" ] && [ ! -e "$HOME/claude-may-answer" ]; do sleep 0.05; done
 		echo "$answer"
 		;;
 esac
@@ -417,20 +424,18 @@ test("a SIGHUP while the service still reads the login shell does not end it", a
 		home,
 		server,
 		client,
-		token,
 		startService,
-		tokens,
+		saveToken,
 		record: path,
 	} = await setUp(t);
 	recordAppInstallation(path, server.url);
-	mkdirSync(tokens);
-	writeFileSync(join(tokens, encodeURIComponent(server.url)), token);
+	saveToken();
 	const shell = join(home, "shell");
 	writeFileSync(
 		shell,
 		`#!/bin/sh
 touch "$HOME/shell-started"
-while [ ! -e "$HOME/shell-may-end" ]; do sleep 0.05; done
+while [ -e "$HOME" ] && [ ! -e "$HOME/shell-may-end" ]; do sleep 0.05; done
 exec /bin/sh -c "$2"
 `,
 		{ mode: 0o755 },
@@ -444,6 +449,79 @@ exec /bin/sh -c "$2"
 			(await machinesOf(client))[0]?.programs.codex.state === "not-ready",
 		"the machine reports its programs",
 	);
+});
+
+test("while macOS asks for the folder the service stays offline, says so and can be stopped, and it connects after the answer", async (t) => {
+	const {
+		home,
+		server,
+		client,
+		startService,
+		saveToken,
+		record: path,
+	} = await setUp(t);
+	const desk = join(home, "desk");
+	mkdirSync(desk);
+	recordAppInstallation(path, server.url, desk);
+	saveToken();
+	// Stands in for the dialog, which holds the read back until it is answered.
+	const dialog = join(home, "dialog.mjs");
+	writeFileSync(
+		dialog,
+		`import { existsSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { setTimeout as sleep } from "node:timers/promises";
+const { readdir } = fs;
+fs.readdir = async (path, ...rest) => {
+	while (path === ${JSON.stringify(desk)} && !existsSync(${JSON.stringify(join(home, "allowed"))})) await sleep(20);
+	return readdir(path, ...rest);
+};
+syncBuiltinESMExports();
+`,
+	);
+	const env = { NODE_OPTIONS: `--import=${dialog}` };
+
+	const stopped = startService([], env);
+	await until(
+		() => stopped.output().includes("machine.waiting_for_folder"),
+		"the service says that it waits",
+	);
+	assert.ok(stopped.output().includes(desk));
+	assert.equal(await isOnline(client)(), false);
+	stopped.program.kill("SIGTERM");
+	await stopped.exited;
+	assert.equal(stopped.program.signalCode, "SIGTERM");
+
+	const allowed = startService([], env);
+	writeFileSync(join(home, "allowed"), "");
+	await until(isOnline(client), "the machine is online");
+	assert.doesNotMatch(allowed.output(), /machine\.waiting_for_folder/);
+});
+
+test("a workspaces folder that may not be read is logged, and the service still connects", async (t) => {
+	const {
+		home,
+		server,
+		client,
+		startService,
+		saveToken,
+		record: path,
+	} = await setUp(t);
+	const desk = join(home, "desk");
+	mkdirSync(desk);
+	recordAppInstallation(path, server.url, desk);
+	saveToken();
+	chmodSync(desk, 0o000);
+	try {
+		const { output } = startService();
+		await until(isOnline(client), "the machine is online");
+		assert.match(output(), /machine\.folder_refused/);
+		assert.match(output(), /Files and Folders/);
+		assert.ok(output().includes(desk));
+	} finally {
+		chmodSync(desk, 0o755);
+	}
 });
 
 test("the service exits for good when its machine is revoked, and forgets the token", async (t) => {
