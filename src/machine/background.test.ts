@@ -45,10 +45,7 @@ import { machinesOf } from "./machine-test-helpers.ts";
 
 const entry = fileURLToPath(new URL("./main.ts", import.meta.url));
 
-async function setUp(
-	t: TestContext,
-	intercept?: (request: Request) => Response | undefined,
-) {
+async function setUp(t: TestContext, intercept?: Parameters<typeof listen>[1]) {
 	const home = mkdtempSync(join(realpathSync(tmpdir()), "pupa-background-"));
 	const services = createFakeServiceManager(home);
 	const pupa = await startPupa({});
@@ -300,6 +297,90 @@ exec "${process.execPath}" "$@"
 	assert.deepEqual(await install({ SSL_CERT_FILE: "/etc/company/file.pem" }), [
 		"SSL_CERT_FILE=/etc/company/file.pem",
 	]);
+});
+
+// Runs the command of the add machine dialog up to where the service downloads
+// the program for the first time, on a clock the test moves.
+async function startSlowly(t: TestContext) {
+	let downloading = false;
+	const mayDownload = Promise.withResolvers<void>();
+	const { home, services, server, client, token, start } = await setUp(
+		t,
+		async (request) => {
+			if (new URL(request.url).pathname !== connectScriptPath) return undefined;
+			downloading = true;
+			await mayDownload.promise;
+			return undefined;
+		},
+	);
+	const ahead = join(home, "ahead");
+	function moveClock(seconds: number) {
+		writeFileSync(ahead, String(seconds * 1_000));
+	}
+	moveClock(0);
+	const clock = join(home, "clock.mjs");
+	writeFileSync(
+		clock,
+		`import { readFileSync } from "node:fs";
+const { now } = Date;
+Date.now = () => now() + Number(readFileSync(${JSON.stringify(ahead)}, "utf8"));
+`,
+	);
+	const command = start(
+		process.execPath,
+		[entry, "--server", server.url, "--background"],
+		{ env: { PUPA_MACHINE_TOKEN: token, NODE_OPTIONS: `--import=${clock}` } },
+	);
+	await until(() => downloading, "the service downloads the program");
+	assert.equal(command.output(), "");
+	moveClock(10);
+	await until(
+		() => command.output().includes("Ctrl-C"),
+		"the command says that the program is still starting",
+	);
+	return {
+		services,
+		client,
+		command,
+		moveClock,
+		finishDownload: () => mayDownload.resolve(),
+	};
+}
+
+test("the connect command waits for a first download that takes as long as it may, and says once that it does", async (t) => {
+	const { command, moveClock, finishDownload } = await startSlowly(t);
+	moveClock(120);
+	finishDownload();
+	const { code, output } = await command.exited;
+	assert.equal(code, 0, output);
+	assert.equal(output.match(/Ctrl-C/g)?.length, 1);
+	assert.equal(output.includes("click Allow"), process.platform === "darwin");
+	assert.match(output, /Connected as Ana's laptop\./);
+});
+
+test("Ctrl-C while the program is still starting leaves it to connect in the background", async (t) => {
+	const { services, client, command, finishDownload } = await startSlowly(t);
+	const { pid } = command.program;
+	assert.ok(pid);
+	const running = services.running();
+	assert.equal(running.length, 1);
+	// A terminal sends the signal to the whole process group.
+	process.kill(-pid, "SIGINT");
+	await command.exited;
+	assert.equal(command.program.signalCode, "SIGINT");
+
+	finishDownload();
+	await until(isOnline(client), "the machine is online");
+	assert.deepEqual(services.running(), running);
+});
+
+test("the connect command gives up on a program that never connects, and leaves it running", async (t) => {
+	const { services, command, moveClock } = await startSlowly(t);
+	moveClock(1_000);
+	const { code, output } = await command.exited;
+	assert.equal(code, 1);
+	assert.match(output, /keeps trying, but it has not connected yet/);
+	assert.equal(services.running().length, 1);
 });
 
 // A run of this one ends once $HOME/run-may-end exists.

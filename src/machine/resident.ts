@@ -92,9 +92,11 @@ export function serviceName(server: string): string {
 	return `com.github.h-ai-data.pupa.machine.${host}-${hash}`;
 }
 
+export const downloadLimitSeconds = 120;
+
 // $1 is the cached script and $2 its address.
 const startLatest = [
-	'if curl -fsSL --connect-timeout 10 --max-time 120 -o "$1.new" "$2"',
+	`if curl -fsSL --connect-timeout 10 --max-time ${downloadLimitSeconds} -o "$1.new" "$2"`,
 	'then mv -f "$1.new" "$1"',
 	'else rm -f "$1.new"',
 	"fi",

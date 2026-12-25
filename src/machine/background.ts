@@ -7,6 +7,7 @@ import type { MachineToken } from "../../packages/contract/src/machine-api.ts";
 import { readRedactedLogTailFile } from "../runtime/diagnostics/index.ts";
 import { installResident, uninstallResident } from "./install-resident.ts";
 import {
+	downloadLimitSeconds,
 	type Installation,
 	type ResidentOptions,
 	readInstallation,
@@ -52,10 +53,25 @@ function launcherFor(server: string): Installation["launcher"] {
 	return { kind: "command", environment };
 }
 
+// The first start downloads the program before it connects.
+const connectTimeoutMs = downloadLimitSeconds * 1_000 + 30_000;
+
 async function connects(server: string): Promise<boolean> {
-	const deadline = Date.now() + 30_000;
+	const startedAt = Date.now();
+	let explained = false;
 	while (!existsSync(residentFiles(server).connected)) {
-		if (Date.now() > deadline) return false;
+		const waitedMs = Date.now() - startedAt;
+		if (waitedMs > connectTimeoutMs) return false;
+		if (waitedMs >= 10_000 && !explained) {
+			explained = true;
+			say(
+				"The background program is still starting. This can take a few minutes.",
+				...(process.platform === "darwin"
+					? ["If macOS asks for access to a folder, click Allow."]
+					: []),
+				"You do not have to wait. After Ctrl-C the program goes on in the background.",
+			);
+		}
 		await sleep(200);
 	}
 	return true;
