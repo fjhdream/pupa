@@ -13,6 +13,7 @@ import {
 	type MachineProgramsReport,
 	MachinePullRequest,
 	MachineResultRequest,
+	type MachineSelf,
 	MachineStepsRequest,
 	machineApi,
 } from "../../../../../packages/contract/src/machine-api.ts";
@@ -130,6 +131,18 @@ export const machineRoutes = (
 	};
 
 	const authenticated = createMachineAuthenticator(store);
+
+	mount(
+		app,
+		machineApi.self,
+		authenticated((c, machine) =>
+			c.json({
+				machineId: machine.id,
+				name: machine.name,
+				ownerId: machine.ownerId,
+			} satisfies MachineSelf),
+		),
+	);
 
 	mount(
 		app,

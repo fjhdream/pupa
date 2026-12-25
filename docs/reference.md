@@ -188,6 +188,8 @@ Web 5.2 和 machine 2.6 让 Agent 请电脑的主人代跑一条命令，两边�
 - `command.claimed` 表示同意已经被一次运行取走，不会再用第二次。
 - 时间线多了 `command.requested`、`command.parked`、`command.decided` 和 `command.claimed` 四种事件。机器交回的结果和 `run.finished` 可以带 `unpushed`，列出留在电脑上还没推送的提交。5.1 的页面会跳过这四种事件，并提示刷新。2.5 的机器程序照常能用，只是没有这个工具。
 
+Machine 2.7 加了 `GET /api/machine/self`。机器程序或桌面应用带上机器令牌来问，得到这台机器的编号、名字和主人的编号，用来判断已存的令牌属于谁。令牌已撤销时得到 401，更早的服务答 404。
+
 页面、服务和机器程序之间的约定写在 `packages/contract/src/` 里。服务升级以后，没刷新的旧页面和没更新的机器程序还会连上来，所以约定按下面的规则变。
 
 `packages/contract/src/version.ts` 里有两个 SemVer 版本号：`contractVersion.web` 给页面，`contractVersion.machine` 给机器程序。两者分开升，机器程序的破坏性改动不会让所有页面都刷新，页面的破坏性改动也不会让成员去更新机器程序。
