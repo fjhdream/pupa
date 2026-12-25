@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
 	chmodSync,
+	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, test } from "node:test";
+import { delimiter, dirname, join } from "node:path";
+import { after, type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { desktopIdentity } from "../src/desktop/identity.ts";
@@ -46,6 +48,67 @@ const makeTempDir = (prefix: string) => {
 	scratchDirs.push(dir);
 	return dir;
 };
+
+const macOnly = { skip: process.platform !== "darwin" };
+const developerId = "Developer ID Application: Example (TEAM123456)";
+
+// Puts recording stand-ins for Apple's tools first on PATH.
+function fakeAppleTools(t: TestContext) {
+	const dir = makeTempDir("pupa-apple-tools-");
+	const log = join(dir, "calls.log");
+	writeFileSync(log, "");
+	const script = [
+		"#!/bin/sh",
+		`{ printf '%s' "$(basename "$0")"; printf '\\t%s' "$@"; echo; } >> '${log}'`,
+	].join("\n");
+	for (const tool of ["codesign", "xcrun", "spctl"]) {
+		writeFileSync(join(dir, tool), script, { mode: 0o755 });
+	}
+	const path = process.env.PATH;
+	process.env.PATH = `${dir}${delimiter}${path}`;
+	t.after(() => {
+		process.env.PATH = path;
+	});
+	return {
+		dir,
+		log,
+		calls: () =>
+			readFileSync(log, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => line.split("\t")),
+	};
+}
+
+function writeSmallApp(dir: string, executable = "#!/bin/sh\nexit 0\n") {
+	const app = join(dir, `${desktopIdentity.productName}.app`);
+	const frameworks = join(app, "Contents", "Frameworks");
+	const electron = join(frameworks, "Electron Framework.framework");
+	const squirrel = join(frameworks, "Squirrel.framework");
+	const helper = join(frameworks, "Electron Helper.app");
+	const code = {
+		crashpad: join(electron, "Versions/A/Helpers/chrome_crashpad_handler"),
+		ffmpeg: join(electron, "Versions/A/Libraries/libffmpeg.dylib"),
+		shipIt: join(squirrel, "Versions/A/Resources/ShipIt"),
+		addon: join(app, "Contents/Resources/app/node_modules/addon/addon.node"),
+	};
+	for (const path of [
+		...Object.values(code),
+		join(electron, "Versions/A/Electron Framework"),
+		join(squirrel, "Versions/A/Squirrel"),
+		join(helper, "Contents/MacOS/Electron Helper"),
+	]) {
+		mkdirSync(dirname(path), { recursive: true });
+		copyFileSync("/usr/bin/true", path);
+	}
+	writeFileSync(join(electron, "Versions/A/Resources.pak"), "not code");
+	symlinkSync("A", join(electron, "Versions/Current"));
+	symlinkSync("Versions/Current/Libraries", join(electron, "Libraries"));
+	const main = join(app, "Contents/MacOS", desktopIdentity.executable);
+	mkdirSync(dirname(main), { recursive: true });
+	writeFileSync(main, executable, { mode: 0o755 });
+	return { app, electron, squirrel, helper, code, main };
+}
 
 test("parses default bundle mode and release packaging arguments", () => {
 	assert.deepEqual(
@@ -133,6 +196,102 @@ test("resolves codesign identity defaulting to ad-hoc '-'", () => {
 		"Developer ID Application: Example",
 	);
 });
+
+test(
+	"signs every Mach-O file with the hardened runtime before the bundle that holds it",
+	macOnly,
+	(t) => {
+		const tools = fakeAppleTools(t);
+		const small = writeSmallApp(
+			makeTempDir("pupa-sign-"),
+			`#!/bin/sh\nprintf 'started\\t%s\\n' "$ELECTRON_RUN_AS_NODE" >> '${tools.log}'\n`,
+		);
+		signMacApp(small.app, developerId);
+
+		const calls = tools.calls();
+		const signings = calls.filter((call) => call.includes("--sign"));
+		const signed = signings.map((call) => call.at(-1) ?? "");
+		for (const [inner, outer] of [
+			[small.code.crashpad, small.electron],
+			[small.code.ffmpeg, small.electron],
+			[small.code.shipIt, small.squirrel],
+			[small.code.addon, small.app],
+			[small.electron, small.app],
+			[small.squirrel, small.app],
+			[small.helper, small.app],
+		] as const) {
+			assert.ok(signed.includes(inner), `${inner} is not signed`);
+			assert.ok(
+				signed.lastIndexOf(inner) < signed.indexOf(outer),
+				`${inner} is signed after ${outer}`,
+			);
+		}
+		for (const call of signings) {
+			assert.match(call.join(" "), /--options runtime --timestamp/);
+			assert.equal(call[call.indexOf("--sign") + 1], developerId);
+		}
+		assert.equal(signed.filter((path) => path.endsWith(".pak")).length, 0);
+
+		const entitled = signings.filter((call) => call.includes("--entitlements"));
+		assert.deepEqual(
+			entitled.map((call) => call.at(-1)),
+			[small.helper, small.app],
+		);
+		for (const call of entitled) {
+			const file = call[call.indexOf("--entitlements") + 1] ?? "";
+			assert.deepEqual(
+				JSON.parse(
+					execFileSync("plutil", ["-convert", "json", "-o", "-", file], {
+						encoding: "utf8",
+					}),
+				),
+				{ "com.apple.security.cs.allow-jit": true },
+			);
+		}
+		assert.deepEqual(calls.at(-1), ["started", "1"]);
+	},
+);
+
+test(
+	"signs ad hoc in one deep pass, without the hardened runtime or a launch",
+	macOnly,
+	(t) => {
+		const tools = fakeAppleTools(t);
+		const { app } = writeSmallApp(
+			makeTempDir("pupa-ad-hoc-"),
+			"#!/bin/sh\nexit 1\n",
+		);
+		signMacApp(app, "-");
+		assert.deepEqual(tools.calls(), [
+			["codesign", "--force", "--deep", "--sign", "-", app],
+			["codesign", "--verify", "--deep", "--strict", app],
+		]);
+	},
+);
+
+test(
+	"refuses a signed app that fails its first start, unless this computer cannot run it",
+	macOnly,
+	(t) => {
+		fakeAppleTools(t);
+		const broken = writeSmallApp(
+			makeTempDir("pupa-broken-"),
+			"#!/bin/sh\nexit 1\n",
+		);
+		assert.throws(
+			() => signMacApp(broken.app, developerId),
+			/does not start \(exit code 1\)/,
+		);
+
+		const foreign = writeSmallApp(makeTempDir("pupa-foreign-"));
+		const powerPc = Buffer.alloc(4096);
+		powerPc.writeUInt32LE(0xfeedfacf, 0);
+		powerPc.writeUInt32LE(0x01000012, 4);
+		powerPc.writeUInt32LE(2, 12);
+		writeFileSync(foreign.main, powerPc);
+		signMacApp(foreign.app, developerId);
+	},
+);
 
 test("stamps release version into payload package.json without altering root package.json", () => {
 	const dir = makeTempDir("pupa-stamp-pkg-");
