@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	symlinkSync,
@@ -32,6 +33,7 @@ import {
 	parsePackArgs,
 	resolveElectronBundleForArch,
 	sha256File,
+	writeRelease,
 	writeReleaseManifestForDir,
 	writeStampedPackageJson,
 	zipMacAppBundle,
@@ -52,8 +54,10 @@ const makeTempDir = (prefix: string) => {
 const macOnly = { skip: process.platform !== "darwin" };
 const developerId = "Developer ID Application: Example (TEAM123456)";
 
+const notaryCredentials = ["--key", "/keys/notary.p8", "--key-id", "KEY"];
+
 // Puts recording stand-ins for Apple's tools first on PATH.
-function fakeAppleTools(t: TestContext) {
+function fakeAppleTools(t: TestContext, xcrun = "") {
 	const dir = makeTempDir("pupa-apple-tools-");
 	const log = join(dir, "calls.log");
 	writeFileSync(log, "");
@@ -62,7 +66,11 @@ function fakeAppleTools(t: TestContext) {
 		`{ printf '%s' "$(basename "$0")"; printf '\\t%s' "$@"; echo; } >> '${log}'`,
 	].join("\n");
 	for (const tool of ["codesign", "xcrun", "spctl"]) {
-		writeFileSync(join(dir, tool), script, { mode: 0o755 });
+		writeFileSync(
+			join(dir, tool),
+			tool === "xcrun" ? `${script}\n${xcrun}` : script,
+			{ mode: 0o755 },
+		);
 	}
 	const path = process.env.PATH;
 	process.env.PATH = `${dir}${delimiter}${path}`;
@@ -290,6 +298,128 @@ test(
 		powerPc.writeUInt32LE(2, 12);
 		writeFileSync(foreign.main, powerPc);
 		signMacApp(foreign.app, developerId);
+	},
+);
+
+test(
+	"archives each app after Apple accepts it and the ticket is stapled",
+	macOnly,
+	async (t) => {
+		const tools = fakeAppleTools(
+			t,
+			[
+				'case "$1 $2" in',
+				'"notarytool submit") [ -s "$3" ] && echo \'{"id":"42","status":"Accepted"}\' ;;',
+				'"stapler staple") echo ticket > "$3/Contents/CodeResources" ;;',
+				"*) exit 1 ;;",
+				"esac",
+			].join("\n"),
+		);
+		const dir = makeTempDir("pupa-notarize-");
+		const outDir = join(dir, "release");
+		mkdirSync(outDir);
+		const apps = (["arm64", "x64"] as const).map((arch) => ({
+			arch,
+			bundle: writeSmallApp(join(dir, arch)).app,
+		}));
+		const written = await writeRelease(apps, {
+			version: "0.3.0",
+			outDir,
+			notaryCredentials,
+		});
+
+		const manifest = CompleteReleaseManifest.parse(
+			JSON.parse(readFileSync(join(outDir, releaseManifestName), "utf8")),
+		);
+		for (const { arch, bundle } of apps) {
+			const archive = join(outDir, releaseArchiveName("0.3.0", arch));
+			assert.ok(written.includes(archive));
+			assert.equal(
+				manifest.assets[`darwin-${arch}`].sha256,
+				await sha256File(archive),
+			);
+			const unpacked = join(dir, `unpacked-${arch}`);
+			execFileSync("ditto", ["-x", "-k", archive, unpacked]);
+			assert.equal(
+				readFileSync(join(unpacked, "Pupa.app/Contents/CodeResources"), "utf8"),
+				"ticket\n",
+			);
+			assert.ok(
+				tools
+					.calls()
+					.some((call) => call[0] === "spctl" && call.at(-1) === bundle),
+				`Gatekeeper did not assess ${bundle}`,
+			);
+		}
+		const submission = tools
+			.calls()
+			.find((call) => call[2] === "submit")
+			?.join(" ");
+		assert.match(
+			submission ?? "",
+			/--key \/keys\/notary\.p8 --key-id KEY --wait/,
+		);
+	},
+);
+
+for (const exitCode of [0, 1]) {
+	test(
+		`reports Apple's log and leaves no archive when notarytool rejects with exit code ${exitCode}`,
+		macOnly,
+		async (t) => {
+			fakeAppleTools(
+				t,
+				[
+					'case "$2 $3" in',
+					"\"log 42\") echo 'The signature does not include a secure timestamp.' ;;",
+					`submit*) echo '{"id":"42","status":"Invalid"}'; exit ${exitCode} ;;`,
+					"*) exit 1 ;;",
+					"esac",
+				].join("\n"),
+			);
+			const dir = makeTempDir("pupa-rejected-");
+			const outDir = join(dir, "release");
+			mkdirSync(outDir);
+			const { app } = writeSmallApp(join(dir, "arm64"));
+			await assert.rejects(
+				writeRelease([{ arch: "arm64", bundle: app }], {
+					version: "0.3.0",
+					outDir,
+					notaryCredentials,
+				}),
+				/Invalid\n.*does not include a secure timestamp/,
+			);
+			assert.deepEqual(readdirSync(outDir), []);
+		},
+	);
+}
+
+test(
+	"refuses to build a signed release without the notary settings",
+	macOnly,
+	(t) => {
+		const tools = fakeAppleTools(t);
+		const outDir = join(makeTempDir("pupa-no-notary-"), "release");
+		const { PUPA_NOTARY_KEY_FILE, PUPA_NOTARY_ISSUER_ID, ...env } = process.env;
+		const packed = spawnSync(
+			process.execPath,
+			[join(repo, "scripts/pack-desktop.ts"), "--release", "--out-dir", outDir],
+			{
+				encoding: "utf8",
+				env: {
+					...env,
+					PUPA_CODESIGN_IDENTITY: developerId,
+					PUPA_NOTARY_KEY_ID: "KEY",
+				},
+			},
+		);
+		assert.equal(packed.status, 1);
+		assert.match(
+			packed.stderr,
+			/needs PUPA_NOTARY_KEY_FILE, PUPA_NOTARY_ISSUER_ID\./,
+		);
+		assert.equal(existsSync(outDir), false);
+		assert.deepEqual(tools.calls(), []);
 	},
 );
 
