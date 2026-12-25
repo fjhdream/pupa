@@ -14,9 +14,9 @@ import {
 	type DiagnosticFault,
 	findLeakedSecrets,
 } from "../../packages/contract/src/diagnostics/index.ts";
+import { createRotatingFileLogger } from "../runtime/rotating-log.ts";
 import {
 	createDesktopDiagnostics,
-	createRotatingFileLogger,
 	DIAG_CLIPBOARD_WRITE_CHANNEL,
 	DIAG_DESKTOP_SNAPSHOT_CHANNEL,
 	type DiagIpcEventLike,

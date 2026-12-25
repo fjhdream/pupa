@@ -1,12 +1,5 @@
-import {
-	appendFileSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
 	type CausalContext,
 	createDiagnosticHub,
@@ -27,7 +20,6 @@ import {
 	diagnosticIdentityModeFromEnv,
 	readRedactedLogTailFile,
 } from "../runtime/diagnostics/index.ts";
-import { createLogger, type Logger } from "../runtime/log.ts";
 import { t } from "./language.ts";
 import type { StartupPerf } from "./startup-perf.ts";
 
@@ -36,7 +28,6 @@ export const DIAG_CLIPBOARD_WRITE_CHANNEL =
 export const DIAG_DESKTOP_SNAPSHOT_CHANNEL =
 	"pupa:diag-desktop-snapshot" as const;
 export const MAX_CLIPBOARD_PAYLOAD_BYTES = 65_536;
-export const DEFAULT_LOG_MAX_BYTES = 5 * 1024 * 1024;
 export const DEFAULT_LOG_TAIL_LINES = 25;
 export const DEFAULT_LOG_TAIL_READ_BYTES = 32 * 1024;
 export const SEVERE_ALERT_WINDOW_MS = 300_000;
@@ -153,35 +144,6 @@ const defaultAppVersion = readPackageVersion();
 
 const defaultNow = (): number =>
 	typeof performance !== "undefined" ? performance.now() : Date.now();
-
-export const createRotatingFileLogger = (
-	logPath: string,
-	maxBytes = DEFAULT_LOG_MAX_BYTES,
-): Logger => {
-	const limit = Math.max(1, Math.floor(maxBytes));
-	return createLogger((line) => {
-		const entry = `${line}\n`;
-		try {
-			process.stderr.write(entry);
-		} catch {}
-		try {
-			const entryBytes = Buffer.byteLength(entry, "utf8");
-			let currentBytes = 0;
-			let exists = true;
-			try {
-				currentBytes = statSync(logPath).size;
-			} catch {
-				exists = false;
-			}
-			if (!exists) {
-				mkdirSync(dirname(logPath), { recursive: true });
-			} else if (currentBytes > 0 && currentBytes + entryBytes > limit) {
-				renameSync(logPath, `${logPath}.1`);
-			}
-			appendFileSync(logPath, entry);
-		} catch {}
-	});
-};
 
 export const readRedactedLogTail = (
 	logPath: string | undefined,

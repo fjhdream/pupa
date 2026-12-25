@@ -1,0 +1,293 @@
+// Stands in for launchctl, systemctl and loginctl in tests, so that no test
+// installs anything on the computer it runs on. It starts the real program from
+// the real definition, in the bare environment a service manager gives it, and
+// it refuses a call it does not know.
+import { spawn } from "node:child_process";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+interface Service {
+	domain: string;
+	pid: number;
+	definition: string;
+	removed: boolean;
+}
+
+interface Definition {
+	command: string[];
+	environment: Record<string, string>;
+}
+
+const commands = ["launchctl", "systemctl", "loginctl"] as const;
+const { uid, username } = userInfo();
+
+/** The folder in bin has to come first on PATH. */
+export function createFakeServiceManager(home: string) {
+	const bin = join(home, "service-bin");
+	const state = join(home, "service-state");
+	mkdirSync(bin);
+	mkdirSync(state);
+	for (const command of commands) {
+		writeFileSync(
+			join(bin, command),
+			`#!/bin/sh\nexec "${process.execPath}" "${fileURLToPath(import.meta.url)}" "${state}" ${command} "$@"\n`,
+			{ mode: 0o755 },
+		);
+	}
+	const shell = join(state, "login-shell");
+	writeFileSync(shell, `#!/bin/sh\nexec /bin/sh -c "$2"\n`, { mode: 0o755 });
+	function services(): Service[] {
+		return readdirSync(state)
+			.filter((name) => name.endsWith(".json"))
+			.map((name) => JSON.parse(readFileSync(join(state, name), "utf8")));
+	}
+	async function stop() {
+		for (const { pid } of services()) {
+			if (alive(pid)) process.kill(pid, "SIGKILL");
+			while (alive(pid)) {
+				await sleep(10);
+			}
+		}
+	}
+	return {
+		bin,
+		stop,
+		/** Starts every installed program again, as after a restart. */
+		async reboot() {
+			await stop();
+			for (const { domain, definition } of services()) {
+				const extension = domain === "systemd" ? "" : ".plist";
+				launch(state, basename(definition, extension), domain, definition);
+			}
+		},
+		/** Fails every call from now on, as in a container. */
+		breakDown: () => writeFileSync(join(state, "broken"), ""),
+		/** Refuses to let a program outlive the login, as without polkit. */
+		denyLinger: () => writeFileSync(join(state, "no-linger"), ""),
+		/** The process of every program that runs now. */
+		running: () =>
+			services()
+				.map(({ pid }) => pid)
+				.filter(alive),
+		/** The calls no real service manager would have understood. */
+		unexpected(): string {
+			const path = join(state, "unexpected");
+			return existsSync(path) ? readFileSync(path, "utf8") : "";
+		},
+	};
+}
+
+function alive(pid: number): boolean {
+	try {
+		return process.kill(pid, 0);
+	} catch {
+		return false;
+	}
+}
+
+function launchdDefinition(path: string): Definition {
+	const plist = readFileSync(path, "utf8");
+	function strings(text: string | undefined, tag: string): string[] {
+		return [
+			...(text ?? "").matchAll(new RegExp(`<${tag}>(.*?)</${tag}>`, "gs")),
+		]
+			.map(([, value = ""]) => value)
+			.map((value) => {
+				if (/[<>]|&(?!amp;|lt;|gt;)/.test(value)) {
+					throw new Error(`${path} is not XML at ${value}`);
+				}
+				return value
+					.replaceAll("&lt;", "<")
+					.replaceAll("&gt;", ">")
+					.replaceAll("&amp;", "&");
+			});
+	}
+	const list = /<key>ProgramArguments<\/key>\n<array>(.*?)<\/array>/s.exec(
+		plist,
+	);
+	const variables =
+		/<key>EnvironmentVariables<\/key>\n<dict>(.*?)<\/dict>/s.exec(plist);
+	const values = strings(variables?.[1], "string");
+	return {
+		command: strings(list?.[1], "string"),
+		environment: Object.fromEntries(
+			strings(variables?.[1], "key").map((name, at) => [
+				name,
+				values[at] ?? "",
+			]),
+		),
+	};
+}
+
+// The rules of systemd.service(5) for quotes, backslashes, % and $.
+function systemdWords(line: string, expandsVariables: boolean): string[] {
+	return [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(([, quoted = ""]) =>
+		quoted.replace(/\\(.)|%(.?)|\$(.?)/g, (all, escaped, percent, dollar) => {
+			if (escaped !== undefined) return escaped === "n" ? "\n" : escaped;
+			if (percent !== undefined) {
+				if (percent === "%") return "%";
+				throw new Error(`systemd would replace ${all}`);
+			}
+			if (!expandsVariables) return all;
+			if (dollar === "$") return "$";
+			throw new Error(`systemd would expand ${all}`);
+		}),
+	);
+}
+
+function systemdDefinition(path: string): Definition {
+	const lines = readFileSync(path, "utf8").split("\n");
+	function values(key: string): string[] {
+		return lines
+			.filter((line) => line.startsWith(`${key}=`))
+			.map((line) => line.slice(key.length + 1));
+	}
+	return {
+		command: systemdWords(values("ExecStart")[0] ?? "", true),
+		environment: Object.fromEntries(
+			values("Environment")
+				.flatMap((line) => systemdWords(line, false))
+				.map((entry) => {
+					const at = entry.indexOf("=");
+					return [entry.slice(0, at), entry.slice(at + 1)];
+				}),
+		),
+	};
+}
+
+function save(state: string, name: string, service: Service) {
+	writeFileSync(join(state, `${name}.json`), JSON.stringify(service));
+}
+
+function launch(
+	state: string,
+	name: string,
+	domain: string,
+	definition: string,
+) {
+	const { command, environment } =
+		domain === "systemd"
+			? systemdDefinition(definition)
+			: launchdDefinition(definition);
+	const child = spawn(command[0] ?? "", command.slice(1), {
+		cwd: "/",
+		detached: true,
+		stdio: "ignore",
+		env: {
+			HOME: dirname(state),
+			USER: username,
+			SHELL: join(state, "login-shell"),
+			TMPDIR: tmpdir(),
+			PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+			...environment,
+		},
+	});
+	child.unref();
+	save(state, name, {
+		domain,
+		pid: child.pid ?? 0,
+		definition,
+		removed: false,
+	});
+}
+
+async function serve(state: string, command: string, args: string[]) {
+	const call = [command, ...args].join(" ");
+
+	function fail(code: number, message: string): never {
+		process.stderr.write(`${message}\n`);
+		process.exit(code);
+	}
+	function pathOf(name: string): string {
+		return join(state, `${name}.json`);
+	}
+	function find(name: string): Service | undefined {
+		if (!existsSync(pathOf(name))) return undefined;
+		const service: Service = JSON.parse(readFileSync(pathOf(name), "utf8"));
+		if (!service.removed || alive(service.pid)) return service;
+		rmSync(pathOf(name));
+		return undefined;
+	}
+	if (existsSync(join(state, "broken"))) fail(1, "Failed to connect to bus");
+
+	const [verb = "", target = "", definition = ""] = args;
+	const name = basename(target);
+	const domains = [`gui/${uid}`, `user/${uid}`];
+	if (command === "launchctl") {
+		if (verb === "print" && domains.includes(target)) return;
+		if (verb === "bootstrap" && domains.includes(target)) {
+			const label = basename(definition, ".plist");
+			if (find(label)) fail(5, "Bootstrap failed: 5: Input/output error");
+			return launch(state, label, target, definition);
+		}
+		const service = find(name);
+		if (
+			["print", "bootout", "kickstart"].includes(verb) &&
+			domains.includes(target.slice(0, -name.length - 1))
+		) {
+			if (service === undefined || target !== `${service.domain}/${name}`) {
+				return fail(113, "Could not find service");
+			}
+			if (verb === "bootout") {
+				save(state, name, { ...service, removed: true });
+				if (alive(service.pid)) process.kill(service.pid, "SIGTERM");
+			}
+			if (verb === "kickstart" && !alive(service.pid)) {
+				launch(state, name, service.domain, service.definition);
+			}
+			return;
+		}
+	}
+	if (command === "systemctl" && verb === "--user") {
+		const [, userVerb = "", ...rest] = args;
+		if (["show-environment", "daemon-reload"].includes(userVerb)) return;
+		const unit = rest.at(-1) ?? "";
+		const config = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+		const unitFile = join(config, "systemd", "user", unit);
+		if (!existsSync(unitFile)) fail(5, `Unit ${unit} not loaded.`);
+		const service = find(unit);
+		const running = service !== undefined && alive(service.pid);
+		if (call === `systemctl --user enable --now ${unit}`) {
+			if (!running) launch(state, unit, "systemd", unitFile);
+			return;
+		}
+		if (
+			call === `systemctl --user stop ${unit}` ||
+			call === `systemctl --user disable --now ${unit}`
+		) {
+			if (!running) return;
+			process.kill(service.pid, "SIGTERM");
+			while (alive(service.pid)) {
+				await sleep(10);
+			}
+			return;
+		}
+	}
+	const lingers = !existsSync(join(state, "no-linger"));
+	if (call === `loginctl enable-linger ${username}`) {
+		if (!lingers) fail(1, "Could not enable linger: Access denied");
+		return;
+	}
+	if (call === `loginctl show-user ${username} --property=Linger`) {
+		process.stdout.write(`Linger=${lingers ? "yes" : "no"}\n`);
+		return;
+	}
+	appendFileSync(join(state, "unexpected"), `${call}\n`);
+	fail(64, `The fake does not know this call: ${call}`);
+}
+
+if (import.meta.main) {
+	const [state = "", command = "", ...args] = process.argv.slice(2);
+	await serve(state, command, args);
+}

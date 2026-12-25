@@ -1,0 +1,368 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { type TestContext, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { connectScriptPath } from "../../packages/contract/src/connect.ts";
+import {
+	type MachineToken,
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
+import { paths } from "../../packages/contract/src/web-api.ts";
+import {
+	type Client,
+	createMachine,
+	listen,
+	setUpAdmin,
+	startPupa,
+} from "../server/testing.ts";
+import { createFakeServiceManager } from "./fake-service-manager.ts";
+import { machinesOf } from "./machine-test-helpers.ts";
+
+const entry = fileURLToPath(new URL("./main.ts", import.meta.url));
+
+async function setUp(
+	t: TestContext,
+	intercept?: (request: Request) => Response | undefined,
+) {
+	const home = mkdtempSync(join(realpathSync(tmpdir()), "pupa-background-"));
+	const services = createFakeServiceManager(home);
+	const pupa = await startPupa({});
+	const server = await listen(pupa.app, intercept);
+	const { client } = await setUpAdmin(pupa.app);
+	const { machine, token } = await createMachine(client, "Ana's laptop");
+	const programs = new Set<ReturnType<typeof spawn>>();
+	t.after(async () => {
+		for (const program of programs) {
+			program.kill("SIGKILL");
+		}
+		await services.stop();
+		assert.equal(services.unexpected(), "");
+		server.close();
+		await pupa.close();
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	function start(
+		command: string,
+		args: string[],
+		{ input = "", env = {} }: { input?: string; env?: NodeJS.ProcessEnv } = {},
+	) {
+		const program = spawn(command, args, {
+			cwd: home,
+			// Without a terminal of its own the script would ask for the token in
+			// the terminal that runs this test.
+			detached: true,
+			env: {
+				HOME: home,
+				SHELL: "/bin/sh",
+				PATH: [
+					services.bin,
+					dirname(process.execPath),
+					"/usr/bin",
+					"/bin",
+					"/usr/sbin",
+					"/sbin",
+				].join(delimiter),
+				...env,
+			},
+		});
+		programs.add(program);
+		let output = "";
+		for (const stream of [program.stdout, program.stderr]) {
+			stream.setEncoding("utf8").on("data", (text: string) => {
+				output += text;
+			});
+		}
+		program.stdin.end(input);
+		const exited = once(program, "close").then(([code]) => {
+			programs.delete(program);
+			return { code, output };
+		});
+		return { program, exited, output: () => output };
+	}
+
+	return {
+		home,
+		services,
+		server,
+		client,
+		machine,
+		token,
+		start,
+		/** Runs the command of the add machine dialog with these options. */
+		async connect(args: string[] = [], given?: MachineToken) {
+			const script = await fetch(new URL(connectScriptPath, server.url));
+			return start("/bin/sh", ["-s", "--", ...args], {
+				input: await script.text(),
+				env: given === undefined ? {} : { PUPA_MACHINE_TOKEN: given },
+			}).exited;
+		},
+		/** Starts the program the way the service definition does. */
+		startService: (args: string[] = [], env?: NodeJS.ProcessEnv) =>
+			start(
+				process.execPath,
+				[entry, "--server", server.url, "--service", ...args],
+				{ env },
+			),
+		resident: join(home, ".pupa", "resident"),
+		tokens: join(home, ".pupa", "machine-tokens"),
+		record: join(
+			home,
+			".pupa",
+			"resident",
+			`${encodeURIComponent(server.url)}.json`,
+		),
+	};
+}
+
+async function until(check: () => boolean | Promise<boolean>, what: string) {
+	const deadline = Date.now() + 20_000;
+	while (!(await check())) {
+		assert.ok(Date.now() < deadline, `timed out waiting until ${what}`);
+		await sleep(20);
+	}
+}
+
+function isOnline(client: Client) {
+	return async () => (await machinesOf(client)).some(({ online }) => online);
+}
+
+const appLauncher = {
+	kind: "app",
+	executable: process.execPath,
+	entry,
+	version: "1.0.0",
+};
+
+function recordAppInstallation(path: string, server: string) {
+	mkdirSync(dirname(path), { recursive: true });
+	const options = {
+		mounts: [],
+		allowRead: ["/opt/recorded"],
+		allowDomains: [],
+		allowEnv: [],
+	};
+	writeFileSync(
+		path,
+		JSON.stringify({ server, launcher: appLauncher, options }),
+	);
+}
+
+test("the connect command leaves the machine connected, also after a restart, a plain rerun keeps its mounts, and --uninstall takes it away", async (t) => {
+	let scriptServed = true;
+	const { home, services, client, token, connect, resident, tokens } =
+		await setUp(t, (request) =>
+			!scriptServed && new URL(request.url).pathname === connectScriptPath
+				? new Response(null, { status: 503 })
+				: undefined,
+		);
+	mkdirSync(join(home, "slides"));
+
+	const first = await connect(["--mount", "slides=./slides"], token);
+	assert.equal(first.code, 0, first.output);
+	assert.match(first.output, /Connected as Ana's laptop\./);
+	assert.match(first.output, /connect\.sh \| sh -s -- --uninstall/);
+	const [before] = services.running();
+	const [connected] = await machinesOf(client);
+	assert.equal(connected?.online, true);
+	assert.deepEqual(connected.mounts, [{ name: "slides", label: "slides" }]);
+
+	const again = await connect();
+	assert.equal(again.code, 0, again.output);
+	assert.equal(services.running().length, 1);
+	assert.notEqual(services.running()[0], before);
+	const machines = await machinesOf(client);
+	assert.equal(machines.length, 1);
+	assert.deepEqual(machines[0]?.mounts, connected.mounts);
+
+	const [marker = ""] = readdirSync(resident).filter((name) =>
+		name.endsWith(".connected"),
+	);
+	rmSync(join(resident, marker));
+	scriptServed = false;
+	await services.reboot();
+	await until(
+		() => existsSync(join(resident, marker)),
+		"the machine is connected again",
+	);
+	scriptServed = true;
+
+	for (const _ of ["once", "twice"]) {
+		const removed = await connect(["--uninstall"]);
+		assert.equal(removed.code, 0, removed.output);
+	}
+	assert.deepEqual(services.running(), []);
+	assert.deepEqual(readdirSync(tokens), []);
+	assert.deepEqual(
+		readdirSync(resident).filter((name) => !name.endsWith(".log")),
+		[],
+	);
+});
+
+test("--foreground keeps the machine in the terminal", async (t) => {
+	const { services, client, server, token, start } = await setUp(t);
+	const { program, exited } = start(
+		process.execPath,
+		[entry, "--server", server.url, "--background", "--foreground"],
+		{ env: { PUPA_MACHINE_TOKEN: token } },
+	);
+	await until(isOnline(client), "the machine is online");
+	assert.deepEqual(services.running(), []);
+	program.kill("SIGTERM");
+	assert.equal((await exited).code, 0);
+});
+
+test("a computer without a service manager says so and stays connected in the terminal", async (t) => {
+	const { services, client, server, token, start } = await setUp(t);
+	services.breakDown();
+	const { program, exited } = start(
+		process.execPath,
+		[entry, "--server", server.url, "--background"],
+		{ env: { PUPA_MACHINE_TOKEN: token } },
+	);
+	await until(isOnline(client), "the machine is online");
+	program.kill("SIGTERM");
+	const { code, output } = await exited;
+	assert.equal(code, 0);
+	assert.match(output, /^This computer cannot keep a program running/);
+});
+
+test("a token the server rejects installs nothing", async (t) => {
+	const { client, machine, token, connect, resident } = await setUp(t);
+	await client.delete(paths.machine(machine.id));
+	const run = await connect([], token);
+	assert.equal(run.code, 1);
+	assert.match(run.output, /rejected this machine token/);
+	assert.equal(existsSync(resident), false);
+});
+
+test("a server that cannot be reached installs nothing and keeps the saved token", async (t) => {
+	let reachable = true;
+	const { services, token, connect, tokens } = await setUp(t, (request) =>
+		!reachable && new URL(request.url).pathname === machinePaths.self
+			? new Response(null, { status: 503 })
+			: undefined,
+	);
+	assert.equal((await connect([], token)).code, 0);
+	const before = services.running();
+	reachable = false;
+	const run = await connect();
+	assert.equal(run.code, 1);
+	assert.match(run.output, /Could not ask .* the server answered 503/);
+	assert.deepEqual(services.running(), before);
+	assert.equal(readdirSync(tokens).length, 1);
+});
+
+test("the connect command reuses the program the desktop app installed", async (t) => {
+	const {
+		services,
+		client,
+		server,
+		token,
+		connect,
+		record: path,
+	} = await setUp(t);
+	recordAppInstallation(path, server.url);
+
+	const run = await connect([], token);
+	assert.equal(run.code, 0, run.output);
+	assert.equal(services.running().length, 1);
+	assert.equal((await machinesOf(client)).length, 1);
+	assert.deepEqual(
+		JSON.parse(readFileSync(path, "utf8")).launcher,
+		appLauncher,
+	);
+});
+
+test("the app's service adds the allowances of the login shell and hides from it that Electron runs as Node.js", async (t) => {
+	const { home, server, startService, record: path } = await setUp(t);
+	recordAppInstallation(path, server.url);
+	const shell = join(home, "shell");
+	writeFileSync(
+		shell,
+		`#!/bin/sh
+export PUPA_AGENT_ALLOW_READ=/opt/a,/opt/b PUPA_MACHINE_DIR=/nowhere
+echo "${"$"}{ELECTRON_RUN_AS_NODE-unset}" >"$HOME/as-node"
+exec /bin/sh -c "$2"
+`,
+		{ mode: 0o755 },
+	);
+	const { code, output } = await startService(["--dry-run"], {
+		SHELL: shell,
+		ELECTRON_RUN_AS_NODE: "1",
+	}).exited;
+	assert.equal(code, 0, output);
+	assert.deepEqual(JSON.parse(output).allowRead, [
+		"/opt/recorded",
+		"/opt/a",
+		"/opt/b",
+	]);
+	assert.equal(readFileSync(join(home, "as-node"), "utf8"), "unset\n");
+});
+
+test("the service exits for good when its machine is revoked, and forgets the token", async (t) => {
+	const { client, machine, token, connect, startService, services, tokens } =
+		await setUp(t);
+	assert.equal((await connect([], token)).code, 0);
+	await services.stop();
+	const { exited } = startService();
+	await until(isOnline(client), "the machine is online");
+	await client.delete(paths.machine(machine.id));
+	assert.equal((await exited).code, 0);
+	assert.deepEqual(readdirSync(tokens), []);
+
+	assert.equal((await startService().exited).code, 0);
+});
+
+test("an outdated service asks for a restart only when the restart brings a new program", async (t) => {
+	let outdated = false;
+	const {
+		services,
+		server,
+		token,
+		connect,
+		startService,
+		record: path,
+	} = await setUp(t, (request) =>
+		outdated && new URL(request.url).pathname.startsWith("/api/machine/")
+			? Response.json(
+					{ error: { code: "client_outdated", message: "Update Pupa." } },
+					{ status: 426 },
+				)
+			: undefined,
+	);
+	assert.equal((await connect([], token)).code, 0);
+	await services.stop();
+	outdated = true;
+	assert.equal((await startService().exited).code, 1);
+
+	recordAppInstallation(path, server.url);
+	assert.equal((await startService().exited).code, 0);
+});
+
+test("a computer that stops the program at logout names the command that prevents it", {
+	skip: process.platform === "darwin",
+}, async (t) => {
+	const { services, token, connect } = await setUp(t);
+	services.denyLinger();
+	const run = await connect([], token);
+	assert.equal(run.code, 0, run.output);
+	assert.match(run.output, /It stops when you log out/);
+	assert.ok(
+		run.output.endsWith(`sudo loginctl enable-linger ${userInfo().username}\n`),
+	);
+});

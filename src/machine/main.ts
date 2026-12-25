@@ -1,26 +1,47 @@
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { MachineToken } from "../../packages/contract/src/machine-api.ts";
 import { createLogger } from "../runtime/log.ts";
+import { createRotatingFileLogger } from "../runtime/rotating-log.ts";
 import { createAntigravityRunner } from "../runtime/runners/antigravity.ts";
 import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
 import { createCodexRunner } from "../runtime/runners/codex.ts";
+import { userDataDir } from "../runtime/runners/command.ts";
 import {
 	AllowedDomain,
 	ReadablePath,
 	VariableName,
 } from "../runtime/runners/confine.ts";
 import { createCursorRunner } from "../runtime/runners/cursor.ts";
+import { readLoginShellEnvironment } from "../runtime/shell-env.ts";
 import { askForToken, TokenPromptCancelledError } from "./ask-token.ts";
+import { installInBackground, uninstallFromBackground } from "./background.ts";
 import { createMachineDiagnostics } from "./diagnostics.ts";
-import { MachineTokenRejectedError, runMachine } from "./run-machine.ts";
-import { savedTokenDir, savedTokenFor } from "./saved-token.ts";
+import {
+	type Installation,
+	readInstallation,
+	residentDir,
+	residentFiles,
+} from "./resident.ts";
+import {
+	MachineOutdatedError,
+	MachineReplacedError,
+	MachineTokenRejectedError,
+	runMachine,
+} from "./run-machine.ts";
+import {
+	savedTokenDir,
+	savedTokenFor,
+	writePrivateFile,
+} from "./saved-token.ts";
+import { serviceManager } from "./service-managers.ts";
 import { parseMountSpecs } from "./workspace-sync.ts";
 
-const log = createLogger();
+let log = createLogger();
 
 const existingDirectory = (path: string) => {
 	try {
@@ -31,7 +52,7 @@ const existingDirectory = (path: string) => {
 	}
 };
 
-const envMountSpecs = (raw: string | undefined): string[] =>
+const envList = (raw: string | undefined): string[] =>
 	(raw ?? "")
 		.split(/[,\n]/)
 		.map((entry) => entry.trim())
@@ -83,18 +104,20 @@ const resolveWorkspacesRoot = ({
 	return { ok: true, path: fallback };
 };
 
+const Server = z.url({ protocol: /^https?$/ }).transform((raw, ctx) => {
+	const url = new URL(raw);
+	if (url.username || url.password) {
+		ctx.addIssue({
+			code: "custom",
+			message: "Remove the username and password from the server address.",
+		});
+		return z.NEVER;
+	}
+	return url.origin;
+});
+
 const Settings = z.object({
-	server: z.url({ protocol: /^https?$/ }).transform((raw, ctx) => {
-		const url = new URL(raw);
-		if (url.username || url.password) {
-			ctx.addIssue({
-				code: "custom",
-				message: "Remove the username and password from the server address.",
-			});
-			return z.NEVER;
-		}
-		return url.origin;
-	}),
+	server: Server,
 	exitWhenIdleSeconds: z.coerce.number().int().positive().optional(),
 	allowRead: z.array(ReadablePath),
 	allowDomains: z.array(AllowedDomain),
@@ -113,7 +136,10 @@ A pasted token is saved in ~/.pupa/machine-tokens once the server accepts it, an
 --allow-read <path>        An extra path shell commands may read. Absolute, or starting with ~/. Repeat the flag for another path.
 --allow-domain <host>      An extra host shell commands may connect to. Repeat the flag for another host.
 --allow-env <name>         An extra environment variable shell commands may read. Repeat the flag for another name.
---exit-when-idle <seconds> Exit with status 0 after this many seconds with no run, workspace sync or unsent result, whether or not the server is reachable.
+--exit-when-idle <seconds> Exit with status 0 after this many seconds with no run, workspace sync or unsent result, whether or not the server is reachable. Implies --foreground.
+--background               Keep the program running in the background, also after this terminal closes and after a restart, then exit. /connect.sh passes this flag. Flags you leave out keep their value from the last time.
+--foreground               Run in this terminal and stop with it. This is the default, and it wins over --background.
+--uninstall                Stop the background program for this server and delete its settings and its saved token.
 --dry-run                  Check the flags, print one JSON object, and do not connect. The token is not read.
 --help                     Print this text and do nothing else.
 
@@ -130,6 +156,10 @@ let values: {
 	"allow-domain": string[];
 	"allow-env": string[];
 	"exit-when-idle"?: string;
+	background: boolean;
+	foreground: boolean;
+	uninstall: boolean;
+	service: boolean;
 	"dry-run": boolean;
 	help: boolean;
 };
@@ -144,6 +174,11 @@ try {
 			"allow-domain": { type: "string", multiple: true, default: [] },
 			"allow-env": { type: "string", multiple: true, default: [] },
 			"exit-when-idle": { type: "string" },
+			background: { type: "boolean", default: false },
+			foreground: { type: "boolean", default: false },
+			uninstall: { type: "boolean", default: false },
+			// Only the service definition passes this one.
+			service: { type: "boolean", default: false },
 			"dry-run": { type: "boolean", default: false },
 			help: { type: "boolean", default: false },
 		},
@@ -166,21 +201,77 @@ if (values.help) {
 	process.exit(0);
 }
 
+const serverAddress = values.server ?? process.env.PUPA_SERVER;
+const server = Server.safeParse(serverAddress).data;
+
+if (values.uninstall && server !== undefined) {
+	process.exit(await uninstallFromBackground(server));
+}
+
+const background =
+	values.background &&
+	!values.foreground &&
+	!values.service &&
+	values["exit-when-idle"] === undefined;
+let installed: Installation | undefined;
+let appEnvironment: NodeJS.ProcessEnv = {};
+if (server !== undefined && background) {
+	installed = readInstallation(server);
+}
+if (server !== undefined && values.service) {
+	log = createRotatingFileLogger(residentFiles(server).log);
+	installed = readInstallation(server);
+	if (installed === undefined) {
+		log.error("machine.not_installed", { serverUrl: server });
+		process.exit(0);
+	}
+	// Agents and their commands inherit the environment, and with this variable
+	// every Electron app they start would run as Node.js.
+	delete process.env.ELECTRON_RUN_AS_NODE;
+	const shell = await readLoginShellEnvironment();
+	if (shell.ok) {
+		Object.assign(process.env, shell.env);
+	} else {
+		log.warn("machine.shell_env_failed", { reason: shell.reason });
+	}
+	if (installed.launcher.kind === "app") appEnvironment = process.env;
+}
+
 const startedIn = process.env.INIT_CWD ?? process.cwd();
-const explicitDir = values.dir ?? process.env.PUPA_MACHINE_DIR;
-const mountSpecs = [
-	...envMountSpecs(process.env.PUPA_MACHINE_MOUNTS),
-	...values.mount,
-];
+const given = values.service ? {} : process.env;
+const explicitDir =
+	values.dir ?? given.PUPA_MACHINE_DIR ?? installed?.options.dir;
+
+function orInstalled(
+	passed: string[],
+	option: "mounts" | "allowRead" | "allowDomains" | "allowEnv",
+): string[] {
+	return passed.length > 0 ? passed : (installed?.options[option] ?? []);
+}
 
 const settings = Settings.safeParse({
-	server: values.server ?? process.env.PUPA_SERVER,
+	server: serverAddress,
 	exitWhenIdleSeconds: values["exit-when-idle"],
-	allowRead: values["allow-read"],
-	allowDomains: values["allow-domain"],
-	allowEnv: values["allow-env"],
+	allowRead: [
+		...orInstalled(values["allow-read"], "allowRead"),
+		...envList(appEnvironment.PUPA_AGENT_ALLOW_READ),
+	],
+	allowDomains: [
+		...orInstalled(values["allow-domain"], "allowDomains"),
+		...envList(appEnvironment.PUPA_AGENT_ALLOW_DOMAINS),
+	],
+	allowEnv: [
+		...orInstalled(values["allow-env"], "allowEnv"),
+		...envList(appEnvironment.PUPA_AGENT_ALLOW_ENV),
+	],
 });
-const parsedMounts = parseMountSpecs(mountSpecs, startedIn);
+const parsedMounts = parseMountSpecs(
+	orInstalled(
+		[...envList(given.PUPA_MACHINE_MOUNTS), ...values.mount],
+		"mounts",
+	),
+	startedIn,
+);
 const resolvedRoot = resolveWorkspacesRoot({
 	explicitDir,
 	startedIn,
@@ -196,6 +287,9 @@ if (!settings.success || !resolvedRoot.ok || !parsedMounts.ok) {
 		hint: "Pass --server <url> or set PUPA_SERVER. Pass --dir <directory> or set PUPA_MACHINE_DIR to override ~/.pupa/machine-workspaces. Pass --mount <name>=<directory> (or <name>:<label>=<directory>) for local mounts. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name, and --allow-env the name of an environment variable. --exit-when-idle takes a whole number of seconds.",
 		issues,
 	});
+	// A disk that is not mounted yet looks like this. The service manager starts
+	// the program again after every failure, so this sets the pace.
+	if (values.service) await sleep(60_000);
 	process.exit(1);
 }
 
@@ -212,8 +306,7 @@ if (values["dry-run"]) {
 			allowDomains: settings.data.allowDomains,
 			allowEnv: settings.data.allowEnv,
 			exitWhenIdleSeconds: settings.data.exitWhenIdleSeconds ?? null,
-			would:
-				"Connect to the server and run agents in their synced workspaces or declared mounts. No token was read.",
+			would: `${background ? "Install a background program that connects" : "Connect"} to the server and run agents in their synced workspaces or declared mounts. No token was read.`,
 		},
 		null,
 		2,
@@ -224,14 +317,22 @@ if (values["dry-run"]) {
 	process.exit(0);
 }
 
+const installs = background && (await serviceManager.usable());
+if (background && !installs) {
+	process.stderr.write(
+		"This computer cannot keep a program running in the background, so Pupa stays in this terminal and stops with it.\n",
+	);
+}
+
 const saved = savedTokenFor(settings.data.server);
 const pastes =
 	process.env.PUPA_MACHINE_TOKEN === undefined && process.stdin.isTTY;
 
 const tokenOf = async () => {
-	const given = process.env.PUPA_MACHINE_TOKEN;
-	if (given !== undefined) return given;
 	const known = saved.read();
+	if (values.service) return known;
+	const fromEnv = process.env.PUPA_MACHINE_TOKEN;
+	if (fromEnv !== undefined) return fromEnv;
 	try {
 		const entered = await askForToken(process.stdin, process.stderr, {
 			hasSaved: known !== undefined,
@@ -248,9 +349,27 @@ if (!token.success) {
 	log.error("machine.invalid_settings", {
 		hint: "Paste the pmt_... token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN.",
 	});
-	process.exit(1);
+	process.exit(values.service ? 0 : 1);
 }
 const machineToken = token.data;
+
+if (installs) {
+	process.exit(
+		await installInBackground({
+			server: settings.data.server,
+			options: {
+				dir: explicitDir ? resolvedRoot.path : undefined,
+				mounts: parsedMounts.mounts.map(
+					({ name, label, rootPath }) => `${name}:${label}=${rootPath}`,
+				),
+				allowRead: settings.data.allowRead,
+				allowDomains: settings.data.allowDomains,
+				allowEnv: settings.data.allowEnv,
+			},
+			token: machineToken,
+		}),
+	);
+}
 
 // Only the first connection saves. A later reconnect must not replace a token
 // that another machine program saved in the meantime.
@@ -269,6 +388,23 @@ function keepToken() {
 			error,
 		});
 	}
+}
+
+const { connected } = residentFiles(settings.data.server);
+function noteConnected() {
+	writePrivateFile(connected, "");
+}
+
+function restartHelps(error: unknown): boolean {
+	if (error instanceof MachineOutdatedError) {
+		// The cached script downloads the current program. The app has to be
+		// updated first, and then it starts the service itself.
+		return installed?.launcher.kind === "command";
+	}
+	return !(
+		error instanceof MachineTokenRejectedError ||
+		error instanceof MachineReplacedError
+	);
 }
 
 const stopping = new AbortController();
@@ -297,7 +433,14 @@ try {
 		runners: {
 			"claude-code": createClaudeCodeRunner(
 				{
-					denyRead: [savedTokenDir()],
+					denyRead: [
+						savedTokenDir(),
+						residentDir(),
+						userDataDir(),
+						...(process.env.PUPA_DATA_DIR
+							? [resolve(process.env.PUPA_DATA_DIR)]
+							: []),
+					],
 					allowRead: settings.data.allowRead,
 					allowDomains: settings.data.allowDomains,
 					allowEnv: settings.data.allowEnv,
@@ -311,7 +454,7 @@ try {
 		log,
 		diagnostics,
 		signal: stopping.signal,
-		onConnected: keepToken,
+		onConnected: values.service ? noteConnected : keepToken,
 		...(settings.data.exitWhenIdleSeconds === undefined
 			? {}
 			: { idleExitMs: settings.data.exitWhenIdleSeconds * 1_000 }),
@@ -320,5 +463,5 @@ try {
 } catch (error) {
 	if (error instanceof MachineTokenRejectedError) saved.forget(machineToken);
 	log.error("machine.stopped", { error });
-	process.exit(1);
+	process.exit(values.service && !restartHelps(error) ? 0 : 1);
 }

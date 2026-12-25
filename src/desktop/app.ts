@@ -14,14 +14,18 @@ import {
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
 import { machineNameOfThisComputer } from "../machine/computer-names.ts";
 import type { Logger } from "../runtime/log.ts";
+import { createRotatingFileLogger } from "../runtime/rotating-log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
+import {
+	readLoginShellEnvironment,
+	startedFromShell,
+} from "../runtime/shell-env.ts";
 import { askServerUrl } from "./ask-server.ts";
 import { installBundledUi } from "./bundled-ui.ts";
 import { loadDesktopConfig, saveServerAddress } from "./config.ts";
 import {
 	createDesktopDiagnostics,
-	createRotatingFileLogger,
 	type DesktopDiagnostics,
 	isAllowedDiagSenderUrl,
 } from "./diagnostics.ts";
@@ -41,7 +45,6 @@ import {
 } from "./remote-machine.ts";
 import { type ServerOrigin, unencryptedWarning } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
-import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
 import {
 	createStartupPerf,
 	type ProcessMetricSnapshot,
