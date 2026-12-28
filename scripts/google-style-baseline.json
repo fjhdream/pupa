@@ -781,7 +781,7 @@
 		"web/src/features/rooms/RoomView.tsx": 1,
 		"web/src/features/rooms/Timeline.tsx": 7,
 		"web/src/features/rooms/composer-draft.ts": 2,
-		"web/src/features/rooms/markdown-mentions.pbt.test.ts": 16,
+		"web/src/features/rooms/markdown-mentions.pbt.test.ts": 15,
 		"web/src/features/rooms/message-pages.ts": 3,
 		"web/src/features/rooms/room-feed.ts": 4,
 		"web/src/features/rooms/timeline-window.test.ts": 1,

@@ -1,9 +1,11 @@
 import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 
 const spellingsOf = (dir: string) => {
 	try {
 		const real = realpathSync.native(dir);
-		return real === dir ? [dir] : [dir, real];
+		if (real === dir || real === resolve(dir)) return [dir];
+		return [dir, real];
 	} catch {
 		return [dir];
 	}

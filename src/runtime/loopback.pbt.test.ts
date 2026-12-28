@@ -66,13 +66,15 @@ test("normalizeHostname strips brackets, zones, trailing DNS dot, and unwraps IP
 });
 
 test("normalizeHostname stays stable after stripping a zone or a trailing dot", () => {
-	for (const raw of ["& %:", "! ."]) {
+	for (const raw of ["& %:", "! .", "&.%:", "/.%:"]) {
 		const once = normalizeHostname(raw);
 		assert.equal(normalizeHostname(once), once);
 		assert.equal(once, once.trim());
 	}
 	assert.equal(normalizeHostname("& %:"), "&");
 	assert.equal(normalizeHostname("! ."), "!");
+	assert.equal(normalizeHostname("&.%:"), "&");
+	assert.equal(normalizeHostname("/.%:"), "/");
 });
 
 test("PBT: normalizeHostname is idempotent", () => {
@@ -84,7 +86,7 @@ test("PBT: normalizeHostname is idempotent", () => {
 		}),
 		pbtOptions("runtime/loopback/invariants", {
 			runs: 300,
-			examples: [["& %:"], ["! ."]],
+			examples: [["& %:"], ["! ."], ["&.%:"], ["/.%:"]],
 		}),
 	);
 });
