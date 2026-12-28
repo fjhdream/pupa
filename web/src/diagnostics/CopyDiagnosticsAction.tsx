@@ -53,9 +53,15 @@ export const CopyDiagnosticsAction = ({
 		(clientError != null
 			? buildHttpFault(clientError, { primarySlice, uiMessageShown })
 			: undefined);
+	const actionableFault =
+		resolvedFault !== undefined &&
+		shouldShowCopyDiagnostics(resolvedFault, variant)
+			? resolvedFault
+			: undefined;
 	if (
-		variant !== "menu" &&
-		(!resolvedFault || !shouldShowCopyDiagnostics(resolvedFault, variant))
+		variant === "menu"
+			? !showDot && state === "idle" && !actionableFault
+			: !actionableFault
 	) {
 		return null;
 	}
@@ -77,8 +83,8 @@ export const CopyDiagnosticsAction = ({
 	const onClick = async (e: MouseEvent<HTMLButtonElement>) => {
 		if (state === "copying") return;
 		const anchorElement = e.currentTarget;
-		const r = resolvedFault
-			? { fault: resolvedFault }
+		const r = actionableFault
+			? { fault: actionableFault }
 			: buildManualDiagnosticFault();
 		const merged =
 			clientError != null || causal || r.causal
