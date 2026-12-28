@@ -8,8 +8,22 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { MachineToken } from "../../packages/contract/src/machine-api.ts";
+
+export function writePrivateFile(path: string, content: string) {
+	const dir = dirname(path);
+	mkdirSync(dir, { recursive: true });
+	chmodSync(dir, 0o700);
+	const made = `${path}.${randomBytes(6).toString("hex")}`;
+	try {
+		writeFileSync(made, content, { mode: 0o600, flag: "wx" });
+		renameSync(made, path);
+	} catch (error) {
+		rmSync(made, { force: true });
+		throw error;
+	}
+}
 
 export function savedTokenDir(): string {
 	return join(homedir(), ".pupa", "machine-tokens");
@@ -17,8 +31,7 @@ export function savedTokenDir(): string {
 
 // One token per server, readable only by the user who runs the machine program.
 export function savedTokenFor(serverUrl: string) {
-	const dir = savedTokenDir();
-	const path = join(dir, encodeURIComponent(serverUrl));
+	const path = join(savedTokenDir(), encodeURIComponent(serverUrl));
 
 	function read(): MachineToken | undefined {
 		try {
@@ -32,16 +45,7 @@ export function savedTokenFor(serverUrl: string) {
 		path,
 		read,
 		save(token: MachineToken) {
-			mkdirSync(dir, { recursive: true });
-			chmodSync(dir, 0o700);
-			const made = `${path}.${randomBytes(6).toString("hex")}`;
-			try {
-				writeFileSync(made, `${token}\n`, { mode: 0o600, flag: "wx" });
-				renameSync(made, path);
-			} catch (error) {
-				rmSync(made, { force: true });
-				throw error;
-			}
+			writePrivateFile(path, `${token}\n`);
 		},
 		// Another machine program may have saved a newer token since this one began.
 		forget(token: MachineToken) {

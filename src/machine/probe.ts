@@ -26,6 +26,7 @@ import {
 const versionTimeoutMs = 8_000;
 const authTimeoutMs = 12_000;
 const outputLimit = 8_000;
+const lateOutputMs = 500;
 
 export class ProbeAbortedError extends Error {
 	override name = "ProbeAbortedError";
@@ -370,10 +371,12 @@ export const runProbeCommand: ProbeCommand = ({
 		let stdout = "";
 		let stderr = "";
 		let settled = false;
+		let lateOutput: NodeJS.Timeout | undefined;
 		const finish = (outcome: ProbeOutcome) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
+			clearTimeout(lateOutput);
 			signal.removeEventListener("abort", onAbort);
 			child.stdout.destroy();
 			child.stderr.destroy();
@@ -411,9 +414,17 @@ export const runProbeCommand: ProbeCommand = ({
 		child.stderr.on("data", (chunk: string) => {
 			stderr = (stderr + chunk.replaceAll("\r", "")).slice(-outputLimit);
 		});
-		child.once(catalog ? "close" : "exit", (code) => {
-			setImmediate(() => finish({ kind: "exited", code, stdout, stderr }));
-		});
+		// The last output can arrive after the program has ended. The wait for it
+		// has a limit, because a process it left behind can keep the pipes open.
+		function end(code: number | null) {
+			finish({ kind: "exited", code, stdout, stderr });
+		}
+		child.once("close", end);
+		if (!catalog) {
+			child.once("exit", (code) => {
+				lateOutput = setTimeout(end, lateOutputMs, code);
+			});
+		}
 	});
 
 const blockedRootsOf = (

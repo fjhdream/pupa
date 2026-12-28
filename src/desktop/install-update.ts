@@ -446,6 +446,7 @@ export const SWAP_SCRIPT = [
 	'target_app="$2"',
 	'staged_app="$3"',
 	'relaunch="$4"',
+	"shift 4",
 	"attempts=0",
 	'while kill -0 "$parent_pid" 2>/dev/null; do',
 	"  attempts=$((attempts + 1))",
@@ -457,6 +458,28 @@ export const SWAP_SCRIPT = [
 	'if [ ! -d "$staged_app" ]; then',
 	"  exit 1",
 	"fi",
+	// The background programs run from the app, so they stop for the swap. Only
+	// the definitions of those that ran stay in "$@".
+	'domain="gui/$(id -u)"',
+	"for definition do",
+	"  shift",
+	'  service="$domain/$(basename "$definition" .plist)"',
+	'  if launchctl print "$service" >/dev/null 2>&1; then',
+	'    launchctl bootout "$service" >/dev/null 2>&1 || true',
+	"    attempts=0",
+	'    while [ "$attempts" -lt 300 ] && launchctl print "$service" >/dev/null 2>&1; do',
+	"      attempts=$((attempts + 1))",
+	"      sleep 0.1",
+	"    done",
+	'    set -- "$@" "$definition"',
+	"  fi",
+	"done",
+	"start_programs() {",
+	"  for definition do",
+	'    launchctl bootstrap "$domain" "$definition" >/dev/null 2>&1 || true',
+	"  done",
+	"}",
+	"trap 'start_programs \"$@\"' EXIT",
 	'target_dir=$(dirname "$target_app")',
 	'staged_parent=$(dirname "$staged_app")',
 	'backup_app="$target_dir/.$(basename "$target_app").backup-$$"',
@@ -475,6 +498,8 @@ export const SWAP_SCRIPT = [
 	'  rmdir "$staged_parent" 2>/dev/null || rm -rf "$staged_parent" 2>/dev/null || true',
 	"fi",
 	'touch "$target_app" 2>/dev/null || true',
+	"trap - EXIT",
+	'start_programs "$@"',
 	'if [ "$relaunch" = "1" ]; then',
 	'  open "$target_app"',
 	"fi",
@@ -485,12 +510,14 @@ export const spawnDetachedSwapper = ({
 	targetBundlePath,
 	stagedBundlePath,
 	relaunch,
+	programDefinitions,
 	env = process.env,
 }: {
 	parentPid?: number;
 	targetBundlePath: string;
 	stagedBundlePath: string;
 	relaunch: boolean;
+	programDefinitions: readonly string[];
 	env?: NodeJS.ProcessEnv;
 }): ChildProcess => {
 	const child = spawn(
@@ -503,6 +530,7 @@ export const spawnDetachedSwapper = ({
 			targetBundlePath,
 			stagedBundlePath,
 			relaunch ? "1" : "0",
+			...programDefinitions,
 		],
 		{
 			detached: true,

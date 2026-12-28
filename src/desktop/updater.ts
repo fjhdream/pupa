@@ -24,6 +24,7 @@ import {
 	releaseTargetForArch,
 	resolveUpdateUrl,
 } from "./release.ts";
+import { updateResidents } from "./resident-machine.ts";
 
 export type UpdaterState =
 	| { readonly kind: "idle" }
@@ -922,6 +923,10 @@ export const createDesktopUpdater = ({
 			targetBundlePath: currentState.targetBundlePath,
 			stagedBundlePath: currentState.stagedBundlePath,
 			relaunch: currentState.relaunchOnQuit,
+			programDefinitions: updateResidents(
+				currentState.targetBundlePath,
+				currentState.version,
+			),
 			env,
 		});
 		log.info("desktop.update_installing", {

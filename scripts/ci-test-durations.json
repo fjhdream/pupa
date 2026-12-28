@@ -33,7 +33,7 @@
 		"src/desktop/remote-machine.test.ts": 1.13,
 		"src/desktop/server-url.test.ts": 0.002,
 		"src/desktop/session-partition.test.ts": 0.001,
-		"src/desktop/shell-env.test.ts": 2.281,
+		"src/runtime/shell-env.test.ts": 2.281,
 		"src/desktop/startup-perf.test.ts": 0.005,
 		"src/desktop/updater.test.ts": 0.163,
 		"src/machine/machine-disconnect.test.ts": 18.241,

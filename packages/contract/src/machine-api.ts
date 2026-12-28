@@ -14,8 +14,10 @@ import {
 	DeliveryId,
 	ImageId,
 	MachineConnectionId,
+	MachineId,
 	MachineToken,
 	RunId,
+	UserId,
 	WorkspaceId,
 	WorkspaceSyncId,
 } from "./ids.ts";
@@ -86,6 +88,14 @@ export const MachineProgramsReport = z.object({
 	}),
 });
 export type MachineProgramsReport = z.infer<typeof MachineProgramsReport>;
+
+// Since machine contract 2.7.0. Whose machine a token connects as.
+export const MachineSelf = z.object({
+	machineId: MachineId,
+	name: z.string(),
+	ownerId: UserId,
+});
+export type MachineSelf = z.infer<typeof MachineSelf>;
 
 export const JobArtifactInput = z.object({
 	id: ArtifactId,
@@ -381,6 +391,12 @@ export type MachinePullResponse = z.infer<typeof MachinePullResponse>;
 // server no longer serves jobs, programs and held, which only 1.x used. The
 // recorded 2.x samples still name them, so they leave with contract 3.0.0.
 export const machineApi = {
+	self: route({
+		method: "GET",
+		pattern: "/api/machine/self",
+		access: "machine",
+		reply: MachineSelf,
+	}),
 	jobs: route({
 		method: "GET",
 		pattern: "/api/machine/jobs",
@@ -541,6 +557,7 @@ export const machineApi = {
 
 // Paths built from machineApi, for tests that send raw requests.
 export const machinePaths = {
+	self: pathOf(machineApi.self),
 	jobs: pathOf(machineApi.jobs),
 	heartbeat: pathOf(machineApi.heartbeat),
 	pull: pathOf(machineApi.pull),

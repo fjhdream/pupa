@@ -11,6 +11,9 @@ import manifest from "../package.json" with { type: "json" };
 import { closureOf } from "../src/runtime/import-closure.ts";
 import { repo } from "./import-graph.ts";
 
+// launchd starts it, and nothing the app imports reaches it.
+const machineEntry = "src/machine/main.ts";
+
 export const compileDesktop = (dir: string, extraEntry?: string) => {
 	if (readdirSync(dir).length)
 		throw new Error(`Expected an empty directory: ${dir}`);
@@ -31,6 +34,7 @@ export const compileDesktop = (dir: string, extraEntry?: string) => {
 			"--outDir",
 			resolve(dir),
 			manifest.main,
+			machineEntry,
 			...(extraEntry ? [extraEntry] : []),
 		],
 		{ cwd: repo, stdio: "inherit" },

@@ -111,7 +111,7 @@ PUPA_PROGRAM
 	fi
 	input=/dev/null
 	if (: </dev/tty) 2>/dev/null; then input=/dev/tty; fi
-	exec "$node" "$program/${machineProgram}" --server '${server}' "$@" <"$input"
+	exec "$node" "$program/${machineProgram}" --server '${server}' --background "$@" <"$input"
 }
 
 connect "$@"

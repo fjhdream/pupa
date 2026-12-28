@@ -395,6 +395,32 @@ test("the machine routes accept only a live machine token and skip the origin ru
 	);
 });
 
+test("a machine token says whose machine it is, until the machine is revoked", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const { machine, token } = await createMachine(ana.client, "studio");
+	function self() {
+		return pupa.app.request(machinePaths.self, {
+			headers: {
+				authorization: `Bearer ${token}`,
+				[contractHeader]: contractVersion.machine,
+			},
+		});
+	}
+
+	const known = await self();
+	assert.equal(known.status, 200);
+	assert.deepEqual(await json(known), {
+		machineId: machine.id,
+		name: "studio",
+		ownerId: ana.user.id,
+	});
+
+	await ana.client.delete(paths.machine(machine.id));
+	await expectError(await self(), 401, "unauthenticated");
+});
+
 test("every API answer, an error or a stream included, is marked no-store", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());

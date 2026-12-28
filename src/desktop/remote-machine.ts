@@ -18,11 +18,14 @@ import {
 	Session,
 } from "../../packages/contract/src/web-api.ts";
 import type { LocalMachineLink } from "../machine/link.ts";
+import { readInstallation } from "../machine/resident.ts";
+import { savedTokenFor } from "../machine/saved-token.ts";
 import {
 	createFetchMachineTransport,
 	createPooledMachineTransport,
 	type MachineTransport,
 } from "../machine/transport.ts";
+import { whoseToken } from "../machine/whose-token.ts";
 import type { Logger } from "../runtime/log.ts";
 
 const CredentialFile = z.object({
@@ -187,6 +190,49 @@ const mint = async (
 	return credential;
 };
 
+// /connect.sh and the app share one saved token per server. A computer that is
+// connected through it already must not become a second machine.
+async function adoptSavedToken(
+	serverUrl: string,
+	userId: UserId,
+	file: string,
+	transport: MachineTransport,
+	signal: AbortSignal,
+	log: Logger,
+): Promise<Credential | "none" | "unknown"> {
+	const saved = savedTokenFor(serverUrl);
+	const token = saved.read();
+	if (token === undefined) return "none";
+	const owner = await whoseToken(transport, serverUrl, token, signal);
+	switch (owner.kind) {
+		case "known": {
+			if (owner.machine.ownerId !== userId) return "none";
+			const { machineId } = owner.machine;
+			const credential: Credential = {
+				userId,
+				machineId,
+				token,
+				revoked: false,
+			};
+			writeCredential(file, credential);
+			log.info("desktop.machine_adopted", { machineId });
+			return credential;
+		}
+		case "rejected":
+			saved.forget(token);
+			return "none";
+		case "unsupported":
+			return "none";
+		case "unreachable":
+			log.warn("desktop.saved_machine_unknown", { reason: owner.reason });
+			return "unknown";
+		default: {
+			const unreachable: never = owner;
+			return unreachable;
+		}
+	}
+}
+
 export const connectRemoteMachine = async ({
 	serverUrl,
 	cookie,
@@ -230,14 +276,36 @@ export const connectRemoteMachine = async ({
 			mkdirSync(workspacesRoot, { recursive: true });
 
 			const read = readCredential(file, userId);
-			if (read === "unreadable") {
+			const own =
+				read === "missing" || read === "unreadable" ? undefined : read;
+			const usable = own !== undefined && !own.revoked;
+			const wouldMint =
+				read === "missing" || (own?.revoked === true && confirmRevoked);
+			const isInstalled = readInstallation(serverUrl) !== undefined;
+			const isOwnSaved =
+				usable && savedTokenFor(serverUrl).read() === own.token;
+			const adopted =
+				wouldMint || (isInstalled && !isOwnSaved)
+					? await adoptSavedToken(
+							serverUrl,
+							userId,
+							file,
+							resolvedTransport,
+							signal,
+							log,
+						)
+					: "none";
+			if (adopted === "unknown") return "stopped";
+			if (adopted !== "none") {
+				first = adopted;
+			} else if (read === "unreadable") {
 				log.error("desktop.credential_unreadable", { path: file });
 				first = undefined;
-			} else if (read !== "missing" && read.revoked && !confirmRevoked) {
-				log.info("desktop.machine_revoked", { machineId: read.machineId });
+			} else if (usable) {
+				first = own;
+			} else if (!wouldMint) {
+				log.info("desktop.machine_revoked", { machineId: own?.machineId });
 				first = "revoked";
-			} else if (read !== "missing" && !read.revoked) {
-				first = read;
 			} else {
 				first = await mint(
 					serverUrl,
@@ -319,6 +387,7 @@ export const followRemoteSignIn = ({
 	readCookie,
 	watch,
 	start,
+	leave,
 	log,
 	onChange,
 	now = Date.now,
@@ -330,13 +399,18 @@ export const followRemoteSignIn = ({
 		signal: AbortSignal,
 		confirmRevoked?: boolean,
 	): Promise<RemoteMachineEnd>;
+	/** Takes this computer off the service after a sign-out. */
+	leave(): Promise<void>;
 	log: Logger;
 	onChange?: () => void;
 	now?: () => number;
 }): {
 	reconnectNeeded(): boolean;
 	reconnect(): boolean;
+	/** Stops following. A program in the background keeps running. */
 	stop(): Promise<void>;
+	/** Stops following and takes this computer off the service. */
+	stopAndLeave(): Promise<void>;
 } => {
 	let stopped = false;
 	let current: { cookie: string; abort: AbortController } | undefined;
@@ -364,7 +438,8 @@ export const followRemoteSignIn = ({
 		pumping = true;
 		void enqueue(async () => {
 			try {
-				while (pending && !stopped) {
+				// A sign-out still counts when the app quits right after it.
+				while (pending && (!stopped || latest === undefined)) {
 					pending = false;
 					const cookie = latest;
 					if (cookie === undefined) {
@@ -378,6 +453,7 @@ export const followRemoteSignIn = ({
 						retryNotBefore = 0;
 						current?.abort.abort();
 						if (wasRevoked) onChange?.();
+						await leave();
 						continue;
 					}
 					if (cookie === held || cookie === current?.cookie) continue;
@@ -432,8 +508,9 @@ export const followRemoteSignIn = ({
 	};
 
 	const apply = (cookie: string | undefined) => {
+		if (cookie === undefined && latest === undefined) return;
 		if (cookie !== undefined && cookie === held) return;
-		if (cookie === current?.cookie && !pending) return;
+		if (cookie !== undefined && cookie === current?.cookie && !pending) return;
 		if (cookie !== undefined && cooled === cookie && now() < retryNotBefore) {
 			return;
 		}
@@ -466,6 +543,12 @@ export const followRemoteSignIn = ({
 	};
 	const unwatch = watch(refresh);
 	refresh();
+	function stop() {
+		stopped = true;
+		unwatch();
+		current?.abort.abort();
+		return tail;
+	}
 	return {
 		reconnectNeeded: () => revoked && !stopped,
 		reconnect: () => {
@@ -480,11 +563,10 @@ export const followRemoteSignIn = ({
 			pump();
 			return true;
 		},
-		stop: () => {
-			stopped = true;
-			unwatch();
-			current?.abort.abort();
-			return tail;
+		stop,
+		stopAndLeave: () => {
+			void stop();
+			return enqueue(leave);
 		},
 	};
 };

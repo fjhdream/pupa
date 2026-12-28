@@ -1,12 +1,5 @@
-import {
-	appendFileSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
 	type CausalContext,
 	createDiagnosticHub,
@@ -27,7 +20,6 @@ import {
 	diagnosticIdentityModeFromEnv,
 	readRedactedLogTailFile,
 } from "../runtime/diagnostics/index.ts";
-import { createLogger, type Logger } from "../runtime/log.ts";
 import { t } from "./language.ts";
 import type { StartupPerf } from "./startup-perf.ts";
 
@@ -36,7 +28,6 @@ export const DIAG_CLIPBOARD_WRITE_CHANNEL =
 export const DIAG_DESKTOP_SNAPSHOT_CHANNEL =
 	"pupa:diag-desktop-snapshot" as const;
 export const MAX_CLIPBOARD_PAYLOAD_BYTES = 65_536;
-export const DEFAULT_LOG_MAX_BYTES = 5 * 1024 * 1024;
 export const DEFAULT_LOG_TAIL_LINES = 25;
 export const DEFAULT_LOG_TAIL_READ_BYTES = 32 * 1024;
 export const SEVERE_ALERT_WINDOW_MS = 300_000;
@@ -153,35 +144,6 @@ const defaultAppVersion = readPackageVersion();
 
 const defaultNow = (): number =>
 	typeof performance !== "undefined" ? performance.now() : Date.now();
-
-export const createRotatingFileLogger = (
-	logPath: string,
-	maxBytes = DEFAULT_LOG_MAX_BYTES,
-): Logger => {
-	const limit = Math.max(1, Math.floor(maxBytes));
-	return createLogger((line) => {
-		const entry = `${line}\n`;
-		try {
-			process.stderr.write(entry);
-		} catch {}
-		try {
-			const entryBytes = Buffer.byteLength(entry, "utf8");
-			let currentBytes = 0;
-			let exists = true;
-			try {
-				currentBytes = statSync(logPath).size;
-			} catch {
-				exists = false;
-			}
-			if (!exists) {
-				mkdirSync(dirname(logPath), { recursive: true });
-			} else if (currentBytes > 0 && currentBytes + entryBytes > limit) {
-				renameSync(logPath, `${logPath}.1`);
-			}
-			appendFileSync(logPath, entry);
-		} catch {}
-	});
-};
 
 export const readRedactedLogTail = (
 	logPath: string | undefined,
@@ -438,6 +400,7 @@ export const createDesktopDiagnostics = (
 		(userData !== undefined && userData !== ""
 			? join(userData, "logs", "pupa.log")
 			: undefined);
+	let machineLogPath: string | undefined;
 	let shellEnvMode: DesktopShellEnvMode = options.shellEnvMode ?? "unknown";
 	let pathEntriesCount: number | null = options.pathEntries ?? null;
 	let startupPerf = options.startupPerf;
@@ -457,8 +420,14 @@ export const createDesktopDiagnostics = (
 			fault,
 			forceIncludeLogTail || hasRecentSevereAlert(),
 		);
+		// Every line starts with its time, so sorting merges the two logs.
 		const tail = includeTail
-			? readRedactedLogTail(logPath, logTailLines, defaultPolicy)
+			? [logPath, machineLogPath]
+					.flatMap((path) =>
+						readRedactedLogTail(path, logTailLines, defaultPolicy),
+					)
+					.sort()
+					.slice(-logTailLines)
 			: [];
 		const logTailIncluded = includeTail && tail.length > 0;
 		const perf = startupPerf?.summary();
@@ -795,6 +764,10 @@ export const createDesktopDiagnostics = (
 		},
 		setLogPath(path: string) {
 			logPath = path;
+		},
+		/** The log of the program that keeps this computer connected. */
+		setMachineLogPath(path: string) {
+			machineLogPath = path;
 		},
 		setShellEnvMode(next: DesktopShellEnvMode) {
 			shellEnvMode = next;

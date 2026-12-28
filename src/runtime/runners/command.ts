@@ -470,7 +470,7 @@ type ChildRecord = {
 
 const childRecordLifetimeMs = 24 * 60 * 60 * 1000;
 
-const userDataDir = () => {
+export const userDataDir = () => {
 	if (process.platform === "darwin") {
 		return join(homedir(), "Library", "Application Support", "Pupa");
 	}

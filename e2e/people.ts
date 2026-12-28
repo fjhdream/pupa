@@ -216,6 +216,7 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 					workspacesRoot = realpathSync(createdRoot);
 				}
 				const extraArgs = [
+					"--foreground",
 					`--dir ${shellQuoted(workspacesRoot)}`,
 					...(options.mounts ?? []).map((mount) => {
 						const key =

@@ -324,6 +324,7 @@ test("real /bin/sh swapper waits for parent PID, swaps atomically, honors relaun
 		targetBundlePath: targetApp,
 		stagedBundlePath: stagedApp,
 		relaunch: true,
+		programDefinitions: [],
 		env: swapEnv,
 	});
 	const swapDone = once(swapper, "exit");
@@ -368,6 +369,7 @@ test("real /bin/sh swapper waits for parent PID, swaps atomically, honors relaun
 		targetBundlePath: targetApp,
 		stagedBundlePath: quietStagedApp,
 		relaunch: false,
+		programDefinitions: [],
 		env: swapEnv,
 	});
 	const [quietCode] = await once(quietSwapper, "exit");
@@ -391,6 +393,7 @@ test("real /bin/sh swapper waits for parent PID, swaps atomically, honors relaun
 			targetBundlePath: targetApp,
 			stagedBundlePath: lockedStagedApp,
 			relaunch: true,
+			programDefinitions: [],
 			env: swapEnv,
 		});
 		const [failedCode] = await once(failedSwapper, "exit");

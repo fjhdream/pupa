@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { userInfo } from "node:os";
 
 export type ShellEnvironment =
 	| { ok: true; env: Record<string, string> }
@@ -35,10 +36,12 @@ export const parseShellEnvironment = (
 };
 
 export const readLoginShellEnvironment = ({
-	shell = process.env.SHELL || "/bin/zsh",
+	shell = process.env.SHELL || userInfo().shell || "/bin/sh",
+	env = process.env,
 	timeoutMs = 5_000,
 }: {
 	shell?: string;
+	env?: NodeJS.ProcessEnv;
 	timeoutMs?: number;
 } = {}): Promise<ShellEnvironment> =>
 	new Promise((resolve) => {
@@ -46,7 +49,7 @@ export const readLoginShellEnvironment = ({
 		const child = spawn(
 			shell,
 			["-ilc", `printf '%s' ${marker}; env -0; printf '%s' ${marker}`],
-			{ stdio: ["ignore", "pipe", "ignore"], detached: true },
+			{ env, stdio: ["ignore", "pipe", "ignore"], detached: true },
 		);
 		const chunks: Buffer[] = [];
 		const read = () =>

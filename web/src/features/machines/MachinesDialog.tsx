@@ -395,8 +395,8 @@ const NewMachine = ({
 		/>
 		<p className="new-machine-warning">
 			{t(
-				"终端询问时粘贴，连上后会存在那台电脑上。令牌只在这里显示一次，丢失后需撤销并重新添加机器。",
-				"Paste it when the terminal asks. That computer saves it once connected. Pupa shows it only once. If you lose it before then, revoke the machine and add it again.",
+				"终端询问时粘贴。连上后它在后台运行，关掉终端或重启电脑后也会自动连上，不用再输令牌。令牌只在这里显示一次，丢失后需撤销并重新添加机器。",
+				"Paste it when the terminal asks. Once connected, that computer stays connected in the background, also after you close the terminal or restart it, and does not need the token again. Pupa shows it only once. If you lose it before then, revoke the machine and add it again.",
 			)}
 		</p>
 		<button type="button" className="link-button" onClick={onDone}>

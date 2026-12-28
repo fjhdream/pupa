@@ -181,6 +181,7 @@ test("polls keep only the latest cookie, and a replaced token is not taken back"
 	});
 	let refresh = () => {};
 	const followed = followRemoteSignIn({
+		leave: async () => {},
 		readCookie: async () => cookie,
 		watch: (onPoll) => {
 			refresh = onPoll;
@@ -222,6 +223,7 @@ test("a rejected token stays revoked until reconnect is confirmed", async () => 
 	const confirmed: boolean[] = [];
 	let refresh = () => {};
 	const followed = followRemoteSignIn({
+		leave: async () => {},
 		readCookie: async () => "pupa_session=one",
 		watch: (onPoll) => {
 			refresh = onPoll;
@@ -258,6 +260,7 @@ test("a stopped connection waits before using the same cookie again", async () =
 	let calls = 0;
 	let refresh = () => {};
 	const followed = followRemoteSignIn({
+		leave: async () => {},
 		readCookie: async () => "pupa_session=one",
 		watch: (onPoll) => {
 			refresh = onPoll;
@@ -362,6 +365,7 @@ test("a cookie read that fails is logged and does not reject the watcher", async
 	const lines: string[] = [];
 	let starts = 0;
 	const followed = followRemoteSignIn({
+		leave: async () => {},
 		readCookie: async () => {
 			throw new Error("jar unavailable");
 		},
@@ -393,6 +397,7 @@ test("a signed-out cookie waits before asking the service again", async () => {
 	let calls = 0;
 	let refresh = () => {};
 	const followed = followRemoteSignIn({
+		leave: async () => {},
 		readCookie: async () => "pupa_session=stale",
 		watch: (onPoll) => {
 			refresh = onPoll;
