@@ -19,7 +19,27 @@ import { Thinking } from "../../../../packages/contract/src/thinking.ts";
 import { MachineMount } from "../../../../packages/contract/src/workspaces.ts";
 import { deserializeContext } from "../../room-snapshot.ts";
 import { parseJson, safeParseJson } from "../../sql-values.ts";
-import type { MachineRecord, MachineStateRecord } from "../../store.ts";
+
+export interface MachineRecord {
+	id: MachineId;
+	ownerId: UserId;
+	name: string;
+	createdAt: string;
+	sandbox?: true;
+	// The server allows every command its agents ask the owner to run.
+	autoApprove?: true;
+}
+
+export type MachineStateRecord = MachineRecord & {
+	lastSeenAt: string | null;
+	connectionId: MachineConnectionId | null;
+	contractVersion: string | null;
+	programs: MachineProgramsReport["programs"] | null;
+	mounts: readonly MachineMount[];
+	graceUntil: string | null;
+	hurry: boolean;
+};
+
 export type DurableRunStatus =
 	| "queued"
 	| "leased"
