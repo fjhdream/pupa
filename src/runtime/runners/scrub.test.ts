@@ -35,6 +35,18 @@ test("a parent spelling that resolves through .. does not rewrite sibling paths"
 	assert.equal(scrub("see /etc/passwd"), "see /etc/passwd");
 });
 
+test("a root that walks through a symlink and .. still hides the resolved path", () => {
+	const root = tempDir();
+	const base = join(root, "base");
+	mkdirSync(join(base, "private", "child"), { recursive: true });
+	mkdirSync(join(base, "private", "workspace"), { recursive: true });
+	symlinkSync(join(base, "private", "child"), join(base, "alias"));
+	const given = `${base}/alias/../workspace`;
+	const real = realpathSync.native(given);
+	const scrub = workspaceScrubber(given);
+	assert.equal(scrub(`open ${real}/a.ts`), "open ./a.ts");
+});
+
 test("a trailing slash or dot segment still hides the canonical workspace path", () => {
 	const root = tempDir();
 	const work = join(root, "work");
