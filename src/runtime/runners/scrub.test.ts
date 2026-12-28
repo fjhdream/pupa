@@ -35,6 +35,17 @@ test("a parent spelling that resolves through .. does not rewrite sibling paths"
 	assert.equal(scrub("see /etc/passwd"), "see /etc/passwd");
 });
 
+test("a trailing slash or dot segment still hides the canonical workspace path", () => {
+	const root = tempDir();
+	const work = join(root, "work");
+	mkdirSync(work);
+	const real = realpathSync(work);
+	for (const spelling of [`${work}/`, `${work}/.`]) {
+		const scrub = workspaceScrubber(spelling);
+		assert.equal(scrub(`open ${real}/a.ts`), "open ./a.ts");
+	}
+});
+
 test("a sibling whose name starts the same is left alone", () => {
 	const scrub = workspaceScrubber("/srv/work/proj");
 

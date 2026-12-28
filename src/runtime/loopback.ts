@@ -1,6 +1,6 @@
 import { isIPv4, isIPv6 } from "node:net";
 
-export const normalizeHostname = (raw: string): string => {
+function normalizeHostnameOnce(raw: string): string {
 	let host = raw.trim().toLowerCase();
 	if (host.startsWith("[") && host.endsWith("]")) {
 		host = host.slice(1, -1).trim();
@@ -26,6 +26,15 @@ export const normalizeHostname = (raw: string): string => {
 		if (!/^\d+(?:\.\d+){3}$/.test(withoutDot)) return withoutDot;
 	}
 	return host;
+}
+
+export const normalizeHostname = (raw: string): string => {
+	let host = raw;
+	for (;;) {
+		const next = normalizeHostnameOnce(host);
+		if (next === host) return next;
+		host = next;
+	}
 };
 
 export const isLoopbackHostname = (hostname: string): boolean => {

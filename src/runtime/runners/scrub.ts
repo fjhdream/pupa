@@ -1,10 +1,13 @@
 import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+
+function hasDotDotSegment(dir: string): boolean {
+	return dir.split(/[\\/]/).includes("..");
+}
 
 const spellingsOf = (dir: string) => {
 	try {
 		const real = realpathSync.native(dir);
-		if (real === dir || real === resolve(dir)) return [dir];
+		if (real === dir || hasDotDotSegment(dir)) return [dir];
 		return [dir, real];
 	} catch {
 		return [dir];
