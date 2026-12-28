@@ -1350,6 +1350,7 @@ test("PBT: workspaceScrubber redacts root spellings (longest-first, regex-safe) 
 				["work", "proj", "-old", " && ls"],
 				["work", "proj", ".bak/x", '"'],
 				["w+1(a)", "p[0].$x", "_copy", "/README.md"],
+				["..", "aa", "2", ""],
 			],
 		}),
 	);

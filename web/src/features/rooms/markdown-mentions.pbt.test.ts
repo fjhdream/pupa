@@ -541,6 +541,7 @@ test("PBT (fadc81f): @-menu dismissal, query/insert/suggest, and typed line brea
 		[["@", 1], "claude"],
 		[["@claude 看看", 3], "ops-bot"],
 		[["mail ana@exa", 12], "claude"],
+		[["    two 看看@Claude请@Claude", 11], "0-"],
 	];
 	fc.assert(
 		fc.property(arbTC, arbHandle, checkQueryInsert),

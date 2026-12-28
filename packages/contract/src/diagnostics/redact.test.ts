@@ -356,6 +356,18 @@ test("a sensitive field in the value of a similar name is hidden", () => {
 	]);
 });
 
+test("an Anthropic key that ends in a hyphen is redacted raw and percent-encoded", () => {
+	const raw = "sk-ant-Aa0---AA0Aa-----";
+	const encoded = Array.from(new TextEncoder().encode(raw), (byte) => {
+		return `%${byte.toString(16).padStart(2, "0")}`;
+	}).join("");
+	assert.equal(scrubText(`at ${raw} , done`), "at [REDACTED_API_KEY] , done");
+	assert.equal(
+		scrubText(`at ${encoded} , done`),
+		"at [REDACTED_URL_ENCODED_SECRET] , done",
+	);
+});
+
 test("text that only looks like a sensitive field stays as it was", () => {
 	for (const text of [
 		"Unexpected token '}' in JSON",

@@ -28,6 +28,13 @@ test("the working directory's path becomes . wherever it appears", () => {
 	assert.equal(scrub('"/srv/work/proj"'), '"."');
 });
 
+test("a parent spelling that resolves through .. does not rewrite sibling paths", () => {
+	const scrub = workspaceScrubber(["/srv/..", "/srv/../aa", ""]);
+	assert.equal(scrub("/srv/..2"), "/srv/..2");
+	assert.equal(scrub("/srv/../aa"), ".");
+	assert.equal(scrub("see /etc/passwd"), "see /etc/passwd");
+});
+
 test("a sibling whose name starts the same is left alone", () => {
 	const scrub = workspaceScrubber("/srv/work/proj");
 
