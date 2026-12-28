@@ -1,4 +1,4 @@
-import { execFileSync, type StdioOptions } from "node:child_process";
+import { execFileSync, type StdioOptions, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
 	cpSync,
@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -69,6 +70,7 @@ export const packUsage = [
 	"",
 	"Without --release, builds dist/desktop/Pupa.app for the current Mac architecture.",
 	"With --release, builds zip archive(s) and pupa-release.json in dist/release/.",
+	"A release signed with PUPA_CODESIGN_IDENTITY is also notarized by Apple.",
 ].join("\n");
 
 export const parsePackArgs = (
@@ -439,6 +441,102 @@ export const writeReleaseManifestForDir = async (
 	return manifestPath;
 };
 
+const notaryVariables = {
+	"--key": "PUPA_NOTARY_KEY_FILE",
+	"--key-id": "PUPA_NOTARY_KEY_ID",
+	"--issuer": "PUPA_NOTARY_ISSUER_ID",
+} as const;
+
+function requireNotaryCredentials(env: NodeJS.ProcessEnv): readonly string[] {
+	const missing = Object.values(notaryVariables).filter(
+		(name) => !env[name]?.trim(),
+	);
+	if (missing.length > 0) {
+		fail(`Notarizing a signed release needs ${missing.join(", ")}.`);
+	}
+	return Object.entries(notaryVariables).flatMap(([flag, name]) => [
+		flag,
+		env[name]?.trim() ?? "",
+	]);
+}
+
+interface SignedApp {
+	readonly arch: ReleaseArch;
+	readonly bundle: string;
+}
+
+const NotarySubmission = z.object({ id: z.string(), status: z.string() });
+
+function parseNotarySubmission(output: string) {
+	try {
+		return NotarySubmission.parse(JSON.parse(output));
+	} catch {
+		throw new Error(`notarytool did not report a submission. ${output}`);
+	}
+}
+
+async function notarizeMacApp(bundle: string, credentials: readonly string[]) {
+	const upload = `${bundle}.zip`;
+	zipMacAppBundle(bundle, upload);
+	const notarytool = spawn(
+		"xcrun",
+		[
+			"notarytool",
+			"submit",
+			upload,
+			...credentials,
+			"--wait",
+			"--output-format",
+			"json",
+		],
+		{ stdio: ["ignore", "pipe", "inherit"] },
+	);
+	const { id, status } = parseNotarySubmission(await text(notarytool.stdout));
+	if (status !== "Accepted") {
+		const log = execFileSync(
+			"xcrun",
+			["notarytool", "log", id, ...credentials],
+			{ encoding: "utf8" },
+		);
+		throw new Error(`Apple did not notarize ${bundle}: ${status}\n${log}`);
+	}
+	run("xcrun", ["stapler", "staple", bundle]);
+	run("spctl", ["--assess", "--type", "execute", "--verbose", bundle]);
+}
+
+export async function writeRelease(
+	apps: readonly SignedApp[],
+	{
+		version,
+		outDir,
+		notaryCredentials,
+	}: {
+		version: string;
+		outDir: string;
+		notaryCredentials: readonly string[] | undefined;
+	},
+): Promise<string[]> {
+	if (notaryCredentials !== undefined) {
+		await Promise.all(
+			apps.map(({ bundle }) => notarizeMacApp(bundle, notaryCredentials)),
+		);
+	}
+	const written = apps.map(({ arch, bundle }) => {
+		const archiveName = releaseArchiveName(version, arch);
+		const tempZip = join(resolve(bundle, ".."), archiveName);
+		zipMacAppBundle(bundle, tempZip);
+		const finalZip = join(outDir, archiveName);
+		rmSync(finalZip, { force: true });
+		renameSync(tempZip, finalZip);
+		return finalZip;
+	});
+	const requireComplete = apps.length === releaseArches.length;
+	return [
+		...written,
+		await writeReleaseManifestForDir(outDir, version, requireComplete),
+	];
+}
+
 const fail = (message: string): never => {
 	process.stderr.write(`${message}\n`);
 	process.exit(1);
@@ -462,12 +560,16 @@ const main = async () => {
 	if (process.platform !== "darwin") {
 		fail("Packing the desktop app needs macOS.");
 	}
+	const { plan } = parsed;
+	const codesignIdentity = resolveCodesignIdentity(process.env);
+	const notaryCredentials =
+		plan.mode === "release" && codesignIdentity !== "-"
+			? requireNotaryCredentials(process.env)
+			: undefined;
 	if (!existsSync(join(root, "dist/web/index.html"))) {
 		fail("dist/web is missing. Run `pnpm build` first.");
 	}
 
-	const { plan } = parsed;
-	const codesignIdentity = resolveCodesignIdentity(process.env);
 	const work = join(plan.outDir, `.pack-${process.pid}`);
 	rmSync(work, { recursive: true, force: true });
 	mkdirSync(work, { recursive: true });
@@ -507,7 +609,7 @@ const main = async () => {
 		}
 
 		mkdirSync(plan.outDir, { recursive: true });
-		const written: string[] = [];
+		const apps: SignedApp[] = [];
 		for (const arch of plan.arches) {
 			const archWork = join(work, `release-${arch}`);
 			mkdirSync(archWork, { recursive: true });
@@ -523,21 +625,13 @@ const main = async () => {
 				version: plan.version,
 				codesignIdentity,
 			});
-			const archiveName = releaseArchiveName(plan.version, arch);
-			const tempZip = join(archWork, archiveName);
-			zipMacAppBundle(bundle, tempZip);
-			const finalZip = join(plan.outDir, archiveName);
-			rmSync(finalZip, { force: true });
-			renameSync(tempZip, finalZip);
-			written.push(finalZip);
+			apps.push({ arch, bundle });
 		}
-		const requireComplete = plan.arches.length === releaseArches.length;
-		const manifestPath = await writeReleaseManifestForDir(
-			plan.outDir,
-			plan.version,
-			requireComplete,
-		);
-		written.push(manifestPath);
+		const written = await writeRelease(apps, {
+			version: plan.version,
+			outDir: plan.outDir,
+			notaryCredentials,
+		});
 		for (const path of written) {
 			process.stdout.write(`${path}\n`);
 		}

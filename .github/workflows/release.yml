@@ -107,13 +107,30 @@ jobs:
             `tag=${tag}\nversion=${version}\nbuild=${build}\n`,
           );
           EOF
+      - name: Check the signing secrets
+        if: steps.check.outputs.build == 'true'
+        env:
+          PUPA_CODESIGN_P12: ${{ secrets.PUPA_CODESIGN_P12 != '' }}
+          PUPA_CODESIGN_P12_PASSWORD: ${{ secrets.PUPA_CODESIGN_P12_PASSWORD != '' }}
+          PUPA_NOTARY_KEY: ${{ secrets.PUPA_NOTARY_KEY != '' }}
+          PUPA_NOTARY_KEY_ID: ${{ secrets.PUPA_NOTARY_KEY_ID != '' }}
+          PUPA_NOTARY_ISSUER_ID: ${{ secrets.PUPA_NOTARY_ISSUER_ID != '' }}
+        run: |
+          missing=
+          for name in PUPA_CODESIGN_P12 PUPA_CODESIGN_P12_PASSWORD PUPA_NOTARY_KEY PUPA_NOTARY_KEY_ID PUPA_NOTARY_ISSUER_ID; do
+            if [ "${!name}" != true ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::A release must be signed and notarized. Missing secrets:$missing"
+            exit 1
+          fi
 
   release:
     name: macos
     needs: gate
     if: needs.gate.outputs.build == 'true'
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
@@ -129,11 +146,44 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Build release archives and manifest
+      # No package script may run while the keychain exists.
+      - name: Import the signing certificate and the notary key
+        env:
+          PUPA_CODESIGN_P12: ${{ secrets.PUPA_CODESIGN_P12 }}
+          PUPA_CODESIGN_P12_PASSWORD: ${{ secrets.PUPA_CODESIGN_P12_PASSWORD }}
+          PUPA_NOTARY_KEY: ${{ secrets.PUPA_NOTARY_KEY }}
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          printf '%s\n' "$PUPA_NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          printf '%s' "$PUPA_CODESIGN_P12" | base64 --decode > "$RUNNER_TEMP/codesign.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/codesign.p12" -f pkcs12 -k "$keychain" \
+            -P "$PUPA_CODESIGN_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          if ! security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application"; then
+            echo "::error::PUPA_CODESIGN_P12 holds no valid Developer ID Application certificate with its private key."
+            exit 1
+          fi
+      - name: Build, sign, and notarize release archives
         env:
           TAG: ${{ needs.gate.outputs.tag }}
-          PUPA_CODESIGN_IDENTITY: ${{ secrets.PUPA_CODESIGN_IDENTITY }}
+          PUPA_CODESIGN_IDENTITY: Developer ID Application
+          PUPA_NOTARY_KEY_FILE: ${{ runner.temp }}/notary.p8
+          PUPA_NOTARY_KEY_ID: ${{ secrets.PUPA_NOTARY_KEY_ID }}
+          PUPA_NOTARY_ISSUER_ID: ${{ secrets.PUPA_NOTARY_ISSUER_ID }}
         run: node scripts/pack-desktop.ts --release --version "$TAG"
+      - name: Delete the keychain and the key files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/codesign.p12" "$RUNNER_TEMP/notary.p8"
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          if [ -e "$keychain" ]; then security delete-keychain "$keychain"; fi
       - name: Publish GitHub Release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
