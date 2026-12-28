@@ -286,7 +286,11 @@ function AnsweredLine({
 	return (
 		<li>
 			<bdi>{who}</bdi>{" "}
-			{ask.allowed ? t("允许了", "allowed") : t("拒绝了", "refused")}{" "}
+			{ask.auto
+				? t("已自动允许", "auto-allowed")
+				: ask.allowed
+					? t("允许了", "allowed")
+					: t("拒绝了", "refused")}{" "}
 			<code className="run-code">{ask.command}</code>
 		</li>
 	);

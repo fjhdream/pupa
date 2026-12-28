@@ -111,18 +111,53 @@ function claimed(
 	return { kind: "command.claimed", commandId: command.id, runId, claimId };
 }
 
+// The owner turned on auto-approve for this computer, so the server says yes
+// for them and the run uses it at once. The room still shows who allowed what.
+function allowedForOwner(
+	commandId: OwnerCommandId,
+	runId: RunId,
+	ownerId: MemberId,
+): EventBody[] {
+	return [
+		{
+			kind: "command.decided",
+			commandId,
+			by: ownerId,
+			allowed: true,
+			auto: true,
+		},
+		{ kind: "command.claimed", commandId, runId, claimId: commandId },
+	];
+}
+
 export function askOwner(
 	state: RoomState,
 	runId: RunId,
 	command: OwnerCommand,
 	ownerId: MemberId | undefined,
-	{ nowMs, holdMs }: { nowMs: number; holdMs: number },
+	{
+		nowMs,
+		holdMs,
+		autoApprove = false,
+	}: { nowMs: number; holdMs: number; autoApprove?: boolean },
 ): AskDecision {
 	const refused: AskDecision = { answer: "refused", events: [] };
 	const known = state.commands.get(command.id);
 	if (known !== undefined) {
 		// The owner's answer is for the text the room showed under this id.
 		if (known.runId !== runId || !sameCommand(known, command)) return refused;
+		// Turned on while the run stood still for this request.
+		if (
+			autoApprove &&
+			ownerId !== undefined &&
+			known.ownerId === ownerId &&
+			known.status.kind === "waiting"
+		) {
+			return {
+				answer: "allowed",
+				events: allowedForOwner(known.id, runId, ownerId),
+			};
+		}
 		const held = nowMs - Date.parse(known.requestedAt) < holdMs;
 		const answer = answerKnown(known, held);
 		if (known.status.kind === "waiting" && answer === "parked") {
@@ -167,6 +202,12 @@ export function askOwner(
 		ownerId,
 		command,
 	};
+	if (autoApprove) {
+		return {
+			answer: "allowed",
+			events: [requested, ...allowedForOwner(command.id, runId, ownerId)],
+		};
+	}
 	// The owner already let one hold pass, so this run does not wait again.
 	return asked.some((other) => other.status.kind === "parked")
 		? {

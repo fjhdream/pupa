@@ -311,6 +311,9 @@ const webRecipes: {
 	machines: () => [{}],
 	createMachine: () => [{ body: { name: ink } }],
 	revokeMachine: (s) => [{ params: { id: s.b.machineId } }],
+	setMachineAutoApprove: (s) => [
+		{ params: { id: s.b.machineId }, body: { enabled: true } },
+	],
 	orgs: () => [{}],
 	createOrg: () => [{ body: { name: ink } }],
 	orgDeliveries: (s) => [{ params: { orgId: s.b.orgId } }],

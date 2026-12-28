@@ -765,6 +765,26 @@ try {
 		reply: "分支推上去了。",
 		epoch: continuingJob.epoch,
 	});
+	// With auto-approve on, the server says yes for the owner at once.
+	const autoApprove = { enabled: true };
+	await recorded(
+		"setMachineAutoApprove",
+		ana.post(paths.machineAutoApprove(studio.machine.id), autoApprove),
+		autoApprove,
+	);
+	await ana.post(paths.messages(delivery.id), {
+		body: "@studio-claude 再推一次",
+	});
+	const autoJob = await studioJob();
+	assert.equal(
+		await askStudio(autoJob, { ...command, id: newId.ownerCommand() }),
+		"allowed",
+	);
+	await asStudio(machinePaths.result(autoJob.runId), {
+		kind: "replied",
+		reply: "又推上去了。",
+		epoch: autoJob.epoch,
+	});
 
 	const askChecks = {
 		body: "@claude 先写下这次交付的验收标准",

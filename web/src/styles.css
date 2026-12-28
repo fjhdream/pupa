@@ -4718,6 +4718,21 @@ fieldset.field > legend {
 	margin: 0 12px 10px 52px;
 }
 
+.machine-auto {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0 12px 10px 52px;
+}
+
+.machine-auto .machine-confirm {
+	margin: 0;
+}
+
+.machine-auto .field-hint {
+	margin: 0;
+}
+
 .machine-mounts-label {
 	color: var(--text-faint);
 	font-size: 12px;

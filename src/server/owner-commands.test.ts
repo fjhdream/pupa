@@ -687,3 +687,139 @@ test("commits a run left on the computer are kept with the run", async (t) => {
 		],
 	);
 });
+
+function setAutoApprove(
+	client: Client,
+	machineId: Parameters<typeof paths.machineAutoApprove>[0],
+	enabled: boolean,
+) {
+	return client.post(paths.machineAutoApprove(machineId), { enabled });
+}
+
+test("with auto-approve on, the owner's computer runs requests without a click", async (t) => {
+	const { pupa, ana, id, machine, laptop } = await roomWithLaptop(t);
+	const bo = await inviteToJoin(pupa.app, ana.client, id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	// Only the owner may turn it on, and only on a computer that is theirs.
+	await expectError(
+		await setAutoApprove(bo.client, machine.id, true),
+		404,
+		"not_found",
+	);
+	await expectError(
+		await setAutoApprove(ana.client, newId.machine(), true),
+		404,
+		"not_found",
+	);
+
+	await say(ana.client, id, "@claude 改完开个 PR");
+	const job = await laptop.nextJob();
+	const waiting = push();
+	assert.equal(await answerOf(laptop.ask(job, waiting)), "waiting");
+
+	assert.equal(
+		(await setAutoApprove(ana.client, machine.id, true)).status,
+		204,
+	);
+	const listed = await json(await ana.client.get(paths.machines));
+	assert.partialDeepStrictEqual(listed, {
+		machines: [{ id: machine.id, autoApprove: true }],
+	});
+	// The request the run stood still for goes through, and so does a new one.
+	assert.equal(await answerOf(laptop.ask(job, waiting)), "allowed");
+	const fresh = push({ command: "gh pr create --fill" });
+	assert.equal(await answerOf(laptop.ask(job, fresh)), "allowed");
+	assert.equal(await answerOf(laptop.ask(job, fresh)), "allowed");
+	const decided = ofKind(await eventsOf(pupa, id), "command.decided");
+	assert.deepEqual(
+		decided.map(({ commandId, allowed, auto }) => ({
+			commandId,
+			allowed,
+			auto,
+		})),
+		[
+			{ commandId: waiting.id, allowed: true, auto: true },
+			{ commandId: fresh.id, allowed: true, auto: true },
+		],
+	);
+	assert.equal(ofKind(await eventsOf(pupa, id), "command.claimed").length, 2);
+
+	// Turned off, the next request waits for the owner again.
+	assert.equal(
+		(await setAutoApprove(ana.client, machine.id, false)).status,
+		204,
+	);
+	assert.equal(await answerOf(laptop.ask(job, push())), "waiting");
+	await laptop.finish(job);
+	await pupa.coordinator.reconcileOnce();
+	assert.deepEqual(await continuationsOf(pupa, id), []);
+});
+
+test("switching auto-approve off wins over a request that read it before", async (t) => {
+	const { pupa, ana, id, machine, laptop } = await roomWithLaptop(t);
+	assert.equal(
+		(await setAutoApprove(ana.client, machine.id, true)).status,
+		204,
+	);
+	// What the request read when it came in.
+	const stale = await pupa.store.machine(machine.id);
+	assert.ok(stale);
+	assert.equal(stale.autoApprove, true);
+	await say(ana.client, id, "@claude 改完开个 PR");
+	const job = await laptop.nextJob();
+
+	const read = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	let gated = true;
+	const commands = createOwnerCommands({
+		store: {
+			...pupa.store,
+			machineAutoApprove: async (machineId) => {
+				const enabled = await pupa.store.machineAutoApprove(machineId);
+				if (gated) {
+					gated = false;
+					read.resolve();
+					await resume.promise;
+				}
+				return enabled;
+			},
+		},
+		rooms: pupa.rooms,
+		log: quietLog,
+		holdMs: 600_000,
+		isMachineOnline: async () => true,
+		now: Date.now,
+	});
+	const first = push();
+	const asking = commands.ask(stale, job.runId, {
+		command: first,
+		epoch: job.epoch,
+	});
+	await read.promise;
+	// The switch-off waits for the request that already read the switch.
+	let switchedOff = false;
+	const switching = setAutoApprove(ana.client, machine.id, false).then(
+		(response) => {
+			switchedOff = true;
+			return response;
+		},
+	);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.equal(switchedOff, false);
+	resume.resolve();
+	assert.equal(await asking, "allowed");
+	assert.equal((await switching).status, 204);
+
+	// Once the switch-off is saved, an old copy of the machine cannot allow.
+	assert.equal(
+		await commands.ask(stale, job.runId, { command: push(), epoch: job.epoch }),
+		"waiting",
+	);
+	const decided = ofKind(await eventsOf(pupa, id), "command.decided");
+	assert.deepEqual(
+		decided.map(({ commandId }) => commandId),
+		[first.id],
+	);
+});

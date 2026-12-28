@@ -140,6 +140,8 @@ export type MachineRecord = {
 	name: string;
 	createdAt: string;
 	sandbox?: true;
+	// The server allows every command its agents ask the owner to run.
+	autoApprove?: true;
 };
 
 export type MachineStateRecord = MachineRecord & {
@@ -539,6 +541,15 @@ type CoreStore = MaintenanceStore & {
 	machineState(id: MachineId): Promise<MachineStateRecord | undefined>;
 	machineByToken(tokenHash: string): Promise<MachineRecord | undefined>;
 	revokeMachine(id: MachineId, ownerId: UserId, at: string): Promise<boolean>;
+	// False when the machine is gone or not this owner's.
+	setMachineAutoApprove(
+		id: MachineId,
+		ownerId: UserId,
+		enabled: boolean,
+	): Promise<boolean>;
+	// Read in the transaction that answers a request, so a switch-off that was
+	// saved first always wins.
+	machineAutoApprove(id: MachineId): Promise<boolean>;
 	disconnectMachineSession(input: {
 		id: MachineId;
 		connectionId: MachineConnectionId;

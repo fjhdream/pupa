@@ -81,9 +81,28 @@ test("an answer closes the request and stays on the run, with hidden characters 
 		assert.deepEqual(asks.open, []);
 		assert.deepEqual(asks.owed, []);
 		assert.deepEqual(asks.answered, [
-			{ id: commandId, by: ownerId, allowed, command: "git push\\u{200b}" },
+			{
+				id: commandId,
+				by: ownerId,
+				allowed,
+				auto: false,
+				command: "git push\\u{200b}",
+			},
 		]);
 	}
+});
+
+test("an answer the owner's auto-approve gave reads as automatic", () => {
+	const auto: EventBody = {
+		kind: "command.decided",
+		commandId,
+		by: ownerId,
+		allowed: true,
+		auto: true,
+	};
+	assert.partialDeepStrictEqual(asksAfter([auto], true).answered, [
+		{ id: commandId, allowed: true, auto: true },
+	]);
 });
 
 test("only a late yes on an offline computer still waits, until its run is there", () => {

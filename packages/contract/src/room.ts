@@ -536,6 +536,7 @@ export const reduceRoom = (
 									by: event.by,
 									at,
 									late: command.status.kind === "parked",
+									...(event.auto === true ? { auto: true as const } : {}),
 								},
 							}
 						: command,

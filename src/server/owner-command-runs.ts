@@ -34,6 +34,7 @@ export function createOwnerCommands({
 	store: Pick<
 		Store,
 		| "durableRun"
+		| "machineAutoApprove"
 		| "owedCommandRuns"
 		| "recordDurableRunSteps"
 		| "settleOwedCommandRun"
@@ -79,9 +80,14 @@ export function createOwnerCommands({
 											member.kind === "human" &&
 											member.userId === machine.ownerId,
 									);
+					// Read again under lock: the owner may have switched it off while
+					// this request waited for the room.
+					const autoApprove =
+						owner !== undefined && (await store.machineAutoApprove(machine.id));
 					const decision = askOwner(room.state(), runId, command, owner?.id, {
 						nowMs,
 						holdMs,
+						autoApprove,
 					});
 					await room.append(decision.events);
 					for (const event of decision.events) {

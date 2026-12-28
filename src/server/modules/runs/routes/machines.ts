@@ -26,6 +26,7 @@ import {
 	type CreatedMachine,
 	CreateMachineRequest,
 	type Machine,
+	MachineAutoApproveRequest,
 	type MachineList,
 	webApi,
 } from "../../../../../packages/contract/src/web-api.ts";
@@ -58,6 +59,7 @@ const viewStateIn =
 			programs: status.programs,
 			mounts: [...machine.mounts],
 			createdAt: machine.createdAt,
+			autoApprove: machine.autoApprove === true,
 		};
 	};
 
@@ -106,6 +108,7 @@ export const machineRoutes = (
 							programs: offlinePrograms(),
 							mounts: [],
 							createdAt: machine.createdAt,
+							autoApprove: false,
 						},
 						token,
 					} satisfies CreatedMachine,
@@ -169,6 +172,30 @@ export const machineRoutes = (
 			log.info("machine.revoked", { machineId: id.data, userId: user.id });
 			return c.body(null, 204);
 		}),
+	);
+
+	mount(
+		app,
+		webApi.setMachineAutoApprove,
+		withBody(
+			sessions.required,
+			MachineAutoApproveRequest,
+			async (c, { enabled }, user) => {
+				const id = MachineId.safeParse(c.req.param("id"));
+				if (
+					!id.success ||
+					!(await store.setMachineAutoApprove(id.data, user.id, enabled))
+				) {
+					return notFound(c);
+				}
+				log.info("machine.auto_approve", {
+					machineId: id.data,
+					userId: user.id,
+					enabled,
+				});
+				return c.body(null, 204);
+			},
+		),
 	);
 
 	mount(

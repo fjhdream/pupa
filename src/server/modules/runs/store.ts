@@ -51,6 +51,8 @@ export type RunsStore = WorkspacesStore &
 		| "requestDurableRunCancel"
 		| "requestMachineReconnect"
 		| "revokeMachine"
+		| "machineAutoApprove"
+		| "setMachineAutoApprove"
 		| "settleDurableRun"
 		| "takeMachineReconnect"
 		| "tombstoneDurableRunCancel"
@@ -117,6 +119,8 @@ export const runsStoreOver = ({
 	| "machineState"
 	| "machineByToken"
 	| "revokeMachine"
+	| "setMachineAutoApprove"
+	| "machineAutoApprove"
 	| "disconnectMachineSession"
 	| "heartbeatMachine"
 	| "requestMachineReconnect"
@@ -942,6 +946,22 @@ export const runsStoreOver = ({
 			WHERE id = $2 AND owner_id = $3 AND revoked_at IS NULL`,
 			[at, id, ownerId],
 		),
+	setMachineAutoApprove: (id, ownerId, enabled) =>
+		changed(
+			`UPDATE machines SET auto_approve = $3
+			WHERE id = $1 AND owner_id = $2 AND revoked_at IS NULL AND NOT sandbox`,
+			[id, ownerId, enabled],
+		),
+	// FOR SHARE: a switch-off waits for this transaction, and once it is saved
+	// no later request reads the old value.
+	machineAutoApprove: async (id) =>
+		(await one(
+			`SELECT auto_approve FROM machines
+			WHERE id = $1 AND revoked_at IS NULL AND NOT sandbox
+			FOR SHARE`,
+			[id],
+			(row) => z.object({ auto_approve: z.boolean() }).parse(row).auto_approve,
+		)) === true,
 	disconnectMachineSession: ({
 		id,
 		connectionId,

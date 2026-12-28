@@ -106,6 +106,7 @@ export const MachineRow = z
 		name: z.string(),
 		created_at: z.string(),
 		sandbox: z.boolean(),
+		auto_approve: z.boolean(),
 	})
 	.transform(
 		(row): MachineRecord => ({
@@ -114,6 +115,7 @@ export const MachineRow = z
 			name: row.name,
 			createdAt: row.created_at,
 			...(row.sandbox ? { sandbox: true as const } : {}),
+			...(row.auto_approve ? { autoApprove: true as const } : {}),
 		}),
 	);
 
@@ -135,6 +137,7 @@ export const MachineStateRow = z
 		grace_until: z.string().nullable(),
 		hurry: z.boolean(),
 		sandbox: z.boolean(),
+		auto_approve: z.boolean(),
 	})
 	.transform(
 		(row): MachineStateRecord => ({
@@ -161,6 +164,7 @@ export const MachineStateRow = z
 			graceUntil: row.grace_until,
 			hurry: row.hurry,
 			...(row.sandbox ? { sandbox: true as const } : {}),
+			...(row.auto_approve ? { autoApprove: true as const } : {}),
 		}),
 	);
 
@@ -236,10 +240,11 @@ export const DurableRunRow = z
 		}),
 	);
 
-export const machineColumns = "id, owner_id, name, created_at, sandbox";
+export const machineColumns =
+	"id, owner_id, name, created_at, sandbox, auto_approve";
 
 export const machineStateColumns =
-	"id, owner_id, name, created_at, sandbox, last_seen_at, connection_id, contract_version, programs_json, mounts_json, grace_until, hurry";
+	"id, owner_id, name, created_at, sandbox, auto_approve, last_seen_at, connection_id, contract_version, programs_json, mounts_json, grace_until, hurry";
 
 export const durableRunColumns =
 	"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, full_restarts, seen_context_json, job_json, next_batch, step_count, created_at, updated_at";

@@ -12,6 +12,8 @@ export interface AnsweredAsk {
 	readonly id: OwnerCommandId;
 	readonly by: MemberId;
 	readonly allowed: boolean;
+	// Allowed by the owner's auto-approve, not a click.
+	readonly auto: boolean;
 	readonly command: string;
 }
 
@@ -54,6 +56,7 @@ export function asksByRun(
 				id,
 				by,
 				allowed,
+				auto: status.auto === true,
 				command: visibleCommand(command.command),
 			});
 			if (
