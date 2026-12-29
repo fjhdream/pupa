@@ -149,7 +149,7 @@ ${languagePicker}
 <script>
 let validationError = ${JSON.stringify(current.ok ? null : current.messages)};
 function localize() {
-  document.title = t("连接到服务", "Connect to a server");
+  document.title = t("连接服务", "Connect");
   document.querySelector(".field-label").textContent = t("服务地址", "Server address");
   document.getElementById("cancel").textContent = t("取消", "Cancel");
   document.getElementById("ok").textContent = t("连接", "Connect");
@@ -170,7 +170,7 @@ const refresh = () => {
   try {
     const parsed = new URL(url.value.trim());
     leave.hidden = !${current.ok} || parsed.origin === ${JSON.stringify(current.ok ? current.origin : "")} || !["http:", "https:"].includes(parsed.protocol);
-    leave.textContent = t("切换服务将关闭当前窗口。请先保存未发送的消息、附件和修改。", "Switching servers closes this window. Save unsent messages, attachments and edits first.");
+    leave.textContent = t("切换将关闭当前窗口，请先保存草稿。", "Switching closes this window. Save your drafts first.");
     if (parsed.protocol === "http:" && !loopback(parsed.hostname)) {
       showWarn = t(...${JSON.stringify(unencryptedWarning)});
     }

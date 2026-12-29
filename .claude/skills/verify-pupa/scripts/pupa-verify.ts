@@ -596,20 +596,20 @@ const snapshot = async (instance: Instance, route: string) => {
 				.locator('.timeline[data-last-seq]:not([data-last-seq="0"])')
 				.or(
 					page.getByRole("heading", {
-						name: /^(找不到这个交付|载入交付失败|登录(?: Pupa)?|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
+						name: /^(找不到交付|交付载入失败|登录(?: Pupa)?|Pupa 已更新|连不上 Pupa|页面出错)$/,
 					}),
 				)
 				.waitFor();
 		} else if (route.startsWith("/invite/") || route.startsWith("/join/")) {
 			await page
 				.getByRole("heading", {
-					name: /^(加入「|这个邀请发给了另一个邮箱|邀请已过期|邀请已经用过了|找不到这个邀请|载入邀请失败|Pupa 已经更新|连不上 Pupa|页面出现异常)/,
+					name: /^(加入「|此邀请发给了其他邮箱|邀请已过期|邀请已使用|找不到邀请|邀请载入失败|Pupa 已更新|连不上 Pupa|页面出错)/,
 				})
 				.waitFor();
 		} else {
 			await page
 				.getByRole("heading", {
-					name: /^(还没有交付|选择一个交付|找不到这个交付|找不到这个团队|载入交付失败|登录(?: Pupa)?|创建团队|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
+					name: /^(暂无交付|选择交付|找不到交付|找不到团队|交付载入失败|登录(?: Pupa)?|创建团队|Pupa 已更新|连不上 Pupa|页面出错)$/,
 				})
 				.waitFor();
 		}

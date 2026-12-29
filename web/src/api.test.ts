@@ -341,7 +341,7 @@ test("artifact and workspace client methods match the v2 web contract", async (t
 	});
 	assert.equal(
 		errorText({ kind: "api", code: "stale_acceptance", message: "raw" }),
-		"这份文件的终稿已变更，请核对当前终稿后重新确认。",
+		"终稿已变更，请重新核对。",
 	);
 
 	const policy = await api.updateWorkspacePolicy(deliveryId, workspaceId, {
@@ -359,7 +359,7 @@ test("artifact and workspace client methods match the v2 web contract", async (t
 
 	assert.equal(
 		errorText({ kind: "api", code: "mount_unavailable", message: "raw" }),
-		"所选本机挂载目录当前不可用，请检查该机器的 --mount 配置。",
+		"目录不可用，请检查该机器的 --mount。",
 	);
 });
 
@@ -453,7 +453,7 @@ test("api captures trace headers, preserves unrecognized error code, and classif
 		assert.equal(wsResult.error.requestId, serverReq);
 		assert.equal(wsResult.error.httpStatus, 409);
 		assert.equal(wsResult.error.serverTiming, "sync;dur=12.4");
-		assert.equal(errorText(wsResult.error), "提交的内容无效，请检查后重试。");
+		assert.equal(errorText(wsResult.error), "内容无效，请检查。");
 		const fault = faultFromClientError(wsResult.error);
 		assert.equal(fault.kind, "http");
 		assert.equal(fault.faultClass, "system");
@@ -760,7 +760,7 @@ test("deliverable, review-request, edition, and reopen endpoints match v3.1 web 
 
 	assert.equal(
 		errorText({ kind: "api", code: "stale_edition", message: "raw" }),
-		"交付物或定稿版次已变更，请核对最新印本后重新确认。",
+		"交付物或版次已变更，请重新核对。",
 	);
 });
 
@@ -780,5 +780,5 @@ test("a stalled form request unlocks without silently repeating the write", asyn
 	assert.equal(send.mock.callCount(), 1);
 	assert.equal(timeout.mock.calls[0]?.arguments[0], 30000);
 	assert.ok(!result.ok);
-	assert.match(errorText(result.error), /结果尚未确认/);
+	assert.match(errorText(result.error), /先核对是否生效/);
 });

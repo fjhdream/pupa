@@ -89,7 +89,7 @@ function PagedStep({
 	if (value === undefined) {
 		return (
 			<li className="step">
-				<span role="status">{t("正在加载步骤…", "Loading steps…")}</span>
+				<span role="status">{t("载入中…", "Loading…")}</span>
 			</li>
 		);
 	}
@@ -112,7 +112,7 @@ function PagedStep({
 	return (
 		<li className="step">
 			<button type="button" className="link-button" onClick={retry}>
-				{t("步骤加载失败，重试", "Retry loading steps")}
+				{t("载入失败，重试", "Retry loading")}
 			</button>
 		</li>
 	);

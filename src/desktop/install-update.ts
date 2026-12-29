@@ -42,8 +42,16 @@ export type UpdateVerificationCode =
 export class UpdateVerificationError extends Error {
 	readonly code: UpdateVerificationCode;
 
-	constructor(code: UpdateVerificationCode, message: string) {
-		super(message);
+	// The dialog shows only the code. What exactly differed goes to the log.
+	constructor(
+		code: UpdateVerificationCode,
+		cause: string,
+		message = t(
+			`更新包校验失败（${code}）。`,
+			`Update verification failed (${code}).`,
+		),
+	) {
+		super(message, { cause });
 		this.name = "UpdateVerificationError";
 		this.code = code;
 	}
@@ -94,20 +102,14 @@ export const checkBundleReplaceable = ({
 		return {
 			ok: false,
 			reason: "unsupported-platform",
-			message: t(
-				"自动更新仅支持 macOS 应用。",
-				"Automatic updates require the macOS app.",
-			),
+			message: t("自动更新仅限 macOS。", "Automatic updates require macOS."),
 		};
 	}
 	if (!isPackaged && bundlePathOverride === undefined) {
 		return {
 			ok: false,
 			reason: "not-packaged",
-			message: t(
-				"未打包的开发模式不支持原地自动更新。",
-				"Automatic updates are unavailable in unpackaged development builds.",
-			),
+			message: t("开发版不支持自动更新。", "Dev builds can’t auto-update."),
 		};
 	}
 	const candidate =
@@ -122,10 +124,7 @@ export const checkBundleReplaceable = ({
 		return {
 			ok: false,
 			reason: "not-app-bundle",
-			message: t(
-				"找不到当前运行的 Pupa.app 应用包。",
-				"Could not find the running Pupa.app bundle.",
-			),
+			message: t("找不到 Pupa.app。", "Pupa.app not found."),
 		};
 	}
 	let realBundlePath: string;
@@ -135,10 +134,7 @@ export const checkBundleReplaceable = ({
 		return {
 			ok: false,
 			reason: "not-writable",
-			message: t(
-				"无法读取 Pupa.app 所在路径。",
-				"Could not read the path to Pupa.app.",
-			),
+			message: t("找不到 Pupa.app。", "Pupa.app not found."),
 		};
 	}
 	if (
@@ -149,8 +145,8 @@ export const checkBundleReplaceable = ({
 			ok: false,
 			reason: "translocated",
 			message: t(
-				"Pupa 正在系统的临时隔离目录中运行。请先把 Pupa.app 移到「应用程序」文件夹后再更新。",
-				"Pupa is running in a temporary quarantine folder. Move Pupa.app to Applications before updating.",
+				"请先将 Pupa 移到「应用程序」。",
+				"Move Pupa to Applications first.",
 			),
 		};
 	}
@@ -162,8 +158,8 @@ export const checkBundleReplaceable = ({
 			ok: false,
 			reason: "read-only-volume",
 			message: t(
-				"Pupa 正在挂载的磁盘镜像中运行。请先把 Pupa.app 拖到「应用程序」文件夹后再更新。",
-				"Pupa is running from a mounted disk image. Drag Pupa.app to Applications before updating.",
+				"请先将 Pupa 移到「应用程序」。",
+				"Move Pupa to Applications first.",
 			),
 		};
 	}
@@ -175,8 +171,8 @@ export const checkBundleReplaceable = ({
 			ok: false,
 			reason: "not-writable",
 			message: t(
-				"没有权限替换 Pupa.app。请确认你对它所在的文件夹有写权限后再试。",
-				"Cannot replace Pupa.app. Check that you can write to its folder and try again.",
+				"无法替换 Pupa.app，请检查文件夹权限。",
+				"Couldn’t replace Pupa.app. Check folder permissions.",
 			),
 		};
 	}
@@ -251,10 +247,7 @@ export const stageVerifiedUpdate = async ({
 	if (parsedDigest.kind === "invalid") {
 		throw new UpdateVerificationError(
 			"invalid-digest",
-			t(
-				"GitHub 发布产物的摘要格式无效。",
-				"The GitHub release asset digest is invalid.",
-			),
+			"The GitHub release asset digest is malformed",
 		);
 	}
 	if (
@@ -263,10 +256,7 @@ export const stageVerifiedUpdate = async ({
 	) {
 		throw new UpdateVerificationError(
 			"digest-mismatch",
-			t(
-				"GitHub 发布产物摘要与 pupa-release.json 不一致。",
-				"The GitHub release asset digest differs from pupa-release.json.",
-			),
+			"The GitHub release asset digest differs from pupa-release.json",
 		);
 	}
 
@@ -274,20 +264,14 @@ export const stageVerifiedUpdate = async ({
 	if (actualSize !== expectedAsset.size) {
 		throw new UpdateVerificationError(
 			"size-mismatch",
-			t(
-				`更新包大小不匹配（预期 ${expectedAsset.size} 字节，实际 ${actualSize} 字节）。`,
-				`The update size was incorrect. Expected ${expectedAsset.size} bytes and received ${actualSize}.`,
-			),
+			`Expected ${expectedAsset.size} bytes, received ${actualSize}`,
 		);
 	}
 	const actualSha256 = await computeSha256(zipPath);
 	if (actualSha256 !== expectedAsset.sha256) {
 		throw new UpdateVerificationError(
 			"sha256-mismatch",
-			t(
-				"更新包 SHA-256 校验未通过。",
-				"The update failed SHA-256 verification.",
-			),
+			`Expected SHA-256 ${expectedAsset.sha256}, received ${actualSha256}`,
 		);
 	}
 
@@ -304,7 +288,7 @@ export const stageVerifiedUpdate = async ({
 		} catch {
 			throw new UpdateVerificationError(
 				"extract-failed",
-				t("解压更新包失败。", "Could not extract the update."),
+				"ditto could not extract the archive",
 			);
 		}
 
@@ -315,19 +299,13 @@ export const stageVerifiedUpdate = async ({
 		} catch {
 			throw new UpdateVerificationError(
 				"missing-bundle",
-				t(
-					`更新包内缺少 ${expectedBundleName}。`,
-					`The update is missing ${expectedBundleName}.`,
-				),
+				`The archive has no ${expectedBundleName}`,
 			);
 		}
 		if (!bundleStat.isDirectory() || bundleStat.isSymbolicLink()) {
 			throw new UpdateVerificationError(
 				"missing-bundle",
-				t(
-					`更新包内的 ${expectedBundleName} 不是有效的应用目录。`,
-					`The update contains an invalid app folder for ${expectedBundleName}.`,
-				),
+				`${expectedBundleName} is not a directory`,
 			);
 		}
 
@@ -348,10 +326,7 @@ export const stageVerifiedUpdate = async ({
 		} catch {
 			throw new UpdateVerificationError(
 				"invalid-plist",
-				t(
-					"无法读取更新包内的 Info.plist。",
-					"Could not read Info.plist in the update.",
-				),
+				"plutil could not read Info.plist",
 			);
 		}
 		let parsedPlist: z.infer<typeof InfoPlistJson>;
@@ -360,28 +335,19 @@ export const stageVerifiedUpdate = async ({
 		} catch {
 			throw new UpdateVerificationError(
 				"invalid-plist",
-				t(
-					"更新包内的 Info.plist 缺少必要字段。",
-					"Info.plist in the update is missing required fields.",
-				),
+				"Info.plist lacks required fields",
 			);
 		}
 		if (parsedPlist.CFBundleIdentifier !== expectedBundleId) {
 			throw new UpdateVerificationError(
 				"bundle-id-mismatch",
-				t(
-					`更新包的 Bundle Identifier 不匹配（收到 ${parsedPlist.CFBundleIdentifier}）。`,
-					`The update has an unexpected bundle identifier (${parsedPlist.CFBundleIdentifier}).`,
-				),
+				`Unexpected bundle identifier ${parsedPlist.CFBundleIdentifier}`,
 			);
 		}
 		if (parsedPlist.CFBundleShortVersionString !== targetVersion) {
 			throw new UpdateVerificationError(
 				"version-mismatch",
-				t(
-					`更新包版本号不匹配（预期 ${targetVersion}，收到 ${parsedPlist.CFBundleShortVersionString}）。`,
-					`The update version was incorrect. Expected ${targetVersion} and received ${parsedPlist.CFBundleShortVersionString}.`,
-				),
+				`Expected version ${targetVersion}, received ${parsedPlist.CFBundleShortVersionString}`,
 			);
 		}
 
@@ -395,10 +361,7 @@ export const stageVerifiedUpdate = async ({
 		} catch {
 			throw new UpdateVerificationError(
 				"codesign-invalid",
-				t(
-					"更新包代码签名校验未通过。",
-					"The update failed code signature verification.",
-				),
+				"codesign rejected the extracted app",
 			);
 		}
 
@@ -427,9 +390,10 @@ export const stageVerifiedUpdate = async ({
 			if (error instanceof UpdateVerificationError) throw error;
 			throw new UpdateVerificationError(
 				"stage-failed",
+				error instanceof Error ? error.message : String(error),
 				t(
-					"无法把新版本写入应用所在目录，请检查磁盘空间和目录权限。",
-					"Could not write the new version to the app folder. Check disk space and folder permissions.",
+					"无法写入新版本，请检查磁盘空间和权限。",
+					"Couldn’t write the update. Check disk space and permissions.",
 				),
 			);
 		}

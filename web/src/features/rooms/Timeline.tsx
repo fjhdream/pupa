@@ -76,14 +76,12 @@ function RecoveryRequest({
 }) {
 	const { value, retry } = useMessage(source.message);
 	if (value === undefined) {
-		return (
-			<p role="status">{t("正在加载原请求…", "Loading original request…")}</p>
-		);
+		return <p role="status">{t("载入中…", "Loading…")}</p>;
 	}
 	if (value === null) {
 		return (
 			<button type="button" className="link-button" onClick={retry}>
-				{t("原请求加载失败，重试", "Retry loading original request")}
+				{t("载入失败，重试", "Retry loading")}
 			</button>
 		);
 	}
@@ -95,7 +93,7 @@ function RecoveryRequest({
 			<summary>
 				{value.body.trim().split(/\r?\n/, 1)[0] ||
 					files ||
-					t("查看原请求", "View original request")}
+					t("查看原请求", "View request")}
 			</summary>
 			<p>{agent}</p>
 			{value.body && <p>{value.body}</p>}
@@ -151,8 +149,8 @@ const RecoveryCard = ({
 		>
 			<p>
 				{t(
-					`「${machineName}」有 ${entry.runIds.length} 条任务没能恢复。`,
-					`Could not recover ${entry.runIds.length} ${entry.runIds.length === 1 ? "task" : "tasks"} on “${machineName}”.`,
+					`「${machineName}」有 ${entry.runIds.length} 条任务未恢复。`,
+					`Couldn’t recover ${entry.runIds.length} ${entry.runIds.length === 1 ? "task" : "tasks"} on “${machineName}”.`,
 				)}
 			</p>
 			{entry.requests.map(({ run, source, followUp }) => (
@@ -195,7 +193,7 @@ const RecoveryCard = ({
 								}}
 							>
 								{t(
-									`${retrying ? "正在重新发起" : "重新发起"}本组（${pending.length} 条）`,
+									`${retrying ? "发起中" : "重新发起"}本组（${pending.length} 条）`,
 									`${retrying ? "Retrying" : "Retry"} group (${pending.length} ${pending.length === 1 ? "task" : "tasks"})`,
 								)}
 							</button>
@@ -203,12 +201,7 @@ const RecoveryCard = ({
 					)}
 					<p>{sentence}</p>
 					{!revoked && !owns && !sandbox && (
-						<p>
-							{t(
-								"只有这台电脑的主人能重试连接。",
-								"Only the machine owner can reconnect.",
-							)}
-						</p>
+						<p>{t("仅机主可重连。", "Only the owner can reconnect.")}</p>
 					)}
 					{!revoked && blockedHint && <p>{blockedHint}</p>}
 				</>
@@ -594,7 +587,7 @@ export const Timeline = ({
 							<bdi>{who}</bdi>{" "}
 							{previous && previous.id !== artifact.id
 								? t(
-										`将《${artifact.name}》的终稿从 v${previous.version} 改为 v${artifact.version}`,
+										`将《${artifact.name}》终稿由 v${previous.version} 改为 v${artifact.version}`,
 										`changed “${artifact.name}” final from v${previous.version} to v${artifact.version}`,
 									)
 								: t(
@@ -694,7 +687,7 @@ export const Timeline = ({
 						<span>
 							<bdi>{who}</bdi>{" "}
 							{fromEdition === undefined
-								? t("发起了新一轮修订", "started a revision")
+								? t("发起了修订", "started a revision")
 								: t(
 										`基于第 ${fromEdition.number} 版发起了修订`,
 										`started a revision of Edition ${fromEdition.number}`,
@@ -722,8 +715,8 @@ export const Timeline = ({
 					return (
 						<p key={command.id}>
 							{t(
-								`${agent} 等 ${owner} 批准一条命令`,
-								`${agent} is waiting for ${owner} to allow a command`,
+								`${agent} 等 ${owner} 批准命令`,
+								`${agent} awaits ${owner}’s approval`,
 							)}
 						</p>
 					);
@@ -808,7 +801,7 @@ export const Timeline = ({
 				>
 					{unseen.kind !== "result" && <ArrowDownIcon />}
 					{unseen.kind === "result"
-						? t("查看运行结果", "View run result")
+						? t("查看结果", "View result")
 						: unseen.kind === "message"
 							? t("新消息", "New messages")
 							: t("新动态", "New activity")}

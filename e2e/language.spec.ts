@@ -100,7 +100,7 @@ test("translated upload errors keep placeholder-like file names intact", async (
 	await expect(page.getByRole("alert")).toContainText(name);
 	await switchTo(page, "en");
 	await expect(page.getByRole("alert")).toContainText(
-		`“${name}” is not supported`,
+		`“${name}” isn’t supported`,
 	);
 });
 
@@ -202,7 +202,7 @@ test("two languages share one delivery, original agent replies and a sealed disc
 	await picker(guest).selectOption("en");
 	await guest.getByLabel("Name", { exact: true }).fill("Robin");
 	await guest.getByLabel("Password", { exact: true }).fill(e2e.password);
-	await button(guest, "Create account and join").click();
+	await button(guest, "Sign up and join").click();
 	await page.goto(`/d/${delivery.id}`);
 	await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
 	const question = "交付印本 · Who rolls back?";
@@ -270,9 +270,9 @@ test("a missing language catalog offers a reload and the recovered page can swit
 		route.fulfill({ json: [] }),
 	);
 	await page.goto("/");
-	await expect(page.getByRole("alert")).toContainText("无法载入界面文字");
+	await expect(page.getByRole("alert")).toContainText("载入失败");
 	await page.unroute("**/assets/interface-*.json");
-	await button(page, "刷新页面").click();
+	await button(page, "刷新").click();
 	await expect(button(page, "登录")).toBeVisible();
 	await page.context().setOffline(true);
 	await picker(page).selectOption("en");

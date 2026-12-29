@@ -93,7 +93,7 @@ function apply(next: LanguageChoice, resolved?: Locale) {
 	if (description) {
 		description.content = t(
 			"Pupa · 团队与 AI 协作，定稿可溯源",
-			"Pupa · Work with AI and trace each contribution to the final delivery.",
+			"Pupa · Trace team and AI contributions from draft to sign-off",
 		);
 	}
 }

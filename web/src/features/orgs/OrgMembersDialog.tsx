@@ -24,8 +24,8 @@ const invitedRoles: readonly OrgRole[] = ["member", "admin", "owner"];
 const loadErrorText = (error: ClientError) =>
 	isApiError(error, "not_found")
 		? t(
-				"找不到这个团队，或者你已经不是它的成员。",
-				"This team no longer exists or you’re no longer a member.",
+				"找不到团队，或你已不是成员。",
+				"Team not found, or you’re no longer a member.",
 			)
 		: errorText(error);
 
@@ -74,14 +74,12 @@ const Members = ({
 	const body = (() => {
 		switch (load.kind) {
 			case "loading":
-				return (
-					<p className="field-hint">{t("正在载入成员…", "Loading members…")}</p>
-				);
+				return <p className="field-hint">{t("载入中…", "Loading…")}</p>;
 			case "failed":
 				return (
 					<>
 						<p className="form-error" role="alert">
-							{t("没能载入成员：", "Couldn’t load members. ")}
+							{t("成员载入失败：", "Couldn’t load members. ")}
 							{loadErrorText(load.error)}
 						</p>
 						<button type="button" className="button" onClick={onRetry}>
@@ -111,8 +109,8 @@ const Members = ({
 		<div className="form">
 			<p className="dialog-lead" data-copy="permission">
 				{t(
-					`「${org.name}」的成员可新建交付，仅参与者可查看。`,
-					`Members of “${org.name}” can create deliveries. Only participants can view them.`,
+					`「${org.name}」成员可新建交付，仅参与者可见。`,
+					`Members of “${org.name}” can create deliveries. Only participants can see them.`,
 				)}
 			</p>
 			{body}
@@ -196,7 +194,7 @@ export const OrgMembersDialog = ({
 		<Dialog
 			title={
 				showForm
-					? t(`邀请加入团队「${org.name}」`, `Invite to “${org.name}”`)
+					? t(`邀请加入「${org.name}」`, `Invite to “${org.name}”`)
 					: t("团队成员", "Team members")
 			}
 			busy={pending}

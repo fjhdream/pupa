@@ -61,12 +61,10 @@ export const MessageRow = memo(
 									retry?.();
 								}}
 							>
-								{t("消息加载失败，重试", "Retry loading message")}
+								{t("载入失败，重试", "Retry loading")}
 							</button>
 						) : (
-							<span role="status">
-								{t("正在加载消息…", "Loading message…")}
-							</span>
+							<span role="status">{t("载入中…", "Loading…")}</span>
 						)}
 					</div>
 				</article>

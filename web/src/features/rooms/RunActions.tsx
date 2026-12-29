@@ -49,10 +49,7 @@ export function ReconnectButton({
 				title={
 					owns
 						? undefined
-						: t(
-								"只有这台电脑的主人能重试连接。",
-								"Only the machine owner can reconnect.",
-							)
+						: t("仅机主可重连。", "Only the owner can reconnect.")
 				}
 				disabled={!owns}
 				aria-disabled={!owns || phase === "pending"}
@@ -60,8 +57,8 @@ export function ReconnectButton({
 				onClick={reconnect}
 			>
 				{phase === "pending"
-					? t("正在请求重连…", "Requesting reconnect…")
-					: t("重连机器", "Reconnect machine")}
+					? t("请求重连中…", "Requesting reconnect…")
+					: t("重连机器", "Reconnect")}
 			</button>
 			{phase === "accepted" && (
 				<span role="status">{t("已请求重连", "Reconnect requested")}</span>
@@ -113,13 +110,7 @@ export function RecoveryActions({
 		: (blockedHint ?? retryWarning());
 	const notes =
 		!revoked && !owns && !sandbox
-			? [
-					t(
-						"只有这台电脑的主人能重试连接。",
-						"Only the machine owner can reconnect.",
-					),
-					retryHint,
-				]
+			? [t("仅机主可重连。", "Only the owner can reconnect."), retryHint]
 			: [retryHint];
 	return (
 		<div className="run-recovery">
@@ -146,10 +137,10 @@ export function RecoveryActions({
 				}}
 			>
 				{retrying === "pending"
-					? t("正在重新发起…", "Retrying…")
+					? t("发起中…", "Retrying…")
 					: retrying === "syncing"
 						? t("等待同步…", "Waiting for sync…")
-						: t("重新发起这条任务", "Retry this task")}
+						: t("重新发起", "Retry")}
 			</button>
 			{notes.map((note) => (
 				<p key={note} className="run-recovery-note">

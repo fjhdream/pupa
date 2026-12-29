@@ -140,7 +140,7 @@ test("changing language preserves the filename in attachment errors", (t) => {
 	const issue = { name: "关闭.png", image: true, maxBytes: 1024 * 1024 };
 	assert.match(attachmentErrorText(issue) ?? "", /「关闭.png」超过 1 MB/);
 	applyLanguage("en", []);
-	assert.match(attachmentErrorText(issue) ?? "", /“关闭.png” exceeds the 1 MB/);
+	assert.match(attachmentErrorText(issue) ?? "", /“关闭.png” exceeds 1 MB/);
 	assert.equal(placeholderFor([], new Map()), "Write a message…");
 });
 

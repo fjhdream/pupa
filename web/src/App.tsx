@@ -144,15 +144,8 @@ export const App = () => {
 	if (outdated) {
 		return (
 			<AuthPage
-				title={
-					desktopUpdate?.title ?? t("Pupa 已经更新", "Pupa has been updated")
-				}
-				lead={
-					<p>
-						{desktopUpdate?.hint ??
-							t("请刷新页面以使用新版本。", "Refresh to use the new version.")}
-					</p>
-				}
+				title={desktopUpdate?.title ?? t("Pupa 已更新", "Pupa updated")}
+				lead={desktopUpdate && <p>{desktopUpdate.hint}</p>}
 			>
 				{!desktopUpdate && (
 					<button
@@ -160,7 +153,7 @@ export const App = () => {
 						className="button button-block button-large"
 						onClick={() => window.location.reload()}
 					>
-						{t("刷新页面", "Refresh page")}
+						{t("刷新", "Refresh")}
 					</button>
 				)}
 			</AuthPage>
@@ -169,7 +162,7 @@ export const App = () => {
 	if (session.state === "loading") {
 		return (
 			<main className="notice" aria-live="polite">
-				{t("正在载入…", "Loading…")}
+				{t("载入中…", "Loading…")}
 			</main>
 		);
 	}
@@ -177,7 +170,7 @@ export const App = () => {
 		const shown = errorText(session.error);
 		return (
 			<AuthPage
-				title={t("连不上 Pupa", "Can’t connect to Pupa")}
+				title={t("连不上 Pupa", "Can’t reach Pupa")}
 				lead={<p>{shown}</p>}
 			>
 				<div className="diag-auth-actions">
@@ -191,7 +184,7 @@ export const App = () => {
 					<CopyDiagnosticsAction
 						clientError={session.error}
 						uiMessageShown={shown}
-						label={t("复制诊断信息", "Copy diagnostics")}
+						label={t("复制诊断", "Copy diagnostics")}
 						className="button-block button-large"
 					/>
 				</div>

@@ -154,7 +154,7 @@ test("text in the three text colours is readable in both themes, at rest and on 
 		.click();
 	const addAgent = page.getByRole("dialog", { name: "添加 Agent" });
 	await addAgent.getByRole("button", { name: "添加 Agent" }).click();
-	await expect(addAgent).toContainText("已经被这个交付的成员占用了");
+	await expect(addAgent).toContainText("已被占用");
 	await expectReadable(page, "the add agent dialog with a taken handle");
 	await addAgent.getByText("高级设置").click();
 	await expectReadable(page, "agent settings");

@@ -21,7 +21,6 @@ test("a wrong password is refused, the right one signs in, and signing out retur
 	await page.goto("/");
 	const card = signInCard(page);
 	await expect(card).toBeVisible();
-	await expect(card).toContainText("有邀请链接可直接加入");
 	await expect(card.getByRole("button", { name: "创建团队" })).toBeVisible();
 	await shot(page, "auth-03-sign-in");
 
@@ -74,13 +73,11 @@ test("wrong passwords in a row make the next sign-in wait, the form says it is c
 
 	await page.getByLabel("密码").fill(e2e.password);
 	await page.getByRole("button", { name: "登录", exact: true }).click();
-	await expect(card.getByRole("button", { name: "正在登录…" })).toBeDisabled();
+	await expect(card.getByRole("button", { name: "登录中…" })).toBeDisabled();
 	await expect(card.getByLabel("邮箱")).not.toBeEditable();
 	await expect(card.getByLabel("密码")).not.toBeEditable();
 	await expect(card.getByRole("button", { name: "创建团队" })).toBeDisabled();
-	await expect(card.getByRole("status")).toHaveText(
-		"正在核对密码，连续输错后最多需等 8 秒。",
-	);
+	await expect(card.getByRole("status")).toHaveText("核对密码中，最多 8 秒。");
 	await shot(page, "auth-06-checking");
 	await expect(
 		(await openAccountMenu(page)).getByText(wen.email),
@@ -98,7 +95,7 @@ test("when org sign-up is closed, sign-in hides 创建团队 and explains that i
 	const card = signInCard(page);
 	await expect(card).toBeVisible();
 	await expect(card.getByRole("button", { name: "创建团队" })).toHaveCount(0);
-	await expect(card).toContainText("注册仅限邀请，请联系交付所有者或管理员。");
+	await expect(card).toContainText("注册须受邀，请联系管理员。");
 });
 
 test("a session that ends elsewhere sends the next action back to sign-in", async ({

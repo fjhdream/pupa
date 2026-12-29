@@ -15,10 +15,10 @@ function Quote({ item }: { item: Post }) {
 		<li tabIndex={-1}>
 			<Time at={item.at} />
 			{value === undefined ? (
-				<span role="status">{t("正在加载消息…", "Loading message…")}</span>
+				<span role="status">{t("载入中…", "Loading…")}</span>
 			) : value === null ? (
 				<button type="button" className="link-button" onClick={retry}>
-					{t("消息加载失败，重试", "Retry loading message")}
+					{t("载入失败，重试", "Retry loading")}
 				</button>
 			) : (
 				<>
@@ -81,7 +81,7 @@ export function DiscussionQuotes({
 								className="link-button"
 								onClick={() => setLimit(limit + batchSize)}
 							>
-								{t("查看更多原话", "Show more messages")}
+								{t("更多原话", "Show more")}
 							</button>
 						</li>
 					)}

@@ -35,23 +35,17 @@ function CheckResult({
 	);
 	const afterRepair = runs.get(last.runId)?.repair === true;
 	const note = repairing
-		? t(
-				" · 不影响交付，Agent 正在再修一次",
-				" · Delivery can continue. The agent is trying one repair.",
-			)
+		? t(" · 不影响交付，修复中", " · Delivery unaffected, repairing")
 		: afterRepair
-			? t(
-					" · 不影响交付，这次没修好",
-					" · The repair failed. Delivery can continue.",
-				)
-			: t(" · 不影响交付", " · Delivery can continue");
+			? t(" · 不影响交付，修复失败", " · Delivery unaffected, repair failed")
+			: t(" · 不影响交付", " · Delivery unaffected");
 	return (
 		<div className={passed ? "check-result" : "check-result check-result-red"}>
 			<p className="check-result-line">
 				{passed
-					? t(`上次运行通过 · ${took}`, `Last check passed · ${took}`)
+					? t(`上次通过 · ${took}`, `Last check passed · ${took}`)
 					: t(
-							`上次运行没通过，退出码 ${String(last.exitCode ?? "无")} · ${took}`,
+							`上次未通过 · 退出码 ${String(last.exitCode ?? "无")} · ${took}`,
 							`Last check failed · Exit code ${last.exitCode ?? "N/A"} · ${took}`,
 						)}
 				{passed ? null : note}
@@ -107,8 +101,8 @@ export function CheckProposalRow({
 				<span>
 					<bdi>{who}</bdi>{" "}
 					{t(
-						`提出 ${checks.length} 条验收标准，采用后这次交付按它们判断`,
-						`proposed ${checks.length} ${checks.length === 1 ? "check" : "checks"} for this delivery`,
+						`提出 ${checks.length} 条验收标准`,
+						`proposed ${checks.length} ${checks.length === 1 ? "check" : "checks"}`,
 					)}
 				</span>
 				<Time at={at} />
@@ -128,14 +122,8 @@ export function CheckProposalRow({
 								<>
 									<p className="check-note" data-copy="permission">
 										{t(
-											"采用后每轮都在服务器上跑这条命令。",
-											"Accepting this check runs the command on the server after every turn.",
-										)}
-									</p>
-									<p className="check-note" data-copy="permission">
-										{t(
-											"失败不挡交付，只多给一次修复。",
-											"A failed check allows one repair attempt and never blocks delivery.",
+											"采用后每轮在服务器上运行。失败仅修复一次，不影响交付。",
+											"Once accepted, runs on the server after every turn. Failure allows one repair and never blocks delivery.",
 										)}
 									</p>
 									<div className="check-actions">
@@ -170,15 +158,14 @@ export function CheckProposalRow({
 								<>
 									<p className="check-state">
 										{decision.agreed
-											? t("已采用 · 由", "Accepted by ")
-											: t("未采用 · 由", "Declined by ")}
+											? t("已采用 · ", "Accepted by ")
+											: t("未采用 · ", "Declined by ")}
 										<bdi>{decider}</bdi>
-										{t(" 决定", "")}
 									</p>
 									{decision.agreed && decision.authorizesRun !== true ? (
 										<div className="check-actions">
 											<p className="check-note">
-												{t("这条还不会自动运行。", "Automatic checks are off.")}
+												{t("未开启自动运行。", "Automatic runs are off.")}
 											</p>
 											<button
 												type="button"
@@ -190,7 +177,7 @@ export function CheckProposalRow({
 												disabled={pending === check.id}
 												onClick={() => void decide(check.id, true)}
 											>
-												{t("允许运行", "Allow execution")}
+												{t("允许运行", "Allow")}
 											</button>
 										</div>
 									) : null}

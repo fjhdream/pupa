@@ -12,7 +12,7 @@ A signed-in person chooses between following the system color scheme, light mode
 
 ## How to get to it (user POV)
 
-- Open the account row (`当前账号`) at the bottom of the sidebar. Inside `账号菜单`, between the two dividers (below `我的机器`, right above `复制诊断信息`), choose `跟随系统`, `日间`, or `夜间` in the `外观` row.
+- Open the account row (`当前账号`) at the bottom of the sidebar. Inside `账号菜单`, between the two dividers (below `我的机器`, right above `复制诊断`), choose `跟随系统`, `日间`, or `夜间` in the `外观` row.
 - There is no picker while signed out; the signed-out screens follow the cookie the last signed-in choice left in this browser, or the system scheme.
 
 ## Driving it with pupa-verify
@@ -26,7 +26,7 @@ Preconditions:
 In every step `account` is `page.getByRole("region", { name: "当前账号" })`, `menu` is `page.getByRole("dialog", { name: "账号菜单" })`, and `picker` is `menu.getByRole("group", { name: "外观" })`.
 
 - **Follow the system scheme.** Call `page.emulateMedia({ colorScheme: "dark" })` and `page.goto("/")`. `page.evaluate(() => document.documentElement.dataset.theme)` is `"dark"`. Call `page.emulateMedia({ colorScheme: "light" })`; `dataset.theme` becomes `"light"`.
-- **Inspect the picker.** Click `account.getByRole("button").first()`. `picker` is visible below `menu.getByRole("button", { name: "我的机器" })` and above `menu.getByRole("button", { name: "复制诊断信息" })`, and `picker.getByRole("radio", { name: "跟随系统" })` is checked. Call `evidence("01-theme-light")`.
+- **Inspect the picker.** Click `account.getByRole("button").first()`. `picker` is visible below `menu.getByRole("button", { name: "我的机器" })` and above `menu.getByRole("button", { name: "复制诊断" })`, and `picker.getByRole("radio", { name: "跟随系统" })` is checked. Call `evidence("01-theme-light")`.
 - **Switch to dark mode and sync tabs.** Call `other.emulateMedia({ colorScheme: "light" })` and `other.goto("/")` (`other`'s `dataset.theme` is `"light"`). On `page`, click `picker.getByTitle("夜间", { exact: true })`. `picker.getByRole("radio", { name: "夜间" })` is checked, `menu` stays open, `page`'s `dataset.theme` is `"dark"`, `meta[name="theme-color"]` reads `#1d1c19`, `other`'s `dataset.theme` becomes `"dark"` without a reload, and `document.cookie` contains `pupa.theme=dark`. Call `evidence("02-theme-dark")`.
 - **Survive reload.** Call `page.reload()` while light media is still emulated. `dataset.theme` stays `"dark"`, and `menu` is closed again.
 - **Signed-out screens.** In the session-less context, `addCookies([{ name: "pupa.theme", value: "dark", url: <origin> }])`, emulate light media, and `goto("/")`. `getByRole("region", { name: "登录" })` is visible and `dataset.theme` is `"dark"`. Call `evidence()` on that page.

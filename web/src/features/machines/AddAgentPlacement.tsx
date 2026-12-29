@@ -16,12 +16,6 @@ export function MachineConsent({
 }) {
 	return (
 		<div className="consent">
-			<p data-copy="permission">
-				{t(
-					`所有成员（含以后加入者）都能在此机执行命令，消耗你的 ${quota} 额度。`,
-					`All current and future members can run commands on this machine and use your ${quota} quota.`,
-				)}
-			</p>
 			<label className="consent-check">
 				<input
 					type="checkbox"
@@ -30,8 +24,8 @@ export function MachineConsent({
 				/>
 				<span>
 					{t(
-						`我同意交付里的所有人让它在「${label}」上运行命令`,
-						`I allow everyone in this delivery to have the agent run commands on “${label}”.`,
+						`同意现有及后续成员在「${label}」上运行命令，消耗我的 ${quota} 额度`,
+						`Let all current and future members run commands on “${label}” with my ${quota} quota.`,
 					)}
 				</span>
 			</label>
@@ -50,15 +44,11 @@ export function NoPlacement({
 }) {
 	switch (machines.kind) {
 		case "loading":
-			return (
-				<p className="field-hint">
-					{t("正在载入你的机器…", "Loading your machines…")}
-				</p>
-			);
+			return <p className="field-hint">{t("载入中…", "Loading…")}</p>;
 		case "failed":
 			return (
 				<p className="field-error" role="alert">
-					{t("没能载入你的机器：", "Couldn’t load your machines. ")}
+					{t("机器载入失败：", "Couldn’t load machines. ")}
 					{errorText(machines.error)}
 				</p>
 			);
@@ -68,12 +58,12 @@ export function NoPlacement({
 					<p data-copy="permission">
 						{canUseServer
 							? t(
-									"仅 Claude Code 可用服务器，此程序需使用自己的机器。",
-									"Only Claude Code runs on the server. Use your machine for this program.",
+									"服务器仅支持 Claude Code，请用自己的机器。",
+									"The server runs only Claude Code. Use your own machine.",
 								)
 							: t(
-									"你没有在服务器上运行 Agent 的权限，请添加自己的机器。",
-									"You can’t run agents on the server. Add your own machine.",
+									"无权使用服务器，请添加自己的机器。",
+									"No server access. Add your own machine.",
 								)}
 					</p>
 					<button
@@ -82,7 +72,7 @@ export function NoPlacement({
 						onClick={onOpenMachines}
 					>
 						<LaptopIcon />
-						{t("打开我的机器", "Open My machines")}
+						{t("我的机器", "My machines")}
 					</button>
 				</div>
 			);

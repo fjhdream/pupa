@@ -28,13 +28,13 @@ const headlines = {
 		return t("排队中", "Queued");
 	},
 	get running() {
-		return t("正在工作", "Working");
+		return t("工作中", "Working");
 	},
 	get waiting() {
 		return t("等待连接", "Waiting for connection");
 	},
 	get recovering() {
-		return t("正在恢复", "Recovering");
+		return t("恢复中", "Recovering");
 	},
 	get resumed() {
 		return t("已恢复", "Resumed");
@@ -52,7 +52,7 @@ const headlines = {
 
 export function headline(state: RunState, host?: AgentHost): string {
 	return state === "waiting" && inSandbox(host)
-		? t("正在唤醒", "Waking")
+		? t("唤醒中", "Waking")
 		: headlines[state];
 }
 
@@ -264,13 +264,13 @@ export const groupSummary = (
 				),
 			];
 	if (current.length < runs.length) {
-		bits.push(t(`共 ${runs.length} 次运行`, `${runs.length} runs`));
+		bits.push(t(`${runs.length} 次运行`, `${runs.length} runs`));
 	}
-	if (live > 0) bits.push(t(`${live} 个还在进行`, `${live} in progress`));
+	if (live > 0) bits.push(t(`${live} 进行中`, `${live} in progress`));
 	if (waiting > 0) {
-		bits.push(t(`${waiting} 个等待连接`, `${waiting} waiting for connection`));
+		bits.push(t(`${waiting} 等待连接`, `${waiting} waiting`));
 	}
-	if (queued > 0) bits.push(t(`${queued} 个排队中`, `${queued} queued`));
+	if (queued > 0) bits.push(t(`${queued} 排队中`, `${queued} queued`));
 	if (live === 0 && waiting === 0 && queued === 0 && done > 0) {
 		bits.push(
 			single
@@ -307,14 +307,11 @@ export const stepsToShow = <T>(
 
 export const moreStepsLabel = (expanded: boolean, count: number) =>
 	expanded
-		? t("只看最新几步", "Show latest steps")
-		: t(
-				`显示全部 ${count} 步`,
-				`Show all ${count} ${count === 1 ? "step" : "steps"}`,
-			);
+		? t("收起", "Show less")
+		: t(`全部 ${count} 步`, `All ${count} ${count === 1 ? "step" : "steps"}`);
 
 export const stopLabel = (stopping: boolean) =>
-	stopping ? t("正在停止…", "Stopping…") : t("停止", "Stop");
+	stopping ? t("停止中…", "Stopping…") : t("停止", "Stop");
 
 export type WatchLine = {
 	runId: RunId;
@@ -382,13 +379,13 @@ export const watchCopy = (
 		? {
 				label: t(`在看 @${line.handle}`, `Watching @${line.handle}`),
 				title: t(
-					`读取 @${line.handle} 进行中的步骤，不打断它`,
-					`Read live steps without interrupting @${line.handle}`,
+					"读取实时步骤，不打断它",
+					"Reads live steps without interrupting",
 				),
 			}
 		: {
 				label: t(
-					`@${line.handle} 的这次运行已经结束，读到的是结束前记下的步骤。`,
+					`@${line.handle} 已结束，显示已记录步骤。`,
 					`@${line.handle} finished, showing recorded steps.`,
 				),
 				title: null,

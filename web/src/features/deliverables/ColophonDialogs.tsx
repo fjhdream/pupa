@@ -173,32 +173,15 @@ export function FinalizeEditionDialog({
 				)}
 				<p data-copy="recovery">
 					{snapshot.artifactIds.length === 0
-						? t(
-								"无文件直接定稿，保留讨论与贡献。",
-								"Sign off without files and keep the discussion and contributions.",
-							)
+						? t("无文件定稿。", "Sign off without files.")
 						: t(
-								`将锁定 ${snapshot.artifactIds.length} 项交付物快照。`,
-								`This locks a snapshot of ${snapshot.artifactIds.length} ${snapshot.artifactIds.length === 1 ? "deliverable" : "deliverables"}.`,
+								`将锁定 ${snapshot.artifactIds.length} 项交付物。`,
+								`Locks ${snapshot.artifactIds.length} ${snapshot.artifactIds.length === 1 ? "deliverable" : "deliverables"}.`,
 							)}
+					{(snapshot.previousEditionNumber !== undefined ||
+						rep !== undefined) &&
+						t("旧版仍可回看。", " Past versions stay available.")}
 				</p>
-				{snapshot.previousEditionNumber !== undefined ? (
-					<p>
-						{rep === undefined
-							? t(
-									"历史版次印本仍可随时回看。",
-									"Past editions remain available.",
-								)
-							: t(
-									"历史印本和原文件版本均可回看。",
-									"Keeps old editions and file versions.",
-								)}
-					</p>
-				) : (
-					rep !== undefined && (
-						<p>{t("原版本仍可回看。", "The prior version stays available.")}</p>
-					)
-				)}
 			</div>
 			<form method="dialog" className="dialog-actions">
 				<button type="submit" className="button">
@@ -244,19 +227,19 @@ export function ReopenDeliveryDialog({
 	return (
 		<Dialog
 			busy={busy}
-			title={t("发起新一轮修订？", "Start a revision?")}
+			title={t("发起修订？", "Start a revision?")}
 			onClose={onClose}
 		>
 			<div className="proof-change">
 				<p>
 					{t(
-						`第 ${editionNumber} 版印本将永久保留。`,
-						`Edition ${editionNumber} will be kept permanently.`,
+						`第 ${editionNumber} 版将永久保留。`,
+						`Edition ${editionNumber} is kept permanently.`,
 					)}
 				</p>
 				<label className="field">
 					<span className="field-label">
-						{t("修订说明（可选）", "Revision note (optional)")}
+						{t("说明（可选）", "Note (optional)")}
 					</span>
 					<input
 						type="text"
@@ -264,7 +247,7 @@ export function ReopenDeliveryDialog({
 						maxLength={400}
 						value={reason}
 						disabled={busy}
-						placeholder={t("一句修订原因", "Why revise?")}
+						placeholder={t("修订原因", "Why revise?")}
 						onChange={(event) => onReasonChange(event.target.value)}
 					/>
 				</label>
@@ -285,7 +268,7 @@ export function ReopenDeliveryDialog({
 					onClick={onConfirm}
 				>
 					{reopening && <Spinner />}
-					{t("确认发起修订", "Start a revision")}
+					{t("确认修订", "Start revision")}
 				</button>
 			</form>
 		</Dialog>

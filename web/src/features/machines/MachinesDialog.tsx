@@ -121,23 +121,15 @@ const ProgramStatusList = ({ machine }: { machine: Machine }) =>
 	) : (
 		<p className="hint-inline machine-wait">
 			<InfoIcon />
-			<span aria-hidden="true">
-				{t("连上后会检查程序", "Checks start on connection")}
-			</span>
-			<span className="sr-only">
-				{t(
-					"连上后会检查 Claude Code、Codex、Grok CLI 和 Antigravity CLI。",
-					"Once connected, Pupa checks Claude Code, Codex, Grok CLI and Antigravity CLI.",
-				)}
-			</span>
+			<span>{t("连上后检查程序", "Checks start on connection")}</span>
 		</p>
 	);
 
 const revokeErrorText = (error: ClientError) =>
 	isApiError(error, "not_found")
 		? t(
-				"这台机器已经不在了，可能刚被撤销。",
-				"Machine not found. It may have just been revoked.",
+				"找不到此机器，可能已撤销。",
+				"Machine not found. It may have been revoked.",
 			)
 		: errorText(error);
 
@@ -196,7 +188,7 @@ const MachineRow = ({
 					</span>
 					<ul
 						className="mount-badges"
-						aria-label={t("已授权的本机挂载目录", "Authorized local mounts")}
+						aria-label={t("已授权的挂载目录", "Authorized mounts")}
 					>
 						{machine.mounts.map((mount) => (
 							<li key={mount.name} className="mount-badge" title={mount.label}>
@@ -214,8 +206,8 @@ const MachineRow = ({
 				<div className="machine-confirm">
 					<p data-copy="permission">
 						{t(
-							"撤销不可恢复，令牌立即失效，机器上的 Agent 将无法运行。",
-							"Revoking this machine immediately invalidates its token and prevents its agents from running. This cannot be undone.",
+							"不可恢复。令牌立即失效，其 Agent 无法运行。",
+							"This can’t be undone. Its token stops working and its agents can’t run.",
 						)}
 					</p>
 					{error !== null && (
@@ -240,9 +232,7 @@ const MachineRow = ({
 							disabled={revoking}
 							onClick={revoke}
 						>
-							{revoking
-								? t("正在撤销…", "Revoking…")
-								: t("确认撤销", "Confirm revocation")}
+							{revoking ? t("撤销中…", "Revoking…") : t("确认撤销", "Revoke")}
 						</button>
 					</div>
 				</div>
@@ -255,7 +245,7 @@ export function MachinesStatus({ state }: { state: MachinesState }) {
 	if (state.kind === "loading") {
 		return (
 			<p className="field-hint" role="status">
-				{t("正在载入你的机器…", "Loading your machines…")}
+				{t("载入中…", "Loading…")}
 			</p>
 		);
 	}
@@ -265,12 +255,12 @@ export function MachinesStatus({ state }: { state: MachinesState }) {
 			<p className="form-error" role="alert">
 				{state.kind === "failed"
 					? t(
-							"没能载入机器，将自动重试。",
-							"Couldn’t load machines. Retrying automatically. ",
+							"机器载入失败，自动重试中。",
+							"Couldn’t load machines. Retrying. ",
 						)
 					: t(
-							"机器状态未更新，显示上次结果，将自动重试。",
-							"Showing previous machine status. Retrying automatically. ",
+							"显示上次状态，自动重试中。",
+							"Showing last known status. Retrying. ",
 						)}
 				{errorText(error)}
 			</p>
@@ -292,7 +282,7 @@ const MachineList = ({
 }) => {
 	if (state.kind !== "ready") return null;
 	return state.machines.length === 0 ? (
-		<p className="machines-empty">{t("还没有机器", "No machines yet")}</p>
+		<p className="machines-empty">{t("暂无机器", "No machines yet")}</p>
 	) : (
 		<ul className="machines" aria-label={t("机器", "Machines")}>
 			{state.machines.map((machine) => (
@@ -332,7 +322,7 @@ function AddMachineForm({
 	return (
 		<form className="field" onSubmit={submit}>
 			<span className="sr-only" role="status">
-				{pending && t("正在添加机器…", "Adding machine…")}
+				{pending && t("添加中…", "Adding…")}
 			</span>
 			<label className="field-label" htmlFor={inputId}>
 				{t("机器名称", "Machine name")}
@@ -351,7 +341,7 @@ function AddMachineForm({
 					className="button button-primary"
 					disabled={name.trim() === "" || pending}
 				>
-					{pending ? t("正在添加…", "Adding…") : t("添加机器", "Add machine")}
+					{pending ? t("添加中…", "Adding…") : t("添加机器", "Add machine")}
 				</button>
 			</div>
 			{error !== null && (
@@ -380,11 +370,9 @@ const NewMachine = ({
 				`Added “${created.machine.name}”`,
 			)}
 		</h3>
-		<p className="field-hint">
-			{t("在目标电脑的终端运行。", "Run in a terminal on that computer.")}
-		</p>
+
 		<CopyBlock
-			label={t("启动命令", "Start command")}
+			label={t("在目标电脑的终端运行", "Run in that computer’s terminal")}
 			value={connectCommand(window.location.origin)}
 			copyLabel={t("复制命令", "Copy command")}
 		/>
@@ -395,12 +383,12 @@ const NewMachine = ({
 		/>
 		<p className="new-machine-warning">
 			{t(
-				"终端询问时粘贴。连上后它在后台运行，关掉终端或重启电脑后也会自动连上，不用再输令牌。令牌只在这里显示一次，丢失后需撤销并重新添加机器。",
-				"Paste it when the terminal asks. Once connected, that computer stays connected in the background, also after you close the terminal or restart it, and does not need the token again. Pupa shows it only once. If you lose it before then, revoke the machine and add it again.",
+				"终端询问时粘贴，此后自动重连。令牌仅显示一次，丢失须撤销并重新添加机器。",
+				"Paste it when asked. The computer then reconnects on its own. The token is shown only once. If lost, revoke the machine and add it again.",
 			)}
 		</p>
 		<button type="button" className="link-button" onClick={onDone}>
-			{t("再添加一台机器", "Add another machine")}
+			{t("再添加一台", "Add another")}
 		</button>
 	</section>
 );
@@ -486,14 +474,14 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 			</div>
 			{leaving && (
 				<Dialog
-					title={t("已保存令牌？", "Saved your token?")}
+					title={t("已保存令牌？", "Token saved?")}
 					onClose={() => setLeaving(null)}
 				>
 					<div className="form">
 						<p className="dialog-lead" data-copy="permission">
 							{t(
-								"离开后无法再查看令牌。若未保存，需撤销后重新添加机器。",
-								"You won’t see this token again. If you lose it, revoke the machine and add it again.",
+								"令牌不再显示，丢失须撤销并重新添加机器。",
+								"It won’t be shown again. If lost, revoke the machine and add it again.",
 							)}
 						</p>
 						<div className="dialog-actions">
@@ -502,7 +490,7 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 								className="button"
 								onClick={() => setLeaving(null)}
 							>
-								{t("返回复制", "Go back and copy")}
+								{t("返回复制", "Go back")}
 							</button>
 							<button
 								type="button"

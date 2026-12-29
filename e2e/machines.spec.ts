@@ -29,21 +29,18 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	const openMachines = () => openMachinesDialog(ben.page);
 
 	const dialog = await openMachines();
-	await expect(dialog).toContainText("还没有机器");
+	await expect(dialog).toContainText("暂无机器");
 	await dialog.getByLabel("机器名称").fill("Ben 的笔记本");
 	await dialog.getByRole("button", { name: "添加机器" }).click();
 	const token = await dialog
 		.getByRole("textbox", { name: "令牌" })
 		.inputValue();
 	const command = dialog
-		.getByRole("figure", { name: "启动命令" })
+		.getByRole("figure", { name: "在目标电脑的终端运行" })
 		.locator("pre");
 	await expect(command).toHaveText(`curl -fsSL ${baseURL}/connect.sh | sh`);
 	await expect(command).not.toContainText(token);
-	await expect(dialog).toContainText("在目标电脑的终端运行。");
-	await expect(dialog).toContainText(
-		"连上后它在后台运行，关掉终端或重启电脑后也会自动连上，不用再输令牌。令牌只在这里显示一次",
-	);
+	await expect(dialog).toContainText("此后自动重连。令牌仅显示一次");
 	const row = dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" });
 	await expect(row).toContainText("离线");
 	await shot(ben.page, "machines-01-created");
@@ -60,9 +57,9 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 			.filter({ hasText: name });
 	await expect(program("Claude Code")).toContainText("可用");
 	await expect(program("Codex")).toContainText("可用");
-	await expect(program("Grok CLI")).toContainText("还不能用");
+	await expect(program("Grok CLI")).toContainText("未就绪");
 	await expect(program("Grok CLI")).toContainText(
-		"Grok CLI 还没登录。请在这台电脑上运行 grok login，然后再重新连接。",
+		"Grok CLI 未登录。请在那台电脑运行 grok login 后重连。",
 	);
 	await shot(ben.page, "machines-02-online");
 	await ben.page.emulateMedia({ colorScheme: "dark" });
@@ -83,20 +80,16 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	await expect(
 		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
 	).toHaveAccessibleDescription(/在线/);
-	await expect(addAgent).toContainText(
-		"所有成员（含以后加入者）都能在此机执行命令，消耗你的 Claude 额度。",
-	);
+	await expect(addAgent).toContainText("消耗我的 Claude 额度");
 	await addAgent.getByRole("radio", { name: "Codex", exact: true }).check();
 	await expect(
 		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
-	).toHaveAccessibleDescription(/在线.*可以正常使用/);
-	await expect(addAgent).toContainText(
-		"所有成员（含以后加入者）都能在此机执行命令，消耗你的 Codex 额度。",
-	);
+	).toHaveAccessibleDescription(/在线.*可用/);
+	await expect(addAgent).toContainText("消耗我的 Codex 额度");
 	await addAgent.getByLabel("名称").fill("Ben 的 Codex");
 	await expect(addAgent.getByLabel("提及名")).toHaveValue("ben-codex");
 	const consent = addAgent.getByRole("checkbox", {
-		name: "我同意交付里的所有人让它在「Ben 的笔记本」上运行命令",
+		name: "同意现有及后续成员在「Ben 的笔记本」上运行命令",
 	});
 	await expect(consent).not.toBeChecked();
 	const submit = addAgent.getByRole("button", { name: "添加 Agent" });
@@ -155,7 +148,7 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	await expectUnmentionable(ben.page, delivery.id, {
 		handle: "ben-codex",
 		badge: "离线",
-		hint: "「Ben 的笔记本」还没连上。请先在那台电脑上启动机器程序，连上后再试。",
+		hint: "「Ben 的笔记本」未连接，请先启动那台电脑的 Pupa。",
 	});
 	await expect(composer(ben.page)).toHaveAttribute("placeholder", "写消息…");
 	await shot(ben.page, "machines-06-offline-agent");
@@ -197,7 +190,7 @@ test("machine creation protects its one-time token through Escape, Done and Add 
 	await expect(token).toBeInViewport();
 	const leave = page.getByRole("dialog", { name: "已保存令牌？" });
 	const back = leave.getByRole("button", { name: "返回复制" });
-	const another = dialog.getByRole("button", { name: "再添加一台机器" });
+	const another = dialog.getByRole("button", { name: "再添加一台" });
 	for (const action of [done, null, another]) {
 		if (action) {
 			await action.click();

@@ -53,41 +53,32 @@ function inviteErrorText(
 	team: boolean,
 ) {
 	if (error === "invalid" || isApiError(error, "invalid_request")) {
-		return t("请输入有效的邮箱地址。", "Enter a valid email address.");
+		return t("请输入有效邮箱。", "Enter a valid email.");
 	}
 	if (error.kind === "network") {
 		return t(
-			"未收到邀请链接，请恢复连接后重新生成并仅转发新链接。",
-			"No link was received. Reconnect, create another link and share only the new one.",
+			"未收到链接，请重连后重新生成。",
+			"No link received. Reconnect and create another.",
 		);
 	}
 	if (isApiError(error, "invite_not_usable")) {
 		return team
-			? t(
-					`${email} 已经是这个团队的成员了。`,
-					`${email} is already on this team.`,
-				)
-			: t(
-					`${email} 已经是这个交付的成员了。`,
-					`${email} is already a member of this delivery.`,
-				);
+			? t(`${email} 已在团队中。`, `${email} is already on this team.`)
+			: t(`${email} 已在交付中。`, `${email} is already in this delivery.`);
 	}
 	if (isApiError(error, "forbidden")) {
 		return team
 			? t(
-					"仅团队所有者和管理员可邀请，邀请所有者需由所有者操作。",
-					"Only team owners and admins can invite members. Only owners can invite other owners.",
+					"仅所有者和管理员可邀请，新所有者须由所有者邀请。",
+					"Only owners and admins can invite. Only owners can add owners.",
 				)
 			: t(
-					"请联系交付所有者邀请。有服务器 Agent 时，邀请人须有运行权限。",
-					"Ask the delivery owner for an invite. If the delivery has a server agent, the inviter needs permission to run server agents.",
+					"请由所有者邀请。有服务器 Agent 时，邀请人须有其运行权限。",
+					"Ask the owner. With a server agent, inviters need permission to run it.",
 				);
 	}
 	if (isApiError(error, "not_found") && team) {
-		return t(
-			"找不到团队，请重新核对团队和权限。",
-			"Team not found. Check your team and permissions.",
-		);
+		return t("找不到团队，请核对权限。", "Team not found. Check your access.");
 	}
 	return errorText(error);
 }
@@ -95,19 +86,16 @@ function inviteErrorText(
 function roleAccess(role: OrgRole) {
 	switch (role) {
 		case "member":
-			return t(
-				"成员可新建交付，只能查看自己参与的交付。",
-				"Members can create deliveries and see only those they participate in.",
-			);
+			return t("可新建交付", "Can create deliveries");
 		case "admin":
 			return t(
-				"管理员可查看团队成员、邀请成员和管理员，只能查看自己参与的交付。",
-				"Admins can list members and invite members and admins. They see only deliveries they participate in.",
+				"可查看成员、邀请成员和管理员",
+				"Can list members and invite members and admins",
 			);
 		case "owner":
 			return t(
-				"所有者可查看团队成员并邀请所有角色，包括新所有者，只能查看自己参与的交付。",
-				"Owners can list members and invite anyone, including other owners. They see only deliveries they participate in.",
+				"可查看成员、邀请任何角色",
+				"Can list members and invite any role",
 			);
 		default: {
 			const _exhaustive: never = role;
@@ -118,32 +106,30 @@ function roleAccess(role: OrgRole) {
 
 function teamAccess(role: OrgRole, org: Org) {
 	const access = roleAccess(role);
-	return may("runServerAgents", {
+	const server = may("runServerAgents", {
 		role,
 		capabilities: org.capabilities,
-
 		selfServe: false,
-	})
-		? access +
-				t(
-					"该角色还可在参与的交付中添加服务器 Agent。",
-					" This role can also add server agents to deliveries they participate in.",
-				)
-		: access;
+	});
+	return (
+		access +
+		(server ? t("，还可添加服务器 Agent", ", and add server agents") : "") +
+		t("。仅可见所参与的交付。", ". Sees only deliveries they join.")
+	);
 }
 
 function deliveryAccess(name?: string) {
 	const team = name
 		? t(`团队「${name}」`, `team “${name}”`)
-		: t("所属团队", "the delivery’s team");
+		: t("所属团队", "its team");
 	return deliveryInviteSignupJoinsOrg
 		? t(
-				`已有账号仅加入本交付，新账号还会成为${team}的成员。其他交付仍仅限参与者查看。`,
-				`Existing accounts join only this delivery. New accounts also join ${team} as members. Other deliveries stay private to their participants.`,
+				`已有账号仅加入本交付，新账号还会成为${team}成员。其他交付仅参与者可见。`,
+				`Existing accounts join only this delivery. New ones also join ${team} as members. Other deliveries stay private.`,
 			)
 		: t(
-				"仅加入本交付，其他交付仍仅限参与者查看。",
-				"Only this delivery is shared. Other deliveries stay private to their participants.",
+				"仅加入本交付，其他交付仅参与者可见。",
+				"Joins only this delivery. Others stay private.",
 			);
 }
 
@@ -191,31 +177,31 @@ function InviteLink({
 							(team ? orgInvitePagePath : invitePagePath)(invite.token),
 							window.location.origin,
 						).toString()}
-						copyLabel={t("复制邀请链接", "Copy invite link")}
+						copyLabel={t("复制链接", "Copy link")}
 					/>
 					<p className="invite-note">
-						{t("请转发给 ", "Forward to ")}
+						{t("仅发给 ", "Send only to ")}
 						<strong>{invite.email}</strong>
 						{t(
-							" 本人，切勿公开。该邮箱未注册时，持链接者可创建账号。链接仅可在 ",
-							" privately. Anyone with the link can register that address if it has no account yet. The link works once before ",
+							" 本人。持链接者可用该邮箱注册。限用一次，",
+							". Anyone with the link can register that address. One use, before ",
 						)}
 						<time dateTime={invite.expiresAt}>
 							{fullTimestamp(invite.expiresAt)}
 						</time>
-						{t(" 前使用一次。", ".")}
+						{t(" 前有效。", ".")}
 						{team &&
 							t(
-								`加入后为${orgRoleLabels[invite.role]}。`,
-								` Team role is ${orgRoleLabels[invite.role].toLowerCase()}.`,
+								`角色为${orgRoleLabels[invite.role]}。`,
+								` Role: ${orgRoleLabels[invite.role].toLowerCase()}.`,
 							)}
 					</p>
 				</>
 			) : (
 				<p className="form-status" role="status">
 					{state === "expired"
-						? t("邀请已过期", "Invitation expired")
-						: t("邀请已经用过了", "Invitation already used")}
+						? t("邀请已过期", "Invite expired")
+						: t("邀请已使用", "Invite already used")}
 				</p>
 			)}
 			<div className="dialog-actions">
@@ -335,9 +321,7 @@ export function InviteFlow({
 					{problem === null ? (
 						<>
 							<MailOffIcon />
-							<span>
-								{t("仅生成链接，不发邮件", "Link only, no email sent")}
-							</span>
+							<span>{t("不发邮件", "No email is sent")}</span>
 						</>
 					) : (
 						inviteErrorText(problem, email.trim(), target.kind === "team")
@@ -383,9 +367,7 @@ export function InviteFlow({
 					className="button button-primary"
 					disabled={email.trim() === "" || pending}
 				>
-					{pending
-						? t("正在生成…", "Creating…")
-						: t("生成邀请链接", "Create invite link")}
+					{pending ? t("生成中…", "Creating…") : t("生成链接", "Create link")}
 				</button>
 			</div>
 		</form>

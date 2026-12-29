@@ -12,7 +12,7 @@ test("opening another dialog replaces the one already open", async ({
 		.getByRole("button", { name: "添加 Agent" });
 	await addAgentButton.click();
 	const addAgent = page.getByRole("dialog", { name: "添加 Agent" });
-	await addAgent.getByRole("button", { name: "管理我的机器" }).click();
+	await addAgent.getByRole("button", { name: "管理机器" }).click();
 
 	const machines = page.getByRole("dialog", { name: "我的机器" });
 	await expect(machines).toBeVisible();
@@ -23,7 +23,7 @@ test("opening another dialog replaces the one already open", async ({
 	await expect(addAgentButton).toBeFocused();
 
 	await addAgentButton.click();
-	await addAgent.getByRole("button", { name: "管理我的机器" }).click();
+	await addAgent.getByRole("button", { name: "管理机器" }).click();
 	await page
 		.getByRole("complementary")
 		.getByRole("button", { name: "新建交付" })
@@ -44,9 +44,9 @@ test("a phone preview can open again after another dialog replaces it", async ({
 }) => {
 	const delivery = await createDelivery(request, "预览让位");
 	await page.goto(`/d/${delivery.id}`);
-	const files = page.getByRole("region", { name: "房间产物" });
+	const files = page.getByRole("region", { name: "交付文件" });
 	await files.getByRole("button", { name: /交付文件/ }).click();
-	await files.getByLabel("选择要上传的房间产物文件").setInputFiles({
+	await files.getByLabel("选择上传文件").setInputFiles({
 		name: "说明.md",
 		mimeType: "text/markdown",
 		buffer: Buffer.from("# 稿\n\n一句。"),

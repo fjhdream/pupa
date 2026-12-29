@@ -7,10 +7,7 @@ import { t } from "../../i18n.ts";
 
 function createErrorText(error: ClientError) {
 	return isApiError(error, "too_many_attempts")
-		? t(
-				"创建团队的请求太多了，请稍后再试。",
-				"Too many requests to create a team. Try again later.",
-			)
+		? t("请求过多，请稍后再试。", "Too many requests. Try again later.")
 		: errorText(error);
 }
 
@@ -77,9 +74,7 @@ export const NewOrgDialog = ({
 						className="button button-primary"
 						disabled={name.trim() === "" || pending}
 					>
-						{pending
-							? t("正在创建…", "Creating…")
-							: t("创建团队", "Create team")}
+						{pending ? t("创建中…", "Creating…") : t("创建团队", "Create team")}
 					</button>
 				</div>
 			</form>

@@ -55,7 +55,7 @@ test("an agent asks the owner of its computer to push, and only that owner can a
 		.inputValue();
 	const command =
 		(await dialog
-			.getByRole("figure", { name: "启动命令" })
+			.getByRole("figure", { name: "在目标电脑的终端运行" })
 			.locator("pre")
 			.textContent()) ?? "";
 	const options = {
@@ -88,12 +88,10 @@ test("an agent asks the owner of its computer to push, and only that owner can a
 	await send(page, `@ana-codex ${e2e.ownerPushTrigger} topic-yes`);
 	await expect(ask(page)).toContainText("git push -u origin topic-yes");
 	// The same command does something else in another folder.
-	await expect(ask(page)).toContainText("在 work/site 目录运行");
+	await expect(ask(page)).toContainText("目录 work/site");
 	await expect(
 		ask(page).getByRole("button", { name: "允许" }),
-	).toHaveAccessibleDescription(
-		"git push -u origin topic-yes 在 work/site 目录运行",
-	);
+	).toHaveAccessibleDescription("git push -u origin topic-yes 目录 work/site");
 	await expect(ask(page)).not.toContainText(e2e.ownerPushReason);
 	await expect(ask(ben.page)).toContainText("等 Ana Lima 批准");
 	await expect(ask(ben.page).getByRole("button", { name: "允许" })).toHaveCount(
@@ -152,7 +150,7 @@ test("an agent asks the owner of its computer to push, and only that owner can a
 		.toBe(false);
 	await ask(page).getByRole("button", { name: "允许" }).click();
 	await expect(timeline(page)).toContainText(
-		`已允许。「${computer}」上线后继续。`,
+		`已允许，「${computer}」上线后继续。`,
 	);
 	expect(pushed()).toEqual(["main", "topic-yes"]);
 	await shot(page, "owner-commands-03-waits-for-the-computer");

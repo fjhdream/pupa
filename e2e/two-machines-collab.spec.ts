@@ -47,7 +47,7 @@ const startRegisteredMachine = async (
 		.inputValue();
 	const command =
 		(await dialog
-			.getByRole("figure", { name: "启动命令" })
+			.getByRole("figure", { name: "在目标电脑的终端运行" })
 			.locator("pre")
 			.textContent()) ?? "";
 	const machine = await machines.start(command, token, options);
@@ -146,7 +146,7 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		startedMachines.push(m1.machine);
 		// 4. Verify Machine 1's declared mount `studio` is visible in MachinesDialog.
 		await expect(
-			m1.row.getByRole("list", { name: "已授权的本机挂载目录" }),
+			m1.row.getByRole("list", { name: "已授权的挂载目录" }),
 		).toContainText("studio");
 		await m1.dialog.getByRole("button", { name: "完成" }).click();
 		await expect(m1.dialog).toBeHidden();
@@ -174,12 +174,12 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		await settings.click();
 		// Also verify `studio` mount is visible in AddAgentDialog.
 		await expect(
-			benAdd.getByRole("radio", { name: "Pupa 远程工作桌" }),
+			benAdd.getByRole("radio", { name: "远程工作桌" }),
 		).toBeChecked();
 		await expect(
 			benAdd.getByRole("radio", {
 				name: "studio",
-				description: /本机挂载目录.*studio/,
+				description: /挂载.*studio/,
 			}),
 		).toBeVisible();
 		await benAdd
@@ -190,7 +190,7 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		await expect(settings).toContainText("远程工作桌 · 手动同步");
 		await benAdd
 			.getByRole("checkbox", {
-				name: `我同意交付里的所有人让它在「${machine1Name}」上运行命令`,
+				name: `同意现有及后续成员在「${machine1Name}」上运行命令`,
 			})
 			.check();
 		await benAdd.getByRole("button", { name: "添加 Agent" }).click();
@@ -208,7 +208,7 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		await anaAdd.getByRole("radio", { name: machine2Name }).check();
 		await anaAdd.getByText("高级设置").click();
 		await expect(
-			anaAdd.getByRole("radio", { name: "Pupa 远程工作桌" }),
+			anaAdd.getByRole("radio", { name: "远程工作桌" }),
 		).toBeChecked();
 		await expect(
 			anaAdd
@@ -217,7 +217,7 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		).toBeChecked();
 		await anaAdd
 			.getByRole("checkbox", {
-				name: `我同意交付里的所有人让它在「${machine2Name}」上运行命令`,
+				name: `同意现有及后续成员在「${machine2Name}」上运行命令`,
 			})
 			.check();
 		await anaAdd.getByRole("button", { name: "添加 Agent" }).click();
@@ -247,10 +247,10 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		).toBe(e2e.collabReportV1);
 
 		// Because syncMode === "manual", report.md MUST NOT be auto-published yet.
-		const benArtifactPanel = ben.page.getByRole("region", { name: "房间产物" });
-		const anaArtifactPanel = page.getByRole("region", { name: "房间产物" });
-		await expect(benArtifactPanel).toContainText("还没有产物");
-		await expect(anaArtifactPanel).toContainText("还没有产物");
+		const benArtifactPanel = ben.page.getByRole("region", { name: "交付文件" });
+		const anaArtifactPanel = page.getByRole("region", { name: "交付文件" });
+		await expect(benArtifactPanel).toContainText("暂无交付物");
+		await expect(anaArtifactPanel).toContainText("暂无交付物");
 		await expect(
 			timeline(page).locator(
 				`article[aria-label="产物 ${e2e.collabReportName}"]`,
@@ -286,8 +286,8 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		await benCodexRow.getByRole("button", { name: "推送" }).click();
 
 		for (const viewer of [ben.page, page]) {
-			const panel = viewer.getByRole("region", { name: "房间产物" });
-			await expect(panel).toContainText("1 份产物", { timeout: 20_000 });
+			const panel = viewer.getByRole("region", { name: "交付文件" });
+			await expect(panel).toContainText("1 份", { timeout: 20_000 });
 			const reportCard = timeline(viewer).locator(
 				`article[aria-label="产物 ${e2e.collabReportName}"]`,
 			);
@@ -323,7 +323,7 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 				),
 			).toHaveCount(1);
 		}
-		await expect(anaArtifactPanel).toContainText("2 份产物", {
+		await expect(anaArtifactPanel).toContainText("2 份", {
 			timeout: 20_000,
 		});
 
@@ -361,9 +361,9 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		).toBe(false);
 
 		// 9. Step C: Human-only acceptance (4.4 A) + binary download verification.
-		await anaArtifactPanel.getByRole("button", { name: /^房间产物/ }).click();
+		await anaArtifactPanel.getByRole("button", { name: /^交付文件/ }).click();
 		const anaReportRow = anaArtifactPanel
-			.getByRole("list", { name: "最新产物列表" })
+			.getByRole("list", { name: "最新交付文件" })
 			.getByRole("listitem")
 			.filter({ hasText: e2e.collabReportName });
 		await expect(anaReportRow).toContainText("v2");
@@ -371,12 +371,12 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 
 		// Both Ana and Ben see accepted / final badges.
 		await expect(anaReportRow).toContainText("已采纳");
-		await expect(anaArtifactPanel).toContainText("2 份产物 · 1 份已采纳");
-		await expect(benArtifactPanel).toContainText("2 份产物 · 1 份已采纳");
-		await benArtifactPanel.getByRole("button", { name: /^房间产物/ }).click();
+		await expect(anaArtifactPanel).toContainText("2 份 · 1 份已采纳");
+		await expect(benArtifactPanel).toContainText("2 份 · 1 份已采纳");
+		await benArtifactPanel.getByRole("button", { name: /^交付文件/ }).click();
 		await expect(
 			benArtifactPanel
-				.getByRole("list", { name: "最新产物列表" })
+				.getByRole("list", { name: "最新交付文件" })
 				.getByRole("listitem")
 				.filter({ hasText: e2e.collabReportName }),
 		).toContainText("已采纳");
@@ -413,21 +413,21 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		await mountAdd
 			.getByRole("radio", {
 				name: "studio",
-				description: /本机挂载目录.*studio/,
+				description: /挂载.*studio/,
 			})
 			.check();
 		await settings.click();
 		await expect(settings).toContainText("本机 · studio · 自动同步");
 		await mountAdd
 			.getByRole("checkbox", {
-				name: `我同意交付里的所有人让它在「${machine1Name}」上运行命令`,
+				name: `同意现有及后续成员在「${machine1Name}」上运行命令`,
 			})
 			.check();
 		await mountAdd.getByRole("button", { name: "添加 Agent" }).click();
 		await expect(mountAdd).toBeHidden();
 
 		const studioRow = agentMemberRow(benPanel, "ben-studio");
-		await expect(studioRow).toContainText("本机挂载:studio");
+		await expect(studioRow).toContainText("挂载 · studio");
 
 		await send(
 			ben.page,

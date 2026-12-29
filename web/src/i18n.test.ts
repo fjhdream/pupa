@@ -22,7 +22,7 @@ test("a previously loaded edition and an existing error follow the viewer’s la
 	assert.match(clockTime(timestamp), /09:40\sPM/);
 	assert.equal(duration(61000), "1 min 1 sec");
 	assert.equal(formatReviewLabel("final", 1), "Signed off · Edition 1");
-	assert.match(errorText(error), /Review the latest edition/);
+	assert.match(errorText(error), /Review them again/);
 	applyLanguage("zh-CN", ["en"]);
 	assert.equal(clockTime(timestamp), "21:40");
 	assert.equal(formatReviewLabel("final", 1), "已定稿 · 第 1 版");

@@ -133,7 +133,7 @@ export function MessageImages({
 					title={
 						onCiteAttachment
 							? t(`再次引用 ${item.name}`, `Reuse ${item.name}`)
-							: t("发送完成后可再次引用", "Reuse after sending")
+							: t("发送后可引用", "Reuse after sending")
 					}
 					onClick={() => onCiteAttachment?.(item)}
 				>
@@ -170,7 +170,7 @@ export function MessageImages({
 					{busy
 						? t("收录中…", "Adding…")
 						: version !== undefined
-							? t("再发布一版", "Publish another version")
+							? t("再发布一版", "Publish again")
 							: t("收录为交付文件", "Add to deliverables")}
 				</button>
 				{state?.kind === "error" && (
@@ -185,7 +185,7 @@ export function MessageImages({
 	function recovery(item: MessageImage, modal = false) {
 		return (
 			<div className={modal ? "lightbox-failure" : "msg-thumb-actions"}>
-				<span role="alert">{t("图片加载失败", "Image unavailable")}</span>
+				<span role="alert">{t("图片载入失败", "Image unavailable")}</span>
 				<button
 					type="button"
 					className="button"

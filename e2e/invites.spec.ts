@@ -16,7 +16,7 @@ test("someone who has an account accepts an invite by signing in, and the link i
 	await page.goto(link);
 	const card = page.getByRole("region", { name: "加入「第二次合作」" });
 	await expect(card).toContainText(`${e2e.ana.displayName} 邀请你加入交付`);
-	await expect(card).toContainText("仅加入本交付，团队角色不变");
+	await expect(card).toContainText("团队角色不变");
 	await expect(card.getByRole("button", { name: "登录并加入" })).toBeVisible();
 	await expect(page.getByLabel("邮箱")).toHaveValue(ben.email);
 	await expect(page.getByLabel("邮箱")).not.toBeEditable();
@@ -36,7 +36,7 @@ test("someone who has an account accepts an invite by signing in, and the link i
 	const later = await people.open();
 	await later.goto(link);
 	await expect(
-		later.getByRole("heading", { level: 1, name: "邀请已经用过了" }),
+		later.getByRole("heading", { level: 1, name: "邀请已使用" }),
 	).toBeVisible();
 	for (const named of [
 		second.title,
@@ -47,7 +47,7 @@ test("someone who has an account accepts an invite by signing in, and the link i
 		await expect(later.locator("body")).not.toContainText(named);
 	}
 	await shot(later, "invite-03-used");
-	await later.getByRole("link", { name: "回到首页" }).click();
+	await later.getByRole("link", { name: "回首页" }).click();
 	await expect(later).toHaveURL("/");
 	await expect(later.getByRole("region", { name: "登录" })).toBeVisible();
 });
@@ -62,7 +62,7 @@ test("a signed-in invitee joins with one button", async ({
 
 	await ben.page.goto(await inviteLink(request, next.id, ben.email));
 	const card = ben.page.getByRole("region", { name: "加入「一键加入的交付」" });
-	await expect(card).toContainText(`你现在登录的是 ${ben.email}`);
+	await expect(card).toContainText(`当前账号：${ben.email}`);
 	await shot(ben.page, "invite-04-join");
 	await card.getByRole("button", { name: "加入交付" }).click();
 	await expect(roomTitle(ben.page, next.title)).toBeVisible();
@@ -78,16 +78,16 @@ test("an invite opened under another account names both emails and offers to sig
 	const page = await people.signedInAs(e2e.ana.email);
 
 	await page.goto(link);
-	const card = page.getByRole("region", { name: "这个邀请发给了另一个邮箱" });
-	await expect(card).toContainText(`请退出后用 ${carol} 创建账号`);
-	await expect(card).toContainText(`当前账号为 ${e2e.ana.email}`);
+	const card = page.getByRole("region", { name: "此邀请发给了其他邮箱" });
+	await expect(card).toContainText(`用 ${carol} 注册`);
+	await expect(card).toContainText(`请退出 ${e2e.ana.email}`);
 	await shot(page, "invite-05-wrong-account");
 
-	await card.getByRole("button", { name: "退出登录并切换账号" }).click();
+	await card.getByRole("button", { name: "退出并切换账号" }).click();
 	await expect(
 		page.getByRole("region", { name: "加入「发给别人的邀请」" }),
 	).toBeVisible();
-	await expect(page.getByText(/注册后还会成为所属团队的成员/)).toBeVisible();
+	await expect(page.getByText(/注册后还会成为所属团队成员/)).toBeVisible();
 	await expect(page.getByLabel("邮箱")).toHaveValue(carol);
 	await expect(page.getByLabel("名字")).toBeVisible();
 });
@@ -96,9 +96,9 @@ test("a broken invite link says it cannot be found", async ({ people }) => {
 	const page = await people.open();
 	await page.goto("/invite/inv_not-a-real-token");
 	await expect(
-		page.getByRole("heading", { level: 1, name: "找不到这个邀请" }),
+		page.getByRole("heading", { level: 1, name: "找不到邀请" }),
 	).toBeVisible();
-	await expect(page.getByRole("link", { name: "回到首页" })).toBeVisible();
+	await expect(page.getByRole("link", { name: "回首页" })).toBeVisible();
 });
 
 for (const team of [false, true]) {
@@ -142,11 +142,11 @@ for (const team of [false, true]) {
 			await expect(dialog).not.toContainText("添加服务器 Agent");
 			for (const privileged of ["owner", "admin"]) {
 				await role.selectOption(privileged);
-				await expect(dialog).toContainText("在参与的交付中添加服务器 Agent");
+				await expect(dialog).toContainText("还可添加服务器 Agent");
 			}
 		}
 		await expect(dialog).toContainText(
-			team ? "管理员可查看团队成员" : "已有账号仅加入本交付",
+			team ? "可查看成员、邀请成员和管理员" : "已有账号仅加入本交付",
 		);
 		const gate = Promise.withResolvers<void>();
 		const path = team ? paths.orgInvites(orgId) : paths.invites(delivery.id);
@@ -155,7 +155,7 @@ for (const team of [false, true]) {
 			await route.continue();
 		});
 		const sent = page.waitForRequest(path);
-		await dialog.getByRole("button", { name: "生成邀请链接" }).click();
+		await dialog.getByRole("button", { name: "生成链接" }).click();
 		try {
 			expect((await sent).postDataJSON()).toEqual(
 				team ? { email: address, role: "admin" } : { email: address },
@@ -170,13 +170,13 @@ for (const team of [false, true]) {
 			gate.resolve();
 		}
 		await expect(
-			dialog.getByRole("button", { name: "复制邀请链接" }),
+			dialog.getByRole("button", { name: "复制链接" }),
 		).toBeFocused();
 		await expect(dialog).toContainText(address);
-		await expect(dialog).toContainText("切勿公开");
+		await expect(dialog).toContainText("仅发给");
 		if (team) {
-			await expect(dialog).toContainText("加入后为管理员");
-			await expect(dialog).toContainText("在参与的交付中添加服务器 Agent");
+			await expect(dialog).toContainText("角色为管理员");
+			await expect(dialog).toContainText("还可添加服务器 Agent");
 		}
 		const link = await dialog
 			.getByRole("textbox", { name: "邀请链接" })
@@ -191,7 +191,7 @@ for (const team of [false, true]) {
 			await recipient.goto(link);
 			await expect(
 				recipient.getByRole("region", { name: /加入/ }),
-			).toContainText("若团队已开通服务器 Agent");
+			).toContainText("若已开通，还可添加服务器 Agent");
 		}
 	});
 }
@@ -213,10 +213,10 @@ test("a server agent invalidates an open owner invite and the recipient rechecks
 	await expect(roomTitle(page, delivery.title)).toBeVisible();
 	await owner.page.goto(`/d/${delivery.id}`);
 	await owner.page.getByRole("button", { name: "邀请成员" }).click();
-	const dialog = owner.page.getByRole("dialog", { name: "邀请成员" });
+	const dialog = owner.page.getByRole("dialog", { name: "邀请加入" });
 	const address = uniqueEmail("Undo");
 	await dialog.getByLabel("邮箱").fill(address);
-	await dialog.getByRole("button", { name: "生成邀请链接" }).click();
+	await dialog.getByRole("button", { name: "生成链接" }).click();
 	const recipient = await people.open();
 	await recipient.goto(
 		await dialog.getByRole("textbox", { name: "邀请链接" }).inputValue(),

@@ -13,9 +13,9 @@ test("a second selection during an upload does not publish another version", asy
 }) => {
 	const delivery = await createDelivery(request, "连选上传");
 	await page.goto(`/d/${delivery.id}`);
-	const files = page.getByRole("region", { name: "房间产物" });
+	const files = page.getByRole("region", { name: "交付文件" });
 	await files.getByRole("button", { name: /交付文件/ }).click();
-	const input = files.getByLabel("选择要上传的房间产物文件");
+	const input = files.getByLabel("选择上传文件");
 	const handle = await input.elementHandle();
 	if (handle === null) throw new Error("missing artifact file input");
 

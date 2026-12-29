@@ -70,14 +70,14 @@ export const CopyDiagnosticsAction = ({
 		state === "failed"
 			? t("采集失败，重试", "Capture failed, retry")
 			: state === "copying"
-				? t("正在复制…", "Copying…")
+				? t("复制中…", "Copying…")
 				: state === "copied"
 					? t("已复制", "Copied")
 					: state === "manual"
 						? t("手动复制", "Copy manually")
 						: (label ??
 							(variant === "menu"
-								? t("复制诊断信息", "Copy diagnostics")
+								? t("复制诊断", "Copy diagnostics")
 								: t("复制诊断", "Copy diagnostics")));
 
 	const onClick = async (e: MouseEvent<HTMLButtonElement>) => {

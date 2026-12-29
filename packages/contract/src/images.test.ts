@@ -188,11 +188,11 @@ test("modalityOf, isImageMediaType, and size limits cover all 19 MIME types", ()
 
 	assert.equal(
 		imageSentences.size("doc.pdf", 20 * 1024 * 1024),
-		"「doc.pdf」超过 20 MB，没有添加。",
+		"「doc.pdf」超过 20 MB，未添加。",
 	);
 	assert.equal(
 		imageSentences.size("note.md", 2 * 1024 * 1024),
-		"「note.md」超过 2 MB，没有添加。",
+		"「note.md」超过 2 MB，未添加。",
 	);
 	assert.ok(attachmentAcceptAttribute.includes("application/pdf"));
 	assert.ok(attachmentAcceptAttribute.includes(".md"));

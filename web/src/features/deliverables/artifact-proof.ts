@@ -37,9 +37,7 @@ const staticReference: Handlers["link"] = (state, node) => {
 		node.url ?? state.definitionById.get(node.identifier.toUpperCase())?.url;
 	const total = (destinationLengths.get(state) ?? 0) + (url?.length ?? 0);
 	if (total > markdownLimit) {
-		throw new RangeError(
-			t("引用地址总长度超限", "Combined link length exceeds the limit"),
-		);
+		throw new RangeError(t("链接总长超限", "Links are too long"));
 	}
 	destinationLengths.set(state, total);
 	const text = image
@@ -69,7 +67,7 @@ const staticReference: Handlers["link"] = (state, node) => {
 				type: "element" as const,
 				tagName: "bdi",
 				properties: { dir: "ltr" },
-				children: (url || t("（空地址）", "(Empty address)"))
+				children: (url || t("（空地址）", "(Empty)"))
 					.split(/(?<=\/)(?!\/)/)
 					.flatMap((value, index) => [
 						...(index ? [wbr] : []),
@@ -110,10 +108,7 @@ export type Preview =
 
 const unsupported = {
 	get message() {
-		return t(
-			"暂不支持预览此文件，请下载后查看。",
-			"No preview, download to view.",
-		);
+		return t("无法预览，请下载。", "No preview, download to view.");
 	},
 };
 
@@ -121,10 +116,7 @@ export function proofFormat(name: string, mediaType: string, bytes: number) {
 	if (bytes > textLimit) {
 		return {
 			get message() {
-				return t(
-					"文件超过 128 KB，请下载后查看。",
-					"Over 128 KB, download to view.",
-				);
+				return t("超过 128 KB，请下载。", "Over 128 KB, download to view.");
 			},
 		};
 	}
@@ -145,7 +137,7 @@ export function proofFormat(name: string, mediaType: string, bytes: number) {
 	if (bytes === 0) {
 		return {
 			get message() {
-				return t("文件为空。", "This file is empty.");
+				return t("文件为空。", "Empty file.");
 			},
 		};
 	}

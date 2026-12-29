@@ -100,9 +100,7 @@ test("the asker's card names the run it read, and keeps that after reload", asyn
 	const watching = reviewer().getByRole("button", { name: "在看 @claude" });
 	await expect(watching).toBeVisible();
 	await watching.focus();
-	await expect(
-		reviewer().getByText("读取 @claude 进行中的步骤，不打断它"),
-	).toBeVisible();
+	await expect(reviewer().getByText("读取实时步骤，不打断它")).toBeVisible();
 
 	await watching.press("Enter");
 	await expect(claude).toBeFocused();
@@ -117,7 +115,7 @@ test("the asker's card names the run it read, and keeps that after reload", asyn
 	await clickStop(
 		runCard(page, "Claude").getByRole("button", { name: "停止" }),
 	);
-	const ended = "的这次运行已经结束，读到的是结束前记下的步骤。";
+	const ended = "已结束，显示已记录步骤。";
 	await expandRunGroup(runGroup(page).last());
 	await expect(reviewer()).toContainText(ended);
 	await expect(

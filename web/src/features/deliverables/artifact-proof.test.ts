@@ -125,7 +125,7 @@ test("Markdown limits expanded link and image destinations per render", () => {
 		return renderToStaticMarkup(createElement(Markdown, proofMarkdown, text));
 	}
 	assert.match(render(source), /图片/);
-	assert.throws(() => render(`[甲](x) ${source}`), /引用地址总长度超限/);
+	assert.throws(() => render(`[甲](x) ${source}`), /链接总长超限/);
 	assert.match(render(source), /链接/);
 });
 

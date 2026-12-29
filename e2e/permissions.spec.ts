@@ -28,7 +28,7 @@ test("adding an agent configures that program's own flags", async ({
 	await expect(permissions).toBeHidden();
 	await expect(settings).toContainText("远程工作桌 · 自动同步");
 	await page.setViewportSize({ width: 320, height: 640 });
-	await dialog.getByRole("button", { name: "管理我的机器" }).focus();
+	await dialog.getByRole("button", { name: "管理机器" }).focus();
 	await page.keyboard.press("Tab");
 	await expect(settings).toBeFocused();
 	await expect(settings).toBeInViewport();
@@ -60,15 +60,13 @@ test("adding an agent configures that program's own flags", async ({
 	const domains = permissions.getByRole("textbox", { name: /--allow-domain/ });
 	await domains.fill("https://example.com");
 	await expect(domains).toHaveAccessibleDescription(
-		/registry\.example\.com 或 \*\.example\.com/,
+		/须为主机名，如 example\.com 或 \*\.example\.com/,
 	);
 	await expect(
 		dialog.getByRole("button", { name: "添加 Agent" }),
 	).toBeDisabled();
 	await domains.clear();
-	await expect(domains).toHaveAccessibleDescription(
-		"主机名，每行一个，可用通配符。",
-	);
+	await expect(domains).toHaveAccessibleDescription("每行一个");
 	await extra.click();
 
 	await permissions.getByRole("button", { name: /权限模式/ }).click();
@@ -81,27 +79,25 @@ test("adding an agent configures that program's own flags", async ({
 	});
 
 	await permissions.getByRole("radio", { name: /bypassPermissions/ }).check();
-	await expect(dialog).toContainText("这是高风险选项");
-	await expect(dialog).toContainText("每次运行都关掉 Pupa 的沙箱");
-	await expect(dialog).toContainText("工作目录以外的路径");
-	await expect(dialog).toContainText("没有沙箱的 shell");
-	await expect(dialog).toContainText("其他 Agent 的限制就不能保证");
+	await expect(dialog).toContainText("高风险。");
+	await expect(dialog).toContainText("关闭沙箱");
+	await expect(dialog).toContainText("可读写当前用户的文件");
+	await expect(dialog).toContainText("自由联网");
+	await expect(dialog).toContainText("其他 Agent 的限制也不再可靠");
 	await expect(dialog).toContainText("整个 Pupa 数据库");
-	await expect(dialog).toContainText("每一个交付");
+	await expect(dialog).toContainText("所有交付");
 	await expect(dialog).not.toContainText("这一次运行");
 	await expect(dialog).not.toContainText("请管理员新建一个交付");
 	await expect(dialog).not.toContainText("文件工具仍然只能用工作目录");
 	await expect(dialog).not.toContainText("安全检查会被跳过");
-	await expect(dialog).toContainText(
-		"放宽的权限适用于所有成员，包括以后加入的人",
-	);
+	await expect(dialog).toContainText("我信任现有及后续所有成员");
 	const submit = dialog.getByRole("button", { name: "添加 Agent" });
 	await expect(submit).toBeDisabled();
 	await settings.press("Space");
 	await expect(permissions).toBeHidden();
 	await expect(settings.getByText("高风险")).toBeVisible();
 	await expect(
-		dialog.getByText("关闭沙箱，对当前及后续成员生效"),
+		dialog.getByText("关闭沙箱，对现有及后续成员生效"),
 	).toBeVisible();
 	await expect(submit).toBeDisabled();
 	await page.setViewportSize({ width: 320, height: 640 });
@@ -117,12 +113,12 @@ test("adding an agent configures that program's own flags", async ({
 		path: "e2e/screenshots/permissions-risk.png",
 	});
 	const risk = dialog.getByRole("checkbox", {
-		name: /我了解放宽或关闭这些限制/,
+		name: /接受此风险/,
 	});
 	await page.keyboard.press("Tab");
 	await expect(risk).toBeFocused();
 	await expect(risk).not.toBeChecked();
-	const asksInRoom = permissions.getByText("Agent 会在房间里问");
+	const asksInRoom = permissions.getByText("会在房间里问");
 	await expect(asksInRoom).toHaveCount(0);
 	await dialog.getByRole("radio", { name: "权限测试电脑" }).check();
 	await expect(dialog.getByText(/整个 Pupa 数据库/)).toHaveCount(0);
@@ -144,7 +140,7 @@ test("adding an agent configures that program's own flags", async ({
 	await extra.click();
 	await permissions.getByRole("radio", { name: /^plan$/ }).check();
 	await expect(
-		dialog.getByRole("checkbox", { name: /我了解放宽或关闭这些限制/ }),
+		dialog.getByRole("checkbox", { name: /接受此风险/ }),
 	).toHaveCount(0);
 
 	await dialog.getByRole("radio", { name: "Codex", exact: true }).check();
@@ -159,7 +155,7 @@ test("adding an agent configures that program's own flags", async ({
 	await readOnly.check();
 	await dialog.getByRole("radio", { name: "Grok CLI", exact: true }).check();
 	await expect(
-		permissions.getByRole("button", { name: /是否启用沙箱/ }),
+		permissions.getByRole("button", { name: /沙箱/ }),
 	).toHaveAttribute("aria-expanded", "false");
 	await permissions.getByRole("button", { name: /跳过确认/ }).click();
 	await permissions.getByRole("checkbox", { name: /--force/ }).check();
@@ -262,7 +258,7 @@ test("machine consent follows the effective program, permissions and workspace t
 		return dialog.getByRole("radio", { name, exact: true });
 	}
 	const consent = dialog.getByRole("checkbox", {
-		name: /我同意交付里的所有人/,
+		name: /同意现有及后续成员在/,
 	});
 	const submit = dialog.getByRole("button", { name: "添加 Agent" });
 	await radio("工作站").check();
@@ -279,7 +275,7 @@ test("machine consent follows the effective program, permissions and workspace t
 	await dialog.getByRole("radio", { name: /bypassPermissions/ }).check();
 	await expect(consent).not.toBeChecked();
 	const risk = dialog.getByRole("checkbox", {
-		name: /我了解放宽或关闭这些限制/,
+		name: /接受此风险/,
 	});
 	for (const target of ["仓库", "手动同步", "另一台", "工作站"]) {
 		await risk.check();
@@ -295,23 +291,23 @@ test("machine consent follows the effective program, permissions and workspace t
 	await consent.check();
 	failed = true;
 	await expect(
-		dialog.getByRole("alert").filter({ hasText: "机器状态未更新" }),
+		dialog.getByRole("alert").filter({ hasText: "显示上次状态" }),
 	).toBeVisible();
 	await expect(submit).toBeDisabled();
 	failed = false;
 	await expect(dialog.getByText("机器状态已更新")).toBeVisible();
 	await expect(submit).toBeEnabled();
 	machine.mounts = [];
-	await expect(dialog.getByText(/挂载目录「repo」不可用/)).toBeVisible();
-	await expect(radio("Pupa 远程工作桌")).not.toBeChecked();
+	await expect(dialog.getByText(/挂载「repo」不可用/)).toBeVisible();
+	await expect(radio("远程工作桌")).not.toBeChecked();
 	await expect(submit).toBeDisabled();
-	await radio("Pupa 远程工作桌").check();
+	await radio("远程工作桌").check();
 	await expect(risk).not.toBeChecked();
 	await expect(consent).not.toBeChecked();
 	await risk.check();
 	await consent.check();
 	machines = [other];
-	await expect(dialog.getByText(/所选运行位置不可用/)).toBeVisible();
+	await expect(dialog.getByText(/运行位置不可用/)).toBeVisible();
 	await expect(radio("服务器")).not.toBeChecked();
 	await expect(radio("另一台")).not.toBeChecked();
 	await expect(submit).toBeDisabled();
