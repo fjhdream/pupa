@@ -27,12 +27,8 @@ import {
 	releaseArchiveName,
 	releaseManifestName,
 } from "./release.ts";
-import {
-	createDesktopUpdater,
-	redactSecrets,
-	resolveGitHubToken,
-	type UpdaterState,
-} from "./updater.ts";
+import { redactSecrets, resolveGitHubToken } from "./update-github.ts";
+import { createDesktopUpdater, type UpdaterState } from "./updater.ts";
 
 const scratchDirs: string[] = [];
 after(() => {
