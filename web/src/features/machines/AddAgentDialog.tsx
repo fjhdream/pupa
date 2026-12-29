@@ -1,9 +1,5 @@
 import {
 	type AgentModel,
-	AntigravityModel,
-	ClaudeModel,
-	CodexModel,
-	CursorModel,
 	defaultModel,
 	Handle,
 	type Member,
@@ -12,7 +8,6 @@ import {
 	runnerOrder,
 } from "@pupa/contract/events.ts";
 import type { DeliveryId, MachineId } from "@pupa/contract/ids.ts";
-import { defaultClaudePermissions } from "@pupa/contract/permissions.ts";
 import { admissionOf } from "@pupa/contract/programs.ts";
 import {
 	type Effort,
@@ -21,9 +16,12 @@ import {
 	shownEffort,
 	type Thinking,
 } from "@pupa/contract/thinking.ts";
-import type { AgentPlacement } from "@pupa/contract/web-api.ts";
+import type {
+	AddAgentRequest,
+	AgentPlacement,
+} from "@pupa/contract/web-api.ts";
 import type { MountName, SyncMode } from "@pupa/contract/workspaces.ts";
-import { type FormEvent, useCallback, useId, useRef, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
 import { locale, t } from "../../i18n.ts";
@@ -41,11 +39,7 @@ import {
 	runnerLabels,
 } from "../../labels.ts";
 import { ThinkingControls } from "../../ThinkingControls.tsx";
-import {
-	AddAgentPermissions,
-	type PermissionGate,
-	riskSummary,
-} from "./AddAgentPermissions.tsx";
+import { AddAgentPermissions } from "./AddAgentPermissions.tsx";
 import { MachineConsent, NoPlacement } from "./AddAgentPlacement.tsx";
 import { agentHandle } from "./agent-handle.ts";
 import {
@@ -58,6 +52,11 @@ import {
 } from "./agent-host.ts";
 import { MachinesStatus, Presence, ProgramMarks } from "./MachinesDialog.tsx";
 import { useMachines } from "./machines.ts";
+import {
+	initialDrafts,
+	permissionGate,
+	riskSummary,
+} from "./permission-gate.ts";
 import { Choice, Tag } from "./permission-row.tsx";
 
 const addErrorText = (error: ClientError, host: AgentPlacement["kind"]) => {
@@ -115,13 +114,10 @@ export const AddAgentDialog = ({
 		host: AgentPlacement["kind"];
 		error: ClientError;
 	} | null>(null);
-	const [permissions, setPermissions] = useState<PermissionGate>({
-		runner: "claude-code",
-		highRisk: false,
-		permissions: defaultClaudePermissions,
-	});
-	const [confirmed, setConfirmed] = useState<PermissionGate | null>(null);
-	const needsConfirmation = permissions.highRisk && confirmed !== permissions;
+	const [drafts, setDrafts] = useState(initialDrafts);
+	const permissions = permissionGate(runner, drafts);
+	const [confirmed, setConfirmed] = useState(false);
+	const needsConfirmation = permissions.highRisk && !confirmed;
 	const risk = riskSummary(permissions);
 	function reviewRisk() {
 		const section = settings.current;
@@ -131,11 +127,6 @@ export const AddAgentDialog = ({
 		warning?.focus({ preventScroll: true });
 		warning?.scrollIntoView({ block: "start" });
 	}
-	const onPermissions = useCallback((gate: PermissionGate) => {
-		setPermissions((current) =>
-			JSON.stringify(current) === JSON.stringify(gate) ? current : gate,
-		);
-	}, []);
 
 	const myMachines = machines.kind === "ready" ? machines.machines : [];
 	const serverAllowed = canUseServer && runner === "claude-code";
@@ -183,7 +174,7 @@ export const AddAgentDialog = ({
 	const [reviewedScope, setReviewedScope] = useState(scope);
 	if (reviewedScope !== scope) {
 		setReviewedScope(scope);
-		setConfirmed(null);
+		setConfirmed(false);
 		setConsentedTo(null);
 	}
 	if (pickedModel !== null && !models.includes(pickedModel)) {
@@ -215,87 +206,35 @@ export const AddAgentDialog = ({
 						)
 					: null;
 
-	const requestBody = () => {
+	function choosePlace(place: HostKey, mount: MountName | null = null) {
+		setPicked(place);
+		setSelectedMount(mount);
+	}
+
+	function requestBody() {
 		if (
 			placement === null ||
 			backing === null ||
 			needsConfirmation ||
-			permissions.permissions === null ||
-			permissions.runner !== runner
+			permissions.permissions === null
 		) {
 			return null;
 		}
-		const displayName = name;
-		const workspace = { backing, syncMode };
-		const acceptsRisk = permissions.highRisk
-			? ({ acceptsRisk: true } as const)
-			: {};
-		if (runner === "claude-code" && permissions.runner === "claude-code") {
-			const chosen = ClaudeModel.safeParse(model);
-			return chosen.success
-				? {
-						handle,
-						displayName,
-						runner,
-						model: chosen.data,
-						host: placement,
-						workspace,
-						permissions: permissions.permissions,
-						...(thinking.runner === "claude-code" ? { thinking } : {}),
-						...acceptsRisk,
-					}
-				: null;
-		}
-		if (placement.kind !== "machine") return null;
-		if (runner === "codex" && permissions.runner === "codex") {
-			const chosen = CodexModel.safeParse(model);
-			return chosen.success
-				? {
-						handle,
-						displayName,
-						runner,
-						model: chosen.data,
-						host: placement,
-						workspace,
-						permissions: permissions.permissions,
-						...(thinking.runner === "codex" ? { thinking } : {}),
-						...acceptsRisk,
-					}
-				: null;
-		}
-		if (runner === "cursor" && permissions.runner === "cursor") {
-			const chosen = CursorModel.safeParse(model);
-			return chosen.success
-				? {
-						handle,
-						displayName,
-						runner,
-						model: chosen.data,
-						host: placement,
-						workspace,
-						permissions: permissions.permissions,
-						...acceptsRisk,
-					}
-				: null;
-		}
-		if (runner !== "antigravity" || permissions.runner !== "antigravity") {
-			return null;
-		}
-		const chosen = AntigravityModel.safeParse(model);
-		return chosen.success
-			? {
-					handle,
-					displayName,
-					runner,
-					model: chosen.data,
-					host: placement,
-					workspace,
-					permissions: permissions.permissions,
-					...(thinking.runner === "antigravity" ? { thinking } : {}),
-					...acceptsRisk,
-				}
-			: null;
-	};
+		// The model, permissions and thinking all belong to the chosen program.
+		// The server checks that they do.
+		return {
+			handle,
+			displayName: name,
+			runner,
+			model,
+			host: placement,
+			workspace: { backing, syncMode },
+			permissions: permissions.permissions,
+			// Grok CLI takes no thinking setting.
+			...(runner === "cursor" ? {} : { thinking }),
+			...(permissions.highRisk ? { acceptsRisk: true } : {}),
+		} as AddAgentRequest;
+	}
 
 	const disabledReason = () => {
 		if (host === null && picked !== null) {
@@ -322,9 +261,6 @@ export const AddAgentDialog = ({
 			return admission?.kind === "checking"
 				? t("正在检查程序…", "Checking the program…")
 				: t("程序未就绪。", "Program not ready.");
-		}
-		if (permissions.runner !== runner) {
-			return t("更新权限中…", "Updating permissions…");
 		}
 		if (permissions.permissions === null) {
 			return t("请检查运行权限。", "Check run permissions.");
@@ -504,10 +440,7 @@ export const AddAgentDialog = ({
 							<Choice
 								name={`${id}-host`}
 								checked={chosenKey === "server"}
-								onChoose={() => {
-									setPicked("server");
-									setSelectedMount(null);
-								}}
+								onChoose={() => choosePlace("server")}
 								icon={<ServerIcon />}
 								title={t("服务器", "Server")}
 							/>
@@ -516,10 +449,7 @@ export const AddAgentDialog = ({
 							<Choice
 								name={`${id}-host`}
 								checked={chosenKey === "sandbox"}
-								onChoose={() => {
-									setPicked("sandbox");
-									setSelectedMount(null);
-								}}
+								onChoose={() => choosePlace("sandbox")}
 								icon={<ServerIcon />}
 								title={t("云端沙箱", "Cloud sandbox")}
 								detail={t("闲时休眠", "Sleeps when idle")}
@@ -530,10 +460,7 @@ export const AddAgentDialog = ({
 								key={machine.id}
 								name={`${id}-host`}
 								checked={chosenKey === machine.id}
-								onChoose={() => {
-									setPicked(machine.id);
-									setSelectedMount(null);
-								}}
+								onChoose={() => choosePlace(machine.id)}
 								icon={<LaptopIcon />}
 								title={machineLabel(machine, myMachines)}
 								detail={
@@ -606,11 +533,11 @@ export const AddAgentDialog = ({
 							<AddAgentPermissions
 								runner={runner}
 								host={host?.kind ?? null}
-								confirmed={confirmed === permissions}
-								onConfirm={(checked) =>
-									setConfirmed(checked ? permissions : null)
-								}
-								onChange={onPermissions}
+								drafts={drafts}
+								gate={permissions}
+								confirmed={confirmed}
+								onConfirm={setConfirmed}
+								onChange={setDrafts}
 							/>
 							{host !== null && (
 								<fieldset className="field choices">
@@ -645,10 +572,9 @@ export const AddAgentDialog = ({
 														backing?.kind === "host-mount" &&
 														backing.mountName === mount.name
 													}
-													onChoose={() => {
-														setPicked(host.machine.id);
-														setSelectedMount(mount.name);
-													}}
+													onChoose={() =>
+														choosePlace(host.machine.id, mount.name)
+													}
 													icon={<FolderIcon />}
 													title={mount.label}
 													detail={

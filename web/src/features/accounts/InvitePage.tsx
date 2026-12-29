@@ -12,7 +12,6 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
-	useRef,
 	useState,
 } from "react";
 import {
@@ -24,6 +23,7 @@ import {
 } from "../../api.ts";
 import { locale, t } from "../../i18n.ts";
 import { orgRoleLabels } from "../../labels.ts";
+import { requestOrder } from "../../request-order.ts";
 import { deliveryHref, type InviteRoute } from "../../route.ts";
 import { AccountForm, AuthPage, SignInForm } from "./AuthScreens.tsx";
 import { useInviteRefresh } from "./InviteFlow.tsx";
@@ -238,18 +238,18 @@ const InviteScreen = <Open extends OpenView>({
 	const [load, setLoad] = useState<InviteLoad<Open>>({ kind: "loading" });
 
 	const [joinError, setJoinError] = useState<ClientError | null>(null);
-	const request = useRef(0);
+	const [ask] = useState(requestOrder);
 	const fetchInvite = useCallback(
 		async (background = false) => {
-			const ticket = ++request.current;
+			const turn = ask();
 			const result = await kind.fetch(token);
-			if (ticket !== request.current) return;
+			if (!turn.latest()) return;
 			if (result.ok) setLoad({ kind: "ready", invite: result.value });
 			else if (isApiError(result.error, "not_found"))
 				setLoad({ kind: "missing" });
 			else if (!background) setLoad({ kind: "failed", error: result.error });
 		},
-		[kind, token],
+		[ask, kind, token],
 	);
 
 	useEffect(() => {

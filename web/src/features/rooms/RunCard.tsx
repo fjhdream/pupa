@@ -55,8 +55,9 @@ import {
 } from "../runs/index.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { OwnerAsk } from "./OwnerAsk.tsx";
-import { RecoveryActions, recoverable } from "./RunActions.tsx";
+import { RecoveryActions } from "./RunActions.tsx";
 import { StepList, StopButton } from "./RunParts.tsx";
+import { recoverable } from "./recoverable.ts";
 
 const useNow = (ticking: boolean) => {
 	const [now, setNow] = useState(() => Date.now());

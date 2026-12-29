@@ -5,14 +5,9 @@ import type {
 	EditionId,
 	MemberId,
 } from "@pupa/contract/ids.ts";
-import {
-	latestArtifactSeq,
-	latestEdition,
-	type RoomArtifactRecord,
-	type RoomState,
-} from "@pupa/contract/room.ts";
+import type { RoomArtifactRecord, RoomState } from "@pupa/contract/room.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type ClientError, errorText } from "../../api.ts";
+import { api, errorText, isApiError } from "../../api.ts";
 import { formatBytes, fullTimestamp, proofDate } from "../../format.ts";
 import { locale, t } from "../../i18n.ts";
 import {
@@ -33,11 +28,7 @@ import {
 	ExternalOpen,
 } from "./ArtifactPanel.tsx";
 import { loadProof, type Preview, proofMarkdown } from "./artifact-proof.ts";
-import {
-	type ConfirmFinalizeSnapshot,
-	FinalizeEditionDialog,
-	ProofSheet,
-} from "./ColophonDialogs.tsx";
+import { FinalizeEditionDialog, ProofSheet } from "./ColophonDialogs.tsx";
 import { DeliverableProofBody } from "./DeliverableProofBody.tsx";
 import type { ColophonDraft } from "./DeliveryColophon.tsx";
 import {
@@ -46,6 +37,8 @@ import {
 	draftSummary,
 	externalUrlOf,
 } from "./deliverables.ts";
+import { type EditionSubmission, failureOf } from "./edition-submission.ts";
+import { signOffSnapshot, useSignOff } from "./sign-off.ts";
 import "./artifact-proof.css";
 
 interface Props {
@@ -62,8 +55,7 @@ interface Props {
 	onOpenColophon?: () => void;
 	onFinalized: (editionId: EditionId) => void;
 	draft: ColophonDraft;
-	saving: boolean;
-	onSavingChange: (pending: boolean) => void;
+	submission: EditionSubmission;
 	onReturnToColophon?: () => void;
 	onClose: () => void;
 	modal: boolean;
@@ -157,52 +149,32 @@ function PreviewBody({ preview, retry }: ReturnType<typeof usePreview>) {
 }
 
 function Accept({
-	deliveryId,
 	artifact,
 	state,
 	latest,
 	fileOnly,
-	onSavingChange,
+	submission,
 	loading,
 	unavailable,
-}: Pick<Props, "deliveryId" | "artifact" | "state" | "onSavingChange"> & {
+}: Pick<Props, "artifact" | "state" | "submission"> & {
 	latest: RoomArtifactRecord;
 	fileOnly: boolean;
 	loading: boolean;
 	unavailable: boolean;
 }) {
-	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<ClientError | null>(null);
-	const submittedLatest = useRef(latest.id);
-	async function accept(
-		artifactId: ArtifactId,
-		expectedAcceptedArtifactId: ArtifactId | null,
-		expectedLatestArtifactId: ArtifactId,
-	) {
-		setError(null);
-		submittedLatest.current = expectedLatestArtifactId;
-		setPending(true);
-		onSavingChange(true);
-		const result = await api.acceptArtifact(deliveryId, artifactId, {
-			expectedAcceptedArtifactId,
-			expectedLatestArtifactId,
-		});
-		onSavingChange(false);
-		setPending(false);
-		if (!result.ok) setError(result.error);
-	}
+	const { pending } = submission;
+	const failure = failureOf(submission.state, artifact.id);
 	return (
 		<>
-			{error && (
+			{failure?.action.kind === "accept" && (
 				<span className="form-error" role="alert">
-					{error.kind === "api" &&
-					error.code === "stale_acceptance" &&
-					latest.id !== submittedLatest.current
+					{isApiError(failure.error, "stale_acceptance") &&
+					latest.id !== failure.action.latestId
 						? t(
 								`请先核对新版 v${latest.version}。`,
 								`Review v${latest.version} first.`,
 							)
-						: errorText(error)}
+						: errorText(failure.error)}
 				</span>
 			)}
 			<AcceptButton
@@ -212,157 +184,83 @@ function Accept({
 				fileOnly={fileOnly}
 				unavailable={unavailable}
 				state={state}
-				pending={pending}
-				disabled={pending || loading}
-				onAccept={accept}
+				pending={
+					pending?.kind === "accept" && pending.artifactId === artifact.id
+				}
+				disabled={pending !== null || loading}
+				onAccept={submission.accept}
 			/>
 		</>
 	);
 }
 
-interface PendingSingleFinalize {
-	readonly snapshot: ConfirmFinalizeSnapshot;
-	readonly acceptTarget: {
-		readonly artifactId: ArtifactId;
-		readonly expectedAcceptedArtifactId: ArtifactId | null;
-	};
-}
-
 interface SingleFileFinalizeProps {
-	readonly deliveryId: DeliveryId;
 	readonly deliveryTitle: string;
 	readonly artifact: RoomArtifactRecord;
 	readonly state: RoomState;
 	readonly alreadyAccepted: boolean;
-	readonly primary: boolean;
-	readonly onError: (error: ClientError | null) => void;
 	readonly onFinalized: (editionId: EditionId) => void;
 	readonly summary: string;
-	readonly disabled: boolean;
-	readonly onSavingChange: (pending: boolean) => void;
+	readonly loading: boolean;
+	readonly submission: EditionSubmission;
 }
 
 function SingleFileFinalizeButton({
-	deliveryId,
 	deliveryTitle,
 	artifact,
 	state,
 	alreadyAccepted,
-	primary,
 	summary,
-	disabled,
-	onSavingChange,
-	onError,
+	loading,
+	submission,
 	onFinalized,
 }: SingleFileFinalizeProps) {
-	const [pending, setPending] = useState(false);
-	const [confirmJob, setConfirmJob] = useState<PendingSingleFinalize | null>(
-		null,
-	);
-	const currentEditionNumber = latestEdition(state)?.number ?? 0;
-	const latestSeq = latestArtifactSeq(state);
-	const currentAcceptedId =
-		state.acceptedArtifacts.get(artifact.lineageKey)?.artifactId ?? null;
-	useLayoutEffect(() => {
-		if (confirmJob === null) return;
-		const staleEdition =
-			confirmJob.snapshot.expectedEditionNumber !== currentEditionNumber;
-		const staleAccepted =
-			confirmJob.acceptTarget.expectedAcceptedArtifactId !== currentAcceptedId;
-		if (
-			staleEdition ||
-			staleAccepted ||
-			confirmJob.snapshot.expectedLatestArtifactSeq !== latestSeq ||
-			summary !== confirmJob.snapshot.summary ||
-			disabled
-		) {
-			setConfirmJob(null);
-		}
-	}, [
-		confirmJob,
-		currentEditionNumber,
-		currentAcceptedId,
-		latestSeq,
+	const disabled = submission.pending !== null || loading;
+	const { step, start, submit, leave } = useSignOff({
+		state,
 		summary,
-		disabled,
-	]);
-
-	async function runFinalize(job: PendingSingleFinalize) {
-		if (pending || disabled) {
-			return;
-		}
-		onError(null);
-		setPending(true);
-		onSavingChange(true);
-		const finalized = await api.finalizeEdition(deliveryId, {
-			summary: job.snapshot.summary,
-			artifactIds: job.snapshot.artifactIds,
-			expectedEditionNumber: job.snapshot.expectedEditionNumber,
-			expectedLatestArtifactSeq: job.snapshot.expectedLatestArtifactSeq,
-			acceptArtifacts: [job.acceptTarget],
-		});
-		onSavingChange(false);
-		setPending(false);
-		if (!finalized.ok) {
-			onError(finalized.error);
-			return;
-		}
-		onFinalized(finalized.value.edition.id);
-	}
+		allowed: !disabled,
+		submission,
+		onFinalized,
+	});
+	const pending =
+		submission.pending?.kind === "finalize" &&
+		submission.pending.artifactId === artifact.id;
 
 	function startFinalize() {
-		if (pending || disabled) {
-			return;
-		}
-		onError(null);
-		const currentEdition = latestEdition(state);
-		const existingAccepted = state.acceptedArtifacts.get(artifact.lineageKey);
-		const existingArtifact =
-			existingAccepted === undefined
-				? undefined
-				: state.artifacts.get(existingAccepted.artifactId);
-		const replacingAccepted =
-			!alreadyAccepted && existingAccepted !== undefined;
-		const snapshot: ConfirmFinalizeSnapshot = {
-			expectedEditionNumber: currentEdition?.number ?? 0,
-			expectedLatestArtifactSeq: latestArtifactSeq(state),
-			artifactIds: [artifact.id],
-			summary,
-			...(currentEdition === undefined
-				? {}
-				: { previousEditionNumber: currentEdition.number }),
-			...(replacingAccepted
-				? {
-						replaceArtifact: {
-							name: artifact.name,
-							...(existingArtifact === undefined
-								? {}
-								: { previousVersion: existingArtifact.version }),
-							nextVersion: artifact.version,
-						},
-					}
-				: {}),
-		};
-		const job: PendingSingleFinalize = {
-			snapshot,
-			acceptTarget: {
-				artifactId: artifact.id,
-				expectedAcceptedArtifactId: existingAccepted?.artifactId ?? null,
+		const accepted = state.acceptedArtifacts.get(artifact.lineageKey);
+		const replacing = !alreadyAccepted && accepted !== undefined;
+		const previousVersion =
+			accepted && state.artifacts.get(accepted.artifactId)?.version;
+		start(
+			{
+				...signOffSnapshot(state, [artifact.id], summary),
+				acceptArtifacts: [
+					{
+						artifactId: artifact.id,
+						expectedAcceptedArtifactId: accepted?.artifactId ?? null,
+					},
+				],
+				...(replacing
+					? {
+							replaceArtifact: {
+								name: artifact.name,
+								previousVersion,
+								nextVersion: artifact.version,
+							},
+						}
+					: {}),
 			},
-		};
-		if (currentEdition !== undefined || replacingAccepted) {
-			setConfirmJob(job);
-		} else {
-			void runFinalize(job);
-		}
+			replacing,
+		);
 	}
 
 	return (
 		<>
 			<button
 				type="button"
-				className={primary ? "button button-primary" : "button"}
-				disabled={pending || disabled}
+				className={alreadyAccepted ? "button button-primary" : "button"}
+				disabled={disabled}
 				onClick={startFinalize}
 			>
 				{pending ? (
@@ -381,17 +279,13 @@ function SingleFileFinalizeButton({
 								`Approve v${artifact.version} and sign off`,
 							)}
 			</button>
-			{confirmJob !== null && (
+			{step.kind === "confirm" && (
 				<FinalizeEditionDialog
 					deliveryTitle={deliveryTitle}
-					snapshot={confirmJob.snapshot}
-					busy={pending}
-					onClose={() => setConfirmJob(null)}
-					onConfirm={() => {
-						const job = confirmJob;
-						setConfirmJob(null);
-						void runFinalize(job);
-					}}
+					snapshot={step.snapshot}
+					busy={submission.pending !== null}
+					onClose={() => leave("confirm")}
+					onConfirm={(snapshot) => void submit(snapshot)}
 				/>
 			)}
 		</>
@@ -412,8 +306,7 @@ export function ArtifactProof({
 	onOpenColophon,
 	onFinalized,
 	draft,
-	saving,
-	onSavingChange,
+	submission,
 	onReturnToColophon,
 	onClose,
 	modal,
@@ -447,14 +340,7 @@ export function ArtifactProof({
 		latestCount === 1 &&
 		artifact.id === latest.id &&
 		!draft.excluded.has(artifact.lineageKey);
-	const [finalizeError, setFinalizeError] = useState<{
-		readonly artifactId: ArtifactId;
-		readonly error: ClientError;
-	} | null>(null);
-	const visibleFinalizeError =
-		finalizeError?.artifactId === artifact.id
-			? errorText(finalizeError.error)
-			: null;
+	const failure = failureOf(submission.state, artifact.id);
 	const outcome = useRef<HTMLSpanElement>(null);
 	const previous = useRef({ id: artifact.id, final });
 	useLayoutEffect(() => {
@@ -647,39 +533,31 @@ export function ArtifactProof({
 									key={`accept:${artifact.id}`}
 									latest={latest}
 									fileOnly={canSingleFileBridge}
-									onSavingChange={onSavingChange}
-									loading={preview === null || saving}
+									submission={submission}
+									loading={preview === null}
 									unavailable={unavailable}
 									state={state}
-									deliveryId={deliveryId}
 									artifact={artifact}
 								/>
 							)
 						)}
-						{visibleFinalizeError !== null && (
+						{failure?.action.kind === "finalize" && (
 							<span className="form-error" role="alert">
-								{visibleFinalizeError}
+								{errorText(failure.error)}
 							</span>
 						)}
 						{canSingleFileBridge && (
 							<SingleFileFinalizeButton
 								key={`finalize:${artifact.id}`}
-								deliveryId={deliveryId}
 								deliveryTitle={deliveryTitle ?? artifact.name}
 								artifact={artifact}
 								state={state}
 								alreadyAccepted={final}
-								primary={final}
-								onError={(error) =>
-									setFinalizeError(
-										error === null ? null : { artifactId: artifact.id, error },
-									)
-								}
-								disabled={saving || preview === null || unavailable}
+								loading={preview === null || unavailable}
 								summary={defaultEditionSummary(
 									draftSummary(state, draft.summary),
 								)}
-								onSavingChange={onSavingChange}
+								submission={submission}
 								onFinalized={onFinalized}
 							/>
 						)}

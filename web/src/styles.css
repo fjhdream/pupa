@@ -3917,7 +3917,8 @@ textarea.input {
 	background: var(--surface-sunken);
 }
 
-.context-compact:disabled {
+.context-compact:disabled,
+.colophon-toggle:disabled {
 	cursor: default;
 	opacity: 0.6;
 }

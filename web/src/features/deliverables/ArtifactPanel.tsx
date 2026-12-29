@@ -10,7 +10,7 @@ import {
 	artifactLimits,
 } from "@pupa/contract/workspaces.ts";
 import { type ChangeEvent, useId, useRef, useState } from "react";
-import { api, type ClientError, errorText } from "../../api.ts";
+import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
 import { DownloadLink } from "../../DownloadLink.tsx";
 import { locale, t } from "../../i18n.ts";
@@ -37,6 +37,7 @@ import {
 	deliverableKindLabel,
 	externalUrlOf,
 } from "./deliverables.ts";
+import type { EditionSubmission } from "./edition-submission.ts";
 import { RegisterDeliverableDialog } from "./RegisterDeliverableDialog.tsx";
 
 function acceptedTitle(
@@ -384,6 +385,8 @@ export function AcceptButton({
 export function ArtifactPanel({
 	artifacts,
 	syncingEdition,
+	submission,
+	previewId,
 	unavailable,
 	open,
 	setOpen,
@@ -398,6 +401,8 @@ export function ArtifactPanel({
 	memberById: ReadonlyMap<MemberId, Member>;
 	canAccept: boolean;
 	syncingEdition: boolean;
+	submission: EditionSubmission;
+	previewId: ArtifactId | null;
 	artifacts: readonly RoomArtifactRecord[];
 	unavailable: ReadonlySet<ArtifactId>;
 	open: boolean;
@@ -409,7 +414,9 @@ export function ArtifactPanel({
 
 	const [summary, setSummary] = useState("");
 	const [uploading, setUploading] = useState(false);
-	const uploadDisabled = uploading || syncingEdition;
+	const { state: submitted, pending } = submission;
+	const locked = syncingEdition || pending !== null;
+	const uploadDisabled = uploading || locked;
 	const [registerOpen, setRegisterOpen] = useState(false);
 	const returnTo = useRef<ArtifactId | null>(null);
 	function focusAccepted(row: HTMLLIElement | null, id: ArtifactId) {
@@ -421,10 +428,28 @@ export function ArtifactPanel({
 				?.focus({ preventScroll: true });
 		}
 	}
-	const [acceptingId, setAcceptingId] = useState<ArtifactId | null>(null);
-	const [error, setError] = useState<
-		ClientError | "tooLarge" | "changed" | null
+	const [uploadError, setUploadError] = useState<
+		ClientError | "tooLarge" | null
 	>(null);
+	const acceptingId =
+		pending?.kind === "accept" ? pending.artifactId : undefined;
+	// An open file preview shows the failure itself.
+	const acceptError =
+		submitted.kind === "failed" &&
+		submitted.action.kind === "accept" &&
+		submitted.action.artifactId !== previewId
+			? submitted.error
+			: null;
+	const problem =
+		uploadError === "tooLarge"
+			? t("文件超过 100 MB。", "File exceeds 100 MB.")
+			: uploadError !== null
+				? errorText(uploadError)
+				: acceptError === null
+					? null
+					: isApiError(acceptError, "stale_acceptance")
+						? t("版本已变更，请重新核对。", "Version changed. Review it again.")
+						: errorText(acceptError);
 
 	const acceptedCount = artifacts.filter(
 		(item) =>
@@ -451,42 +476,27 @@ export function ArtifactPanel({
 		if (file === undefined || uploadDisabled) return;
 		if (file.size > artifactLimits.maxBytes) {
 			setOpen(true);
-			setError("tooLarge");
+			setUploadError("tooLarge");
 			return;
 		}
 		setUploading(true);
-		setError(null);
+		setUploadError(null);
+		if (acceptError !== null) submission.clear();
 		const result = await api.uploadArtifact(deliveryId, file, summary);
 		setUploading(false);
 		if (!result.ok) {
 			setOpen(true);
-			setError(result.error);
+			setUploadError(result.error);
 			return;
 		}
 		setSummary("");
 	}
 
-	async function accept(
-		artifactId: ArtifactId,
-		expectedAcceptedArtifactId: ArtifactId | null,
-		expectedLatestArtifactId: ArtifactId,
-	) {
-		returnTo.current = artifactId;
-		setAcceptingId(artifactId);
-		setError(null);
-		const result = await api.acceptArtifact(deliveryId, artifactId, {
-			expectedAcceptedArtifactId,
-			expectedLatestArtifactId,
-		});
-		setAcceptingId(null);
-		if (!result.ok) {
-			returnTo.current = null;
-			setError(
-				result.error.kind === "api" && result.error.code === "stale_acceptance"
-					? "changed"
-					: result.error,
-			);
-		}
+	async function acceptFile(...request: Parameters<typeof submission.accept>) {
+		[returnTo.current] = request;
+		setUploadError(null);
+		const result = await submission.accept(...request);
+		if (!result?.ok) returnTo.current = null;
 	}
 
 	return (
@@ -571,16 +581,9 @@ export function ArtifactPanel({
 							onClose={() => setRegisterOpen(false)}
 						/>
 					)}
-					{error !== null && (
+					{problem !== null && (
 						<p className="field-error" role="alert">
-							{error === "changed"
-								? t(
-										"版本已变更，请重新核对。",
-										"Version changed. Review it again.",
-									)
-								: error === "tooLarge"
-									? t("文件超过 100 MB。", "File exceeds 100 MB.")
-									: errorText(error)}
+							{problem}
 						</p>
 					)}
 					{artifacts.length === 0 ? (
@@ -647,8 +650,8 @@ export function ArtifactPanel({
 																(fileFormat !== null && "message" in fileFormat)
 															}
 															pending={accepting}
-															disabled={syncingEdition || acceptingId !== null}
-															onAccept={accept}
+															disabled={locked}
+															onAccept={acceptFile}
 														/>
 													)}
 												</>
