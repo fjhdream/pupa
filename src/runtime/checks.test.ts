@@ -187,3 +187,28 @@ test("stopping a check also stops a child that ignores the first signal", async 
 	await delay(1_500);
 	assert.equal(existsSync(join(rootPath, "survived.txt")), false);
 });
+
+test("a helper outside the command's group cannot hold a stopped check open", async () => {
+	const rootPath = workspace();
+	writeFileSync(
+		join(rootPath, "helper.cjs"),
+		`const helper = require("node:child_process").spawn("sleep", ["30"], {
+			detached: true,
+			stdio: ["ignore", "inherit", "ignore"],
+		});
+		helper.unref();
+		console.log(helper.pid);`,
+	);
+
+	const started = Date.now();
+	const outcome = await runCheckCommand({
+		command: `"${process.execPath}" helper.cjs`,
+		rootPath,
+		timeoutMs: 3_000,
+	});
+
+	assert.ok(Date.now() - started < 20_000, "the check waited for the helper");
+	process.kill(Number(/^\d+$/m.exec(outcome.excerpt)?.[0]));
+	assert.equal(outcome.status, "failed");
+	assert.match(outcome.excerpt, /超过 3 秒/);
+});

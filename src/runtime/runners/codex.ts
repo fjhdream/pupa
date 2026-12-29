@@ -12,16 +12,13 @@ import {
 	assertRunnerAttachments,
 	type RunRequest,
 } from "../runner.ts";
-import { RunnerFailedError } from "../runner-failure.ts";
 import {
 	type CliRunnerOptions,
-	type CommandResult,
 	clipSummary,
 	finishCli,
-	isMissingCommand,
-	launchOutsideWorkspace,
 	runCommand,
 	taskText,
+	withCli,
 } from "./command.ts";
 
 const CodexItem = z.object({
@@ -284,50 +281,37 @@ export const createCodexRunner =
 	}: CliRunnerOptions = {}): AgentRunner =>
 	async (request, emit) => {
 		assertRunnerAttachments("codex", request.model, "Codex", request.images);
+		const { ownerTool, workspace } = request;
 		const transcript = createCodexTranscript();
-		let outcome: CommandResult;
-		try {
-			const launch =
-				run === runCommand
-					? launchOutsideWorkspace(
-							command,
-							request.workspace.rootPath,
-							env ?? process.env,
-							"Codex",
-							pathBase,
-							request.workspace.scratchDir,
-						)
-					: undefined;
-			outcome = await run({
-				command: launch?.command ?? command,
-				args: codexArgs(request),
-				cwd: request.workspace.rootPath,
-				input: taskText(request),
-				signal: request.signal,
-				env:
-					request.ownerTool === undefined
-						? launch?.env
-						: {
-								...(launch?.env ?? env ?? process.env),
-								...ownerToolEnv(request.ownerTool),
-							},
-				blocked: launch?.blocked,
-				childrenDir,
-				onLine: (line) => {
-					for (const step of transcript.push(line)) emit(step);
-				},
-			});
-		} catch (error) {
-			if (isMissingCommand(error)) {
-				throw new RunnerFailedError({
-					reason: "agent",
-					detail: `这台电脑上找不到 Codex（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
-				});
-			}
-			throw error;
-		}
-		if (request.signal.aborted) {
-			throw request.signal.reason ?? new Error("aborted");
-		}
+		const outcome = await withCli(
+			{
+				program: "Codex",
+				command,
+				env,
+				pathBase,
+				injected: run !== runCommand,
+				workspace,
+			},
+			(launch) =>
+				run({
+					...launch,
+					args: codexArgs(request),
+					cwd: workspace.rootPath,
+					input: taskText(request),
+					signal: request.signal,
+					env:
+						ownerTool === undefined
+							? launch.env
+							: {
+									...(launch.env ?? process.env),
+									...ownerToolEnv(ownerTool),
+								},
+					childrenDir,
+					onLine: (line) => {
+						for (const step of transcript.push(line)) emit(step);
+					},
+				}),
+		);
+		request.signal.throwIfAborted();
 		return finishCli("Codex", transcript.finish(), outcome);
 	};

@@ -1,18 +1,18 @@
 import { spawn } from "node:child_process";
-import { setTimeout as sleep } from "node:timers/promises";
 import { outputSink } from "../runtime/checks.ts";
+import {
+	forgetChild,
+	rememberChild,
+} from "../runtime/runners/child-manifest.ts";
+import { drainMs, stopChild } from "../runtime/runners/child-process.ts";
 import {
 	commandProcessor,
 	envWithSafePath,
-	forgetChild,
-	rememberChild,
-	stopChild,
-} from "../runtime/runners/command.ts";
+} from "../runtime/runners/command-lookup.ts";
+import { stopGroup } from "../runtime/runners/process-group.ts";
 import { ownerGitSettings, withGitSettings } from "./owner-git.ts";
 
 const outputLimit = 20_000;
-const stopGraceMs = 2_000;
-const drainMs = 1_000;
 
 // The machine program's own environment, so the owner's logins work, without
 // programs the agent can replace and without what its repository tells git to
@@ -49,20 +49,6 @@ export interface OwnerCommandResult {
 	code: number | null;
 	output: string;
 	overtime: boolean;
-}
-
-async function endGroup(pid: number): Promise<void> {
-	try {
-		process.kill(-pid, "SIGTERM");
-		const deadline = Date.now() + stopGraceMs;
-		while (Date.now() < deadline) {
-			await sleep(50);
-			process.kill(-pid, 0);
-		}
-		process.kill(-pid, "SIGKILL");
-	} catch {
-		// Nothing is left in the group.
-	}
 }
 
 export function runOwnerCommand({
@@ -111,7 +97,7 @@ export function runOwnerCommand({
 			if (windows) {
 				stopChild(child, { cwd, env, blocked });
 			} else if (child.pid !== undefined) {
-				await endGroup(child.pid);
+				await stopGroup(child.pid);
 			}
 		}
 		const limit = setTimeout(() => {
@@ -123,10 +109,13 @@ export function runOwnerCommand({
 			clearTimeout(limit);
 			clearTimeout(drain);
 			signal.removeEventListener("abort", stop);
+		}
+		function forget() {
 			if (child.pid !== undefined) forgetChild(child.pid, childrenDir);
 		}
 		child.once("error", (error) => {
 			release();
+			forget();
 			reject(error);
 		});
 		let ended = false;
@@ -135,7 +124,8 @@ export function runOwnerCommand({
 			ended = true;
 			release();
 			// What the command left running has nobody to stop it later.
-			if (!windows && child.pid !== undefined) await endGroup(child.pid);
+			if (!windows && child.pid !== undefined) await stopGroup(child.pid);
+			forget();
 			child.stdout.destroy();
 			child.stderr.destroy();
 			resolve({ code: overtime ? null : code, output: sink.text(), overtime });

@@ -1411,6 +1411,54 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 	}
 });
 
+// A `claude` whose `--version` runs `version`, and which must not get further.
+async function runWithVersion(version: string, signal?: AbortSignal) {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmp, "pupa-claude-bin-"));
+	writeFileSync(join(outside, "claude"), `#!/bin/sh\n${version}\n`, {
+		mode: 0o755,
+	});
+	try {
+		return await createClaudeCodeRunner(isolation, {
+			childrenDir,
+			env: {
+				...process.env,
+				PATH: `${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspace: ws(root),
+				...(signal === undefined ? {} : { signal }),
+			},
+			() => {},
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+}
+
+test("a claude that cannot start is reported with its own error, not as too old", async () => {
+	await assert.rejects(
+		runWithVersion("echo 'Library not loaded: libz' >&2; exit 134"),
+		{
+			message:
+				"Claude Code 退出了，没有留下回复。（退出码 134）\nLibrary not loaded: libz",
+		},
+	);
+});
+
+test("a run cancelled during the claude version check is not reported as too old", async () => {
+	const reason = new Error("user cancelled");
+	const controller = new AbortController();
+	setTimeout(() => controller.abort(reason), 200);
+	await assert.rejects(
+		runWithVersion("exec sleep 30", controller.signal),
+		reason,
+	);
+});
+
 test("a missing grok command fails the run and names Grok CLI", async () => {
 	await assert.rejects(
 		createCursorRunner({ command: "pupa-missing-grok", childrenDir })(

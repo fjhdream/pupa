@@ -10,6 +10,7 @@ import type {
 	MachineProgramsReport,
 	ProgramProbe,
 } from "../../packages/contract/src/machine-api.ts";
+import { programTitle } from "../../packages/contract/src/programs.ts";
 import { claudeVersionSupported } from "../runtime/runners/claude-version.ts";
 import {
 	envWithSafePath,
@@ -120,13 +121,6 @@ const hints = {
 		broken: string;
 	}
 >;
-
-const programTitle = {
-	"claude-code": "Claude Code",
-	codex: "Codex",
-	cursor: "Grok CLI",
-	antigravity: "Antigravity CLI",
-} as const satisfies Record<RunnerKind, string>;
 
 // The login check, not `--version`. A timeout after version succeeded means
 // this command did not exit. Reconnecting the computer does not finish it.

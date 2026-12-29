@@ -7,12 +7,12 @@ import {
 	chatAssetsSubdir,
 } from "../../packages/contract/src/delivery-plan.ts";
 import { attachmentLimits } from "../../packages/contract/src/images.ts";
+import type { ExecutionWorkspace } from "./workspace.ts";
 import {
-	type ExecutionWorkspace,
 	hashWorkspaceFile,
 	materializeWorkspaceFile,
 	readWorkspaceFileSnapshot,
-} from "./workspace.ts";
+} from "./workspace-files.ts";
 
 const sha256Hex = (bytes: Uint8Array): string =>
 	createHash("sha256").update(bytes).digest("hex");

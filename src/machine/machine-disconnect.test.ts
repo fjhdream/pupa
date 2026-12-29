@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { machinePaths } from "../../packages/contract/src/machine-api.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
 import { paths } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
@@ -12,7 +14,12 @@ import {
 	say,
 	startedRuns,
 } from "../server/testing.ts";
-import { readHeartbeat, setUp, waitingRunner } from "./machine-test-helpers.ts";
+import {
+	readHeartbeat,
+	setUp,
+	waitingRunner,
+	waitUntil,
+} from "./machine-test-helpers.ts";
 
 test("a machine that disconnects during a run fails the run", async (t) => {
 	const { ana, delivery, connect, online, machineAgent } = await setUp(
@@ -343,4 +350,72 @@ test("cancelling a run while the socket is down stops the child on the next clai
 	const cancelled = await ana.client.post(paths.cancelRun(delivery.id, runId));
 	assert.equal(cancelled.status, 202);
 	await eventually(async () => aborted, "the child stopped after cancel");
+});
+
+test("a server that takes the machine but fails every pull is tried less and less often", {
+	timeout: 20_000,
+}, async (t) => {
+	const lines: string[] = [];
+	const { connect } = await setUp(t, (request) =>
+		new URL(request.url).pathname === machinePaths.pull
+			? new Response(null, { status: 500 })
+			: undefined,
+	);
+	let checks = 0;
+	connect(createScriptedRunner(), {
+		log: createLogger((line) => lines.push(line)),
+		probe: async () => {
+			checks += 1;
+			return readyReport();
+		},
+	});
+	function waits() {
+		return lines
+			.filter((line) => line.includes("machine.reconnecting"))
+			.map((line) => /"inMs":(\d+)/.exec(line)?.[1]);
+	}
+	await waitUntil(() => waits().length >= 3, "three reconnects", 15_000);
+
+	assert.deepEqual(waits().slice(0, 3), ["1000", "2000", "4000"]);
+	assert.ok(checks <= 3, `the programs were checked ${checks} times`);
+});
+
+test("a heartbeat that loses its connection is sent again and leaves the pull alone", {
+	timeout: 20_000,
+}, async (t) => {
+	const pullOpen = Promise.withResolvers<void>();
+	const firstPull = Promise.withResolvers<string>();
+	const lines: string[] = [];
+	let lost = 0;
+	const { connect, online } = await setUp(t, async (request, _app, env) => {
+		if (new URL(request.url).pathname === machinePaths.pull) {
+			const { outgoing } = env;
+			outgoing.once("close", () =>
+				firstPull.resolve(outgoing.writableFinished ? "answered" : "broken"),
+			);
+			pullOpen.resolve();
+			return undefined;
+		}
+		if ((await readHeartbeat(request))?.register !== false || lost > 0) {
+			return undefined;
+		}
+		lost += 1;
+		env.incoming.socket?.destroy();
+		return new Response(null, { status: 503 });
+	});
+	connect(createScriptedRunner(), {
+		log: createLogger((line) => lines.push(line)),
+		probe: async () => {
+			await pullOpen.promise;
+			return readyReport();
+		},
+	});
+	await online(true);
+
+	assert.equal(lost, 1);
+	assert.equal(await firstPull.promise, "answered");
+	assert.deepEqual(
+		lines.filter((line) => line.includes("machine.disconnected")),
+		[],
+	);
 });
