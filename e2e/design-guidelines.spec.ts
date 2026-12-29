@@ -16,9 +16,14 @@ const phone = { width: 320, height: 640 };
 
 async function touchTarget(control: Locator) {
 	await expect(control).toBeVisible();
-	const box = await control.boundingBox();
-	expect(box?.width).toBeGreaterThanOrEqual(44);
-	expect(box?.height).toBeGreaterThanOrEqual(44);
+	// The loading page and the room each draw their own header, so the control
+	// can be replaced between finding it and measuring it.
+	await expect
+		.poll(async () => {
+			const box = await control.boundingBox();
+			return Math.min(box?.width ?? 0, box?.height ?? 0);
+		})
+		.toBeGreaterThanOrEqual(44);
 }
 
 async function fits(control: Locator) {

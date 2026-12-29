@@ -769,6 +769,33 @@ test("a confirmed edition stays read-only until its room events arrive", async (
 	await expect(colophonToggle(page)).toBeFocused();
 });
 
+test("the edition waits for the room to load, then opens the signed one", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "先点开后载入");
+	await page.goto(`/d/${delivery.id}`);
+	await colophonToggle(page).click();
+	await page.getByRole("button", { name: "定稿盖章", exact: true }).click();
+	await page
+		.getByRole("dialog", { name: "定稿第 1 版？" })
+		.getByRole("button", { name: "定稿第 1 版" })
+		.click();
+	const stamp = page.locator(".colophon-sheet .proof-stamp");
+	await expect(stamp).toHaveText("定稿");
+
+	const history = Promise.withResolvers<void>();
+	await page.route("**/events?**", async (route) => {
+		await history.promise;
+		await route.continue();
+	});
+	await page.reload();
+	await expect(colophonToggle(page)).toBeDisabled();
+	history.resolve();
+	await colophonToggle(page).click();
+	await expect(stamp).toHaveText("定稿");
+});
+
 test("stale single-file shortcut confirmation rejects without accepting superseded version", async ({
 	page,
 	request,
@@ -1027,4 +1054,49 @@ test("quick sign-off respects an excluded file and a deliberately blank summary"
 	});
 	await expect(sheet.locator(".proof-stamp")).toBeVisible();
 	await expect(sheet.locator(".colophon-summary-text")).not.toBeAttached();
+});
+
+test("a sign-off that fails while its sheet is closed is reported when the sheet opens again", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "关掉再打开");
+	await page.goto(`/d/${id}`);
+	const release = Promise.withResolvers<void>();
+	await page.route(
+		"**/editions",
+		async (route) => {
+			await release.promise;
+			await route.abort();
+		},
+		{ times: 1 },
+	);
+	await colophonToggle(page).click();
+	const sheet = colophonAside(page);
+	const confirm = page
+		.getByRole("dialog", { name: "定稿第 1 版？" })
+		.getByRole("button", { name: "定稿第 1 版" });
+	await sheet.getByRole("button", { name: "定稿盖章" }).click();
+	await confirm.click();
+	const pending = sheet.getByRole("button", { name: "定稿中…" });
+	await expect(pending).toBeDisabled();
+	await sheet.getByRole("button", { name: "关闭印本" }).click();
+	await colophonToggle(page).click();
+	await expect(pending).toBeDisabled();
+
+	await sheet.getByRole("button", { name: "关闭印本" }).click();
+	await expect(sheet).not.toBeAttached();
+	const failed = page.waitForEvent("requestfailed");
+	release.resolve();
+	await failed;
+	await colophonToggle(page).click();
+	await expect(sheet.getByRole("alert")).toBeVisible();
+
+	// Closing the sheet that showed the failure ends it.
+	await sheet.getByRole("button", { name: "关闭印本" }).click();
+	await colophonToggle(page).click();
+	await expect(sheet.getByRole("alert")).toHaveCount(0);
+	await sheet.getByRole("button", { name: "定稿盖章" }).click();
+	await confirm.click();
+	await expect(headerStatus(page)).toHaveText("已定稿 · 第 1 版");
 });

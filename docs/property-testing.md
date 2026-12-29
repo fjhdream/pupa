@@ -31,7 +31,7 @@ All `*.pbt.test.ts` files also run automatically as part of `pnpm test`, `pnpm c
 
 `scripts/mutation.ts` makes one small wrong change at a time in the contract and runs modules, and tells you which changes no test notices. Run it without arguments to see every option.
 
-Run it in a separate worktree. Stryker rewrites the source file on disk while it runs, so an edit you make there is lost. A run of `store.ts` or `durable-runs.ts` takes hours. Use `--sample` for those.
+Run it in a separate worktree. Stryker rewrites the source file on disk while it runs, so an edit you make there is lost. A run of the files in `src/server/modules/runs/` takes hours. Use `--sample` for those.
 
 ```sh
 W="node scripts/with-test-postgres.ts -- scripts/mutation.ts"
@@ -79,10 +79,10 @@ Introducing the 15 suites surfaced 10 real production defects with minimal shrun
 
 1. `packages/contract/src/workspaces.ts` (`cleanArtifactName`): post-filter truncation to 160 codepoints could leave trailing `/`, trailing whitespace, `/.`, or `/..` traversal segments; fixed by re-sanitizing segments after truncation.
 2. `src/runtime/workspace.ts` (`ensureExecutionWorkspace`): returned silently from `ensureSafeDir(rootPath)` on a symlinked root and then created `inbox`/`outbox`/`.pupa-scratch` inside the external symlink target; fixed by aborting when `rootPath` is not a real directory.
-3. `src/runtime/runners/command.ts` (`within`): checked `!from.startsWith("..")` instead of `from !== ".." && !from.startsWith(".." + sep)`, letting workspace/scratch subdirectories like `..bin` bypass blocked-root checks.
-4. `src/runtime/runners/command.ts` (`pathOutside`, `nodeResolvesInside`, `shimReachesBlocked`): fell back to the unresolved path on `ENOENT` for dangling symlinks pointing into workspace/scratch; fixed by following dangling symlink targets via `lstatSync`/`readlinkSync`.
+3. `src/runtime/runners/command-lookup.ts` (`within`): checked `!from.startsWith("..")` instead of `from !== ".." && !from.startsWith(".." + sep)`, letting workspace/scratch subdirectories like `..bin` bypass blocked-root checks.
+4. `src/runtime/runners/command-lookup.ts` (`pathOutside`, `nodeResolvesInside`, `shimReachesBlocked`): fell back to the unresolved path on `ENOENT` for dangling symlinks pointing into workspace/scratch; fixed by following dangling symlink targets via `lstatSync`/`readlinkSync`.
 5. `src/runtime/runners/confine.ts` (`fileToolVerdict`): lexical `join`/`relative` collapsed `symlink/..` before OS resolution and missed intermediate directory symlinks under `bypassPermissions`; fixed with a left-to-right POSIX segment walker recording traversed symlinks.
-6. `packages/contract/src/room.ts` (`reduceRoom`): `run.started` and `run.finished` lacked the `run.status.kind === "finished"` terminal guard already present on `run.waiting`/`run.recovering`/`run.resumed`.
+6. `packages/contract/src/room-runs.ts` (`reduceRoom`): `run.started` and `run.finished` lacked the `run.status.kind === "finished"` terminal guard already present on `run.waiting`/`run.recovering`/`run.resumed`.
 7. `packages/contract/src/mentions.ts` (`blankCode`, inline code): single regex lacked `(?<!\`)` matching, prematurely closing on longer inner backtick runs (e.g. `` `a `` @a` ``).
 8. `packages/contract/src/mentions.ts` (`blankCode`, fenced code): did not follow CommonMark §4.5 line-anchored `~~~` and backtick closing-fence rules, disagreeing with `react-markdown`.
 9. `src/server/modules/runs/durable-runs.ts` & `src/server/modules/runs/store.ts` (`cancelRun` / `tombstoneDurableRunCancel`): draining the outbox before recording cancel could settle an offline unmaterialized run as `failed` instead of `cancelled` and mutate `cancel_requested = true` on already-finished rows.

@@ -1,5 +1,5 @@
 // One page's room feed, read the way Chrome's EventSource and
-// web/src/features/rooms/room-feed.ts read it. A dropped stream reconnects after the
+// web/src/features/rooms/feed-stream.ts read it. A dropped stream reconnects after the
 // browser's reconnection time and sends Last-Event-ID. A refused stream
 // (an HTTP error) closes, and the page opens a new one after 0.5 s, 1 s,
 // 2 s … 8 s with ?after=<last seq>.
@@ -143,7 +143,7 @@ export const createFeed = (target: FeedTarget, timing: FeedTiming): Feed => {
 	};
 
 	// browser: the EventSource reconnects by itself. page: it closed, and
-	// room-feed.ts opens a new one.
+	// feed-stream.ts opens a new one.
 	const connect = (by: "first" | "browser" | "page") => {
 		if (stopped) return;
 		if (by !== "browser") sourceAfter = cursor;

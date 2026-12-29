@@ -21,6 +21,8 @@ export const e2e = {
 	checkProposeTrigger: "#提验收",
 	checkTitle: "每小时一行，error_rate 保留三位小数",
 	checkCommand: "node scripts/accept.mjs build/hourly.json",
+	checkPairTrigger: "#再加一条",
+	checkPairTitle: "附上每小时的样本数",
 	checkReplyText: "先把验收写下来，再动手。",
 	checkRunTrigger: "#跑验收",
 	checkBuildTrigger: "#做一版",

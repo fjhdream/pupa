@@ -222,3 +222,30 @@ test("重新发起本组 queues only the remaining request, preserving the agent
 	await expect(groups.filter({ hasText: "第 3 次" })).toHaveCount(0);
 	await returned.stop();
 });
+
+test("the owner can reconnect even when the first look at their machines fails", async ({
+	request,
+	people,
+	machines,
+}) => {
+	test.setTimeout(90_000);
+	const delivery = await createDelivery(request, "机器列表晚到");
+	const ben = await people.join(delivery, "Ben Okafor");
+	const { machine } = await codexOnBensLaptop(ben.page, machines);
+	await machine.stop();
+	let failures = 0;
+	await ben.page.route(
+		"**/api/machines",
+		async (route) => {
+			failures += 1;
+			await route.abort();
+		},
+		{ times: 1 },
+	);
+	await send(ben.page, "@ben-codex 这次等不到");
+	const card = timeline(ben.page).getByRole("region", { name: "无法恢复" });
+	await expect(card).toBeVisible({ timeout: 25_000 });
+	await expect(card.getByRole("button", { name: "重连机器" })).toBeEnabled();
+	await expect(card).not.toContainText("只有这台电脑的主人能重试连接");
+	expect(failures).toBe(1);
+});
