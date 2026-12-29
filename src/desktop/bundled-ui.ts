@@ -21,17 +21,17 @@ const pagePath = /^\/(?:index\.html|(?:o|d|invite|join)\/[^/]+\/?)?$/;
 // Only the installed shell knows how its update is delivered. The browser
 // build can keep its normal reload instructions without shipping this copy.
 const updateHint =
-	"在 Pupa 菜单中「检查更新…」，下载后选择「重启以更新」。若无此项，请手动安装最新版。";
+	"在 Pupa 菜单选「检查更新…」，再选「重启以更新」。若无此项，请手动安装。";
 
 const updateHintEn =
-	"Choose “Check for updates…” in the Pupa menu. After the download, choose “Restart to update”. If unavailable, install the latest version manually.";
+	"In the Pupa menu, choose “Check for updates…”, then “Restart to update”. If missing, install it manually.";
 
 const documentResponse = (index: string) => {
 	const nonce = randomBytes(18).toString("base64");
 	const html = index
 		.replace(
 			"<head>",
-			`<head><meta name="pupa-desktop" content="bundled" data-title="需要更新 Pupa 桌面版" data-hint="${updateHint}" data-title-en="Update Pupa for Mac" data-hint-en="${updateHintEn}">`,
+			`<head><meta name="pupa-desktop" content="bundled" data-title="请更新 Pupa" data-hint="${updateHint}" data-title-en="Update Pupa" data-hint-en="${updateHintEn}">`,
 		)
 		.replaceAll("<script", `<script nonce="${nonce}"`);
 	return new Response(html, {

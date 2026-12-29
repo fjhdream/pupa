@@ -409,7 +409,7 @@ export const Workspace = ({
 			case "loading":
 				return (
 					<Notice
-						title={t("正在载入交付…", "Loading deliveries…")}
+						title={t("载入中…", "Loading…")}
 						onOpenNav={openNav}
 						loading
 					/>
@@ -417,7 +417,7 @@ export const Workspace = ({
 			case "failed":
 				return (
 					<Notice
-						title={t("载入交付失败", "Couldn’t load deliveries")}
+						title={t("交付载入失败", "Couldn’t load deliveries")}
 						onOpenNav={openNav}
 					>
 						<p>{errorText(view.error)}</p>
@@ -439,7 +439,7 @@ export const Workspace = ({
 			case "welcome":
 				return (
 					<Notice
-						title={t("还没有交付", "No deliveries yet")}
+						title={t("暂无交付", "No deliveries")}
 						onOpenNav={openNav}
 						mark
 					>
@@ -449,7 +449,7 @@ export const Workspace = ({
 			case "pick":
 				return (
 					<Notice
-						title={t("选择一个交付", "Choose a delivery")}
+						title={t("选择交付", "Choose a delivery")}
 						onOpenNav={openNav}
 					>
 						{newButton}
@@ -458,34 +458,31 @@ export const Workspace = ({
 			case "missing":
 				return (
 					<Notice
-						title={t("找不到这个交付", "Delivery not found")}
+						title={t("找不到交付", "Delivery not found")}
 						onOpenNav={openNav}
 					>
 						<p>
 							{t(
-								"请核对链接，或请交付所有者邀请你。",
+								"请核对链接，或联系所有者。",
 								"Check the link or ask the owner.",
 							)}
 						</p>
 						<button type="button" className="button" onClick={() => go("/")}>
-							{t("回到首页", "Back to home")}
+							{t("回首页", "Home")}
 						</button>
 					</Notice>
 				);
 			case "missing-org":
 				return (
-					<Notice
-						title={t("找不到这个团队", "Team not found")}
-						onOpenNav={openNav}
-					>
+					<Notice title={t("找不到团队", "Team not found")} onOpenNav={openNav}>
 						<p>
 							{t(
-								"请核对链接，或请团队所有者或管理员邀请你。",
+								"请核对链接，或联系团队管理员。",
 								"Check the link or ask a team admin.",
 							)}
 						</p>
 						<button type="button" className="button" onClick={() => go("/")}>
-							{t("回到首页", "Back to home")}
+							{t("回首页", "Home")}
 						</button>
 					</Notice>
 				);

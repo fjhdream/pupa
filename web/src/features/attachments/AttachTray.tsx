@@ -44,8 +44,7 @@ function UploadFailure({ name, error }: { name: string; error: ClientError }) {
 		>
 			{t("上传失败", "Upload failed")}
 			{detail}
-			{!canRetry(error) &&
-				t("，请移除后更换文件", ". Remove it and choose another file.")}
+			{!canRetry(error) && t("，请换个文件", ". Choose another file.")}
 		</span>
 	);
 }
@@ -151,8 +150,8 @@ export const AttachTray = ({
 								{item.status === "interrupted" ? (
 									<span role="alert">
 										{t(
-											"上传未完成，请移除后重新添加",
-											"Upload interrupted. Remove and reattach.",
+											"上传中断，请移除后重传",
+											"Upload interrupted. Remove and retry.",
 										)}
 									</span>
 								) : item.status === "uploading" ? (

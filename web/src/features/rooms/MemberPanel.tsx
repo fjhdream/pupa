@@ -106,13 +106,9 @@ function syncResult({
 	completed,
 }: Extract<WorkspaceFeedback, { tone: "ok" }>) {
 	if (direction === "pull") {
-		return completed
-			? t("已拉取", "Pulled")
-			: t("已请求拉取，等待同步", "Pull queued");
+		return completed ? t("已拉取", "Pulled") : t("拉取排队中", "Pull queued");
 	}
-	return completed
-		? t("已推送", "Pushed")
-		: t("已请求推送，等待同步", "Push queued");
+	return completed ? t("已推送", "Pushed") : t("推送排队中", "Push queued");
 }
 
 function HumanRow({ person, isMe }: { person: HumanMember; isMe: boolean }) {
@@ -424,8 +420,8 @@ function AgentRow({
 							<span role="alert">
 								{!localError &&
 									t(
-										"同步失败，请检查工作区后重试。",
-										"Sync failed. Check your workspace and try again. ",
+										"同步失败，请检查工作区。",
+										"Sync failed. Check your workspace. ",
 									)}
 								{status.message}
 							</span>
@@ -452,12 +448,12 @@ function AgentRow({
 					>
 						{workspace.backing.kind === "host-mount"
 							? t(
-									"拉取更新 inbox，推送会发布 outbox 中的文件。挂载目录本身不参与同步。",
-									"Pull refreshes inbox. Push publishes outbox files. The mounted folder itself is not synced.",
+									"拉取更新 inbox，推送发布 outbox，挂载目录不同步。",
+									"Pull refreshes inbox. Push publishes outbox. The mounted folder isn’t synced.",
 								)
 							: t(
-									"拉取会用远程工作桌和交付文件更新本地内容，可能覆盖未推送的修改。推送会同步工作区并发布 outbox 文件。",
-									"Pull updates the workspace and inbox from the remote desk and may overwrite local edits. Push syncs the workspace and publishes outbox files.",
+									"拉取可能覆盖未推送的修改，推送会同步工作区并发布 outbox。",
+									"Pull may overwrite unpushed edits. Push syncs the workspace and publishes outbox.",
 								)}
 					</p>
 					<div className="agent-workspace-controls">
@@ -494,16 +490,16 @@ function AgentRow({
 						>
 							{workspace.syncMode === "auto"
 								? t("改为手动", "Switch to manual")
-								: t("恢复自动", "Resume auto sync")}
+								: t("恢复自动", "Resume auto")}
 						</button>
 					</div>
 					{busy && (
 						<p className="workspace-feedback" data-tone="info" role="status">
 							{savingMode
-								? t("正在保存同步方式…", "Saving sync mode…")
+								? t("保存中…", "Saving…")
 								: syncing === "pull"
-									? t("正在拉取…", "Pulling…")
-									: t("正在推送…", "Pushing…")}
+									? t("拉取中…", "Pulling…")
+									: t("推送中…", "Pushing…")}
 						</p>
 					)}
 					{feedback?.tone === "ok" && (
@@ -534,7 +530,7 @@ function MemberRoster({
 			{state.members.some((member) => member.kind === "agent") && (
 				<p className="member-legend" aria-hidden="true">
 					<AgentIcon />
-					{t("表示 Agent，其余为真人", "This icon marks agents.")}
+					{t("表示 Agent", "marks agents")}
 				</p>
 			)}
 			<ul className="member-list" aria-label={t("成员", "Members")}>
@@ -661,8 +657,8 @@ export function MemberPanel({
 				aria-label={
 					syncAlert
 						? t(
-								`成员（${state.members.length}，工作区同步异常）`,
-								`Members (${state.members.length}, workspace sync error)`,
+								`成员（${state.members.length}，同步异常）`,
+								`Members (${state.members.length}, sync error)`,
 							)
 						: t(
 								`成员（${state.members.length}）`,

@@ -54,7 +54,7 @@ export const inviteLink = async (
 export const signUpOnInvitePage = async (page: Page, name: string) => {
 	await page.getByLabel("名字", { exact: true }).fill(name);
 	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
-	await page.getByRole("button", { name: "创建账号并加入" }).click();
+	await page.getByRole("button", { name: "注册并加入" }).click();
 };
 
 type Person = { page: Page; email: string; name: string };

@@ -93,10 +93,10 @@ const verifyOutdatedPage = async (webDir: string, baseLabel: string) => {
 				error?: { code?: string };
 			};
 			assert.equal(payload.error?.code, "client_outdated");
-			const notice = page.getByRole("region", { name: "Pupa 已经更新" });
+			const notice = page.getByRole("region", { name: "Pupa 已更新" });
 			await notice.waitFor({ state: "visible", timeout: 10_000 });
 			await notice
-				.getByRole("button", { name: "刷新页面" })
+				.getByRole("button", { name: "刷新" })
 				.waitFor({ state: "visible", timeout: 10_000 });
 			process.stdout.write(
 				`${baseLabel} received 426 client_outdated and rendered the refresh prompt.\n`,

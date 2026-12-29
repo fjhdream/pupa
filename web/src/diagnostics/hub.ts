@@ -268,7 +268,7 @@ export const deriveRenderCrashFault = (
 	faultClass: "system",
 	code: "react_error_boundary",
 	...(componentStack ? { componentStack } : {}),
-	uiMessageShown: t("页面出现异常", "Something went wrong"),
+	uiMessageShown: t("页面出错", "Something went wrong"),
 	surfaceMessage:
 		error instanceof Error ? `${error.name}: ${error.message}` : String(error),
 	primarySlice: "ui_render",

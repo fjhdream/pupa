@@ -45,8 +45,8 @@ try {
 		<main role="alert">
 			<p>
 				{t(
-					"无法载入界面文字。请检查连接并刷新。",
-					"Couldn’t load the interface. Check your connection and reload.",
+					"载入失败，请检查连接并刷新。",
+					"Couldn’t load. Check your connection and reload.",
 				)}
 			</p>
 			<button
@@ -54,7 +54,7 @@ try {
 				type="button"
 				onClick={() => location.reload()}
 			>
-				{t("刷新页面", "Reload")}
+				{t("刷新", "Reload")}
 			</button>
 		</main>,
 	);

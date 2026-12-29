@@ -11,8 +11,7 @@ const png = Buffer.from(
 );
 const mp3 = Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x00");
 
-const audioRefusal =
-	"「Antigravity Claude」不支持音频，这条没有发出去。请去掉音频，或改用一个支持音频的 Agent。";
+const audioRefusal = "「Antigravity Claude」不支持音频，请移除或换个 Agent。";
 
 test("Antigravity cannot be added until agy models lists a row", async ({
 	page,
@@ -31,7 +30,7 @@ test("Antigravity cannot be added until agy models lists a row", async ({
 		.inputValue();
 	const command =
 		(await dialog
-			.getByRole("figure", { name: "启动命令" })
+			.getByRole("figure", { name: "在目标电脑的终端运行" })
 			.locator("pre")
 			.textContent()) ?? "";
 	expect(process.env.PUPA_E2E_AGY_READY).toBeUndefined();
@@ -43,10 +42,10 @@ test("Antigravity cannot be added until agy models lists a row", async ({
 			.getByRole("listitem")
 			.filter({ hasText: name });
 	await expect(program("Codex")).toContainText("可用");
-	await expect(program("Grok CLI")).toContainText("还不能用");
-	await expect(program("Antigravity CLI")).toContainText("还不能用");
+	await expect(program("Grok CLI")).toContainText("未就绪");
+	await expect(program("Antigravity CLI")).toContainText("未就绪");
 	await expect(program("Antigravity CLI")).toContainText(
-		"Antigravity CLI 还没登录。请在这台电脑上运行 agy 完成登录，然后再重新连接。",
+		"Antigravity CLI 未登录。请在那台电脑运行 agy 后重连。",
 	);
 	await dialog.getByRole("button", { name: "完成" }).click();
 
@@ -59,7 +58,7 @@ test("Antigravity cannot be added until agy models lists a row", async ({
 		.getByRole("radio", { name: "Antigravity CLI", exact: true })
 		.check();
 	await expect(add.getByRole("button", { name: "添加 Agent" })).toBeDisabled();
-	await expect(add).toContainText("还不能用");
+	await expect(add).toContainText("未就绪");
 	await add.getByRole("radio", { name: "Grok CLI", exact: true }).check();
 	await add.getByText("高级设置").click();
 	await expect(add.getByRole("button", { name: /思考强度/ })).toHaveCount(0);
@@ -85,7 +84,7 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, sends
 		.inputValue();
 	const command =
 		(await machinesDialog
-			.getByRole("figure", { name: "启动命令" })
+			.getByRole("figure", { name: "在目标电脑的终端运行" })
 			.locator("pre")
 			.textContent()) ?? "";
 	process.env.PUPA_E2E_AGY_READY = "1";
@@ -109,7 +108,7 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, sends
 			.getByRole("list", { name: "连接状态" })
 			.getByRole("listitem")
 			.filter({ hasText: "Grok CLI" }),
-	).toContainText("还不能用");
+	).toContainText("未就绪");
 	await machinesDialog.getByRole("button", { name: "完成" }).click();
 
 	await page
@@ -148,7 +147,7 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, sends
 	await dialog
 		.getByLabel("模型")
 		.selectOption({ label: "Orchestrator (Carbon)" });
-	await expect(dialog).toContainText("这个模型没有high。");
+	await expect(dialog).toContainText("此模型不支持high。");
 	await expect(dialog.getByRole("button", { name: /思考强度/ })).toHaveCount(0);
 	await dialog
 		.getByLabel("模型")
@@ -163,22 +162,20 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, sends
 	await permissions
 		.getByRole("checkbox", { name: /--dangerously-skip-permissions/ })
 		.check();
-	await expect(dialog.getByText("这是高风险选项。")).toBeVisible();
+	await expect(dialog.getByText("高风险。")).toBeVisible();
 	await expect(dialog).toContainText(
-		"会自动批准每一次工具调用，包括写文件和执行命令。",
+		"自动批准所有工具调用，包括写文件和执行命令。",
 	);
 	await expect(dialog.getByText("高风险").first()).toBeVisible();
 	const submit = dialog.getByRole("button", { name: "添加 Agent" });
 	await expect(submit).toBeDisabled();
+	await dialog.getByRole("checkbox", { name: /接受此风险/ }).check();
 	await dialog
-		.getByRole("checkbox", { name: /我了解放宽或关闭这些限制/ })
-		.check();
-	await dialog
-		.getByRole("radio", { name: machineName, description: /可以正常使用/ })
+		.getByRole("radio", { name: machineName, description: /可用/ })
 		.check();
 	await dialog
 		.getByRole("checkbox", {
-			name: `我同意交付里的所有人让它在「${machineName}」上运行命令`,
+			name: `同意现有及后续成员在「${machineName}」上运行命令`,
 		})
 		.check();
 	const sent = page.waitForRequest(
@@ -240,11 +237,11 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, sends
 		.getByLabel("模型")
 		.selectOption({ label: "Claude Sonnet 5.5" });
 	await secondDialog
-		.getByRole("radio", { name: machineName, description: /可以正常使用/ })
+		.getByRole("radio", { name: machineName, description: /可用/ })
 		.check();
 	await secondDialog
 		.getByRole("checkbox", {
-			name: `我同意交付里的所有人让它在「${machineName}」上运行命令`,
+			name: `同意现有及后续成员在「${machineName}」上运行命令`,
 		})
 		.check();
 	await secondDialog.getByRole("button", { name: "添加 Agent" }).click();

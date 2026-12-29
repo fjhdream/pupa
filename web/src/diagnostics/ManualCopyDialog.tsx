@@ -17,21 +17,18 @@ export const ManualCopyDialog = ({
 	}, []);
 	return (
 		<Dialog
-			title={t("手动复制诊断信息", "Copy diagnostics manually")}
+			title={t("手动复制诊断", "Copy diagnostics manually")}
 			onClose={onClose}
 		>
 			<p className="dialog-lead" data-copy="recovery">
-				{t(
-					"自动复制失败，请按 ⌘C 或 Ctrl+C 复制已选报告。",
-					"Automatic copying failed. Press ⌘C or Ctrl+C to copy the selected report.",
-				)}
+				{t("复制失败，请按 ⌘C 或 Ctrl+C。", "Copy failed. Press ⌘C or Ctrl+C.")}
 			</p>
 			<textarea
 				ref={ref}
 				className="diag-manual-area"
 				readOnly
 				value={text}
-				aria-label={t("脱敏诊断报告", "Redacted diagnostic report")}
+				aria-label={t("脱敏诊断报告", "Redacted diagnostics")}
 				onFocus={(e) => e.currentTarget.select()}
 			/>
 			<div className="dialog-actions">

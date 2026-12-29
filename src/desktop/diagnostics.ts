@@ -661,7 +661,7 @@ export const createDesktopDiagnostics = (
 					type: "error",
 					message: title,
 					detail,
-					buttons: [t("复制诊断信息", "Copy diagnostics"), t("关闭", "Close")],
+					buttons: [t("复制诊断", "Copy diagnostics"), t("关闭", "Close")],
 					defaultId: 0,
 					cancelId: 1,
 				});
@@ -689,18 +689,15 @@ export const createDesktopDiagnostics = (
 		const suffix =
 			copied && crashFilePath !== undefined
 				? t(
-						"\n\n脱敏诊断报告已写入剪贴板与 logs/last-boot-crash.txt。",
-						"\n\nThe redacted diagnostic report was copied to the clipboard and saved to logs/last-boot-crash.txt.",
+						"\n\n脱敏诊断已复制，并存至 logs/last-boot-crash.txt。",
+						"\n\nRedacted diagnostics copied and saved to logs/last-boot-crash.txt.",
 					)
 				: copied
-					? t(
-							"\n\n脱敏诊断报告已写入剪贴板。",
-							"\n\nThe redacted diagnostic report was copied to the clipboard.",
-						)
+					? t("\n\n脱敏诊断已复制。", "\n\nRedacted diagnostics copied.")
 					: crashFilePath !== undefined
 						? t(
-								"\n\n脱敏诊断报告已写入 logs/last-boot-crash.txt。",
-								"\n\nThe redacted diagnostic report was saved to logs/last-boot-crash.txt.",
+								"\n\n脱敏诊断已存至 logs/last-boot-crash.txt。",
+								"\n\nRedacted diagnostics saved to logs/last-boot-crash.txt.",
 							)
 						: "";
 		try {

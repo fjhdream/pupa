@@ -35,11 +35,8 @@ export function createDesktopLanguage(
 			writeFileSync(file, choice);
 		} catch {
 			dialog.showErrorBox(
-				t("无法保存语言偏好", "Could not save the language preference"),
-				t(
-					"退出 Pupa 后需重新选择语言。请检查应用数据目录的写入权限。",
-					"This choice only lasts until you quit Pupa. Check write access to the app data folder.",
-				),
+				t("语言偏好未保存", "Language not saved"),
+				t("请检查应用数据目录权限。", "Check access to the app data folder."),
 			);
 		}
 	}

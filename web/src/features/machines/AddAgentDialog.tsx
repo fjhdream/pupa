@@ -64,12 +64,12 @@ const addErrorText = (error: ClientError, host: AgentPlacement["kind"]) => {
 	if (!isApiError(error, "forbidden")) return errorText(error);
 	return host === "sandbox"
 		? t(
-				"你没有在云端沙箱运行 Agent 的权限，请选择自己的机器。",
-				"You can’t use a cloud sandbox. Choose your own machine.",
+				"无权使用云端沙箱，请选自己的机器。",
+				"No cloud sandbox access. Choose your own machine.",
 			)
 		: t(
-				"你没有在服务器上运行 Agent 的权限，请选择自己的机器。",
-				"You can’t use the server. Choose your own machine.",
+				"无权使用服务器，请选自己的机器。",
+				"No server access. Choose your own machine.",
 			);
 };
 
@@ -203,15 +203,15 @@ export const AddAgentDialog = ({
 	const handleProblem =
 		handleTaken && failure?.handle === handle
 			? t(
-					`@${handle} 已经被这个交付的成员占用了，换一个提及名。`,
-					`@${handle} is taken in this delivery. Choose another handle.`,
+					`@${handle} 已被占用，请换一个。`,
+					`@${handle} is taken. Choose another.`,
 				)
 			: !handle.trim()
 				? t("请填写提及名。", "Enter a handle.")
 				: handleMalformed
 					? t(
-							"提及名以小写字母或数字开头，只能包含小写字母、数字、- 和 _，最多 32 个字符。",
-							"Start with a lowercase letter or digit. Use up to 32 lowercase letters, digits, hyphens or underscores.",
+							"以小写字母或数字开头，可含 - 和 _，最多 32 位。",
+							"Up to 32 lowercase letters, digits, - or _, starting with a letter or digit.",
 						)
 					: null;
 
@@ -300,57 +300,48 @@ export const AddAgentDialog = ({
 	const disabledReason = () => {
 		if (host === null && picked !== null) {
 			return t(
-				"所选运行位置不可用，请重新选择。",
+				"运行位置不可用，请重选。",
 				"Run location unavailable. Choose another.",
 			);
 		}
 		if (host === null) {
 			return machines.kind === "loading"
-				? t("正在载入运行位置…", "Loading run locations…")
-				: t("暂无可用的运行位置。", "No run locations available.");
+				? t("载入中…", "Loading…")
+				: t("暂无运行位置。", "No run locations.");
 		}
 		if (machine && stale) {
-			return t(
-				"请等待机器状态更新。",
-				"Wait for the machine status to update.",
-			);
+			return t("等待机器状态…", "Waiting for machine status…");
 		}
 		if (!backing) {
 			return t(
-				`挂载目录「${selectedMount}」不可用，请在高级设置中重选工作区。`,
-				`Mount “${selectedMount}” is unavailable. Choose a workspace in Advanced settings.`,
+				`挂载「${selectedMount}」不可用，请重选工作区。`,
+				`Mount “${selectedMount}” is unavailable. Choose another workspace.`,
 			);
 		}
 		if (programHint !== null) {
 			return admission?.kind === "checking"
-				? t("请等待程序检查完成。", "Wait for the program check.")
-				: t("请检查所选机器上的程序。", "Check the program on this machine.");
+				? t("正在检查程序…", "Checking the program…")
+				: t("程序未就绪。", "Program not ready.");
 		}
 		if (permissions.runner !== runner) {
-			return t("正在更新运行权限…", "Updating permissions…");
+			return t("更新权限中…", "Updating permissions…");
 		}
 		if (permissions.permissions === null) {
-			return t("请检查运行权限设置。", "Check the run permissions.");
+			return t("请检查运行权限。", "Check run permissions.");
 		}
 		if (needsConfirmation) {
 			return t(
-				"请在「高级设置」中确认运行权限风险。",
+				"请在高级设置中确认风险。",
 				"Confirm risks in Advanced settings.",
 			);
 		}
 		if (placement === null) {
-			return t(
-				"请先同意在所选机器上运行命令。",
-				"Allow commands on this machine.",
-			);
+			return t("请先同意运行命令。", "Allow commands first.");
 		}
 		return null;
 	};
-	const deskTitle = t("Pupa 远程工作桌", "Pupa remote desk");
-	const deskDetail = t(
-		"独立工作区，与交付文件同步",
-		"Isolated, synced with delivery files",
-	);
+	const deskTitle = t("远程工作桌", "Remote desk");
+	const deskDetail = t("与交付同步", "Synced with the delivery");
 	const reason = disabledReason();
 	const blockedBy = !name.trim()
 		? `${id}-name`
@@ -531,10 +522,7 @@ export const AddAgentDialog = ({
 								}}
 								icon={<ServerIcon />}
 								title={t("云端沙箱", "Cloud sandbox")}
-								detail={t(
-									"按需唤醒，空闲时休眠",
-									"Wakes on demand, sleeps when idle",
-								)}
+								detail={t("闲时休眠", "Sleeps when idle")}
 							/>
 						)}
 						{myMachines.map((machine) => (
@@ -570,7 +558,7 @@ export const AddAgentDialog = ({
 								className="link-button"
 								onClick={onOpenMachines}
 							>
-								{t("管理我的机器", "Manage my machines")}
+								{t("管理机器", "Manage machines")}
 							</button>
 						)}
 					</fieldset>
@@ -596,7 +584,7 @@ export const AddAgentDialog = ({
 							) : (
 								permissions.permissions === null && (
 									<Tag
-										label={t("请检查权限", "Check permissions")}
+										label={t("检查权限", "Check permissions")}
 										tone="unavailable"
 									/>
 								)
@@ -665,7 +653,7 @@ export const AddAgentDialog = ({
 													title={mount.label}
 													detail={
 														<span>
-															{t("本机挂载目录 · ", "Local mount · ")}
+															{t("挂载 · ", "Mount · ")}
 															<code>{mount.name}</code>
 														</span>
 													}
@@ -675,12 +663,12 @@ export const AddAgentDialog = ({
 												<p className="field-hint">
 													{locale() === "zh-CN" ? (
 														<>
-															授权本机目录时，启动命令末尾加{" "}
+															授权目录：启动命令末尾加{" "}
 															<code>-s -- --mount 名称=目录</code>。
 														</>
 													) : (
 														<>
-															To share a folder, end the command with{" "}
+															To share a folder, append{" "}
 															<code>-s -- --mount name=path</code>.
 														</>
 													)}
@@ -698,17 +686,14 @@ export const AddAgentDialog = ({
 											checked={syncMode === "auto"}
 											onChoose={() => setSyncMode("auto")}
 											title={t("自动同步", "Auto sync")}
-											detail={t("每轮运行时同步", "Sync on every run")}
+											detail={t("每轮运行时", "On every run")}
 										/>
 										<Choice
 											name={`${id}-sync-mode`}
 											checked={syncMode === "manual"}
 											onChoose={() => setSyncMode("manual")}
 											title={t("手动同步", "Manual sync")}
-											detail={t(
-												"由成员或 Agent 触发",
-												"Started by a member or agent",
-											)}
+											detail={t("按需触发", "On demand")}
 										/>
 									</div>
 								</fieldset>
@@ -719,7 +704,7 @@ export const AddAgentDialog = ({
 						<div className="settings-risk">
 							<span>
 								{t(
-									`${risk}，对当前及后续成员生效`,
+									`${risk}，对现有及后续成员生效`,
 									`${risk} for all current and future members`,
 								)}
 							</span>
@@ -744,10 +729,7 @@ export const AddAgentDialog = ({
 					)}
 					{host?.kind === "sandbox" && (
 						<p className="field-hint">
-							{t(
-								"@ 它会消耗服务器的模型额度。",
-								"@mentions use the server’s quota.",
-							)}
+							{t("@ 它会消耗服务器额度。", "@mentions use the server’s quota.")}
 						</p>
 					)}
 					{machine && machineName && backing && (
@@ -785,7 +767,7 @@ export const AddAgentDialog = ({
 				)}
 				{pending && (
 					<p className="sr-only" role="status">
-						{t("正在添加 Agent…", "Adding agent…")}
+						{t("添加中…", "Adding…")}
 					</p>
 				)}
 				<div className="dialog-actions">
@@ -803,7 +785,7 @@ export const AddAgentDialog = ({
 						disabled={pending || blockedBy !== undefined}
 						aria-describedby={pending ? undefined : blockedBy}
 					>
-						{pending ? t("正在添加…", "Adding…") : t("添加 Agent", "Add agent")}
+						{pending ? t("添加中…", "Adding…") : t("添加 Agent", "Add agent")}
 					</button>
 				</div>
 			</form>

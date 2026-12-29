@@ -266,7 +266,7 @@ test("the narrow roster keeps identities and sync controls readable", async ({
 	await trigger.press("Enter");
 	const roster = page.getByRole("dialog", { name: "成员", exact: true });
 	await fits(roster);
-	await expect(roster.getByText("表示 Agent，其余为真人")).toBeVisible();
+	await expect(roster.getByText("表示 Agent")).toBeVisible();
 	await expect(roster.getByRole("heading")).toHaveCount(0);
 	await expect(roster.getByRole("list")).toHaveCount(1);
 	const rows = roster.getByRole("list", { name: "成员" }).getByRole("listitem");
@@ -339,7 +339,7 @@ test("cycling a long mention list keeps the selected identity and send control i
 	);
 	await expect(selected).toBeInViewport({ ratio: 1 });
 	await input.press("Escape");
-	const summary = page.locator("summary").filter({ hasText: "本次设置" });
+	const summary = page.locator("summary").filter({ hasText: "本次 ·" });
 	await expect(summary).toContainText("6 位 Agent");
 	await summary.click();
 	const send = page.getByRole("button", { name: "发送", exact: true });
@@ -455,7 +455,7 @@ test("an old or unavailable proof cannot silently become final", async ({
 	const delivery = await createDelivery(request, "审阅与定稿");
 	await page.setViewportSize(phone);
 	await page.goto(`/d/${delivery.id}`);
-	const files = page.getByRole("region", { name: "房间产物" });
+	const files = page.getByRole("region", { name: "交付文件" });
 	const showFiles = files.getByRole("button", { name: /交付文件/ });
 	await touchTarget(showFiles);
 	await showFiles.click();
@@ -487,7 +487,7 @@ test("an old or unavailable proof cannot silently become final", async ({
 	await touchTarget(proof.getByLabel("选择文件版本"));
 	await touchTarget(proof.getByRole("button", { name: "查看最新版 v2" }));
 	await touchTarget(proof.getByRole("button", { name: "关闭预览" }));
-	const retry = proof.getByRole("button", { name: "重新加载" });
+	const retry = proof.getByRole("button", { name: "重试" });
 	await touchTarget(retry);
 	await touchTarget(proof.getByRole("link", { name: /下载/ }));
 	const accept = proof.getByRole("button", {
@@ -496,8 +496,8 @@ test("an old or unavailable proof cannot silently become final", async ({
 	});
 	await accept.click();
 	const confirm = page.getByRole("dialog", { name: "将 v1 设为终稿？" });
-	await expect(confirm).toContainText("预览不可用");
-	await expect(confirm).toContainText("已有新版 v2");
+	await expect(confirm).toContainText("无法预览");
+	await expect(confirm).toContainText("新版 v2 仍将待确认");
 	await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
 	await page.keyboard.press("Escape");
 	await expect(accept).toBeFocused();
@@ -505,7 +505,7 @@ test("an old or unavailable proof cannot silently become final", async ({
 	await expect(proof).toContainText("第 1 版");
 	await proof.getByRole("button", { name: "查看最新版 v2" }).click();
 	await expect(proof).toContainText("第 2 版");
-	await proof.getByRole("button", { name: "仅设 v2 为文件终稿" }).click();
+	await proof.getByRole("button", { name: "仅采纳 v2" }).click();
 	await expect(proof.getByText(/已采纳 v2/)).toBeFocused();
 	await page.keyboard.press("Escape");
 	await expect(first).toBeFocused();
@@ -518,7 +518,7 @@ test("split review aligns with the discussion and defers to an active edit", asy
 }) => {
 	const delivery = await createDelivery(request, "标题对齐");
 	await page.goto(`/d/${delivery.id}`);
-	const files = page.getByRole("region", { name: "房间产物" });
+	const files = page.getByRole("region", { name: "交付文件" });
 	await files.getByRole("button", { name: /交付文件/ }).click();
 	await files.locator('input[type="file"]').setInputFiles({
 		name: "a.md",
@@ -538,7 +538,7 @@ test("split review aligns with the discussion and defers to an active edit", asy
 		.locator("svg")
 		.click();
 	const proof = page.getByRole("complementary", { name: /文件预览/ });
-	const accept = proof.getByRole("button", { name: "仅设 v1 为文件终稿" });
+	const accept = proof.getByRole("button", { name: "仅采纳 v1" });
 	await expect(accept).toBeEnabled();
 	await expect(
 		accept.locator('svg[aria-hidden="true"] use[href$="#approve-stamp"]'),
@@ -570,7 +570,7 @@ test("the file list remembers a failed preview until recovery and retains focus 
 }) => {
 	const delivery = await createDelivery(request, "列表核对");
 	await page.goto(`/d/${delivery.id}`);
-	const files = page.getByRole("region", { name: "房间产物" });
+	const files = page.getByRole("region", { name: "交付文件" });
 	await files.getByRole("button", { name: /交付文件/ }).click();
 	await files.locator('input[type="file"]').setInputFiles({
 		name: "a.md",
@@ -586,11 +586,11 @@ test("the file list remembers a failed preview until recovery and retains focus 
 	);
 	const proof = page.getByRole("complementary", { name: /文件预览/ });
 	await file.click();
-	await expect(proof.getByRole("button", { name: "重新加载" })).toBeVisible();
+	await expect(proof.getByRole("button", { name: "重试" })).toBeVisible();
 	await proof.getByRole("button", { name: "关闭预览" }).click();
 	await files.getByRole("button", { name: "将 v1 设为终稿" }).click();
 	const confirm = page.getByRole("dialog", { name: "将 v1 设为终稿？" });
-	await expect(confirm).toContainText("预览不可用");
+	await expect(confirm).toContainText("无法预览");
 	await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
 	await page.keyboard.press("Escape");
 	await expect(page.locator(".room-status")).toHaveText("待确认");
@@ -608,5 +608,5 @@ test("the file list remembers a failed preview until recovery and retains focus 
 	});
 	await files.getByRole("button", { name: "将 v1 设为终稿" }).click();
 	await expect(confirm).toContainText("超长.txt");
-	await expect(confirm).toContainText("预览不可用");
+	await expect(confirm).toContainText("无法预览");
 });

@@ -219,7 +219,7 @@ test.describe("team menu when sign-up is closed", () => {
 		await page.goto(orgInvitePagePath(token));
 		await page.getByLabel("名字", { exact: true }).fill("Mate");
 		await page.getByLabel("密码", { exact: true }).fill(e2e.password);
-		await page.getByRole("button", { name: "创建账号并加入" }).click();
+		await page.getByRole("button", { name: "注册并加入" }).click();
 		await expect(page).toHaveURL(orgPagePath(currentTeamId()));
 		memberState = await context.storageState();
 		await context.close();

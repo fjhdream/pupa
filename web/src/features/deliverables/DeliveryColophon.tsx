@@ -237,7 +237,7 @@ export function DeliveryColophon({
 					<div className="proof-page">
 						<p role="status" className="proof-notice">
 							{t(
-								"已定稿，正在同步印本，可先关闭。",
+								"已定稿，同步中，可先关闭。",
 								"Signed off · Safe to close during sync",
 							)}
 						</p>
@@ -388,9 +388,7 @@ export function DeliveryColophon({
 	);
 	const totalViews = editions.length + (showDraftOption ? 1 : 0);
 	const currentVersionShort = viewingDraft
-		? editions.length === 0
-			? t("草稿", "Draft")
-			: t("当前草稿", "Current draft")
+		? t("草稿", "Draft")
 		: t(`第 ${selectedEdition.number} 版`, `Edition ${selectedEdition.number}`);
 	const panelLabel = viewingDraft
 		? draftLabel
@@ -429,8 +427,8 @@ export function DeliveryColophon({
 							{showDraftOption && (
 								<option value="">
 									{t(
-										`当前草稿（第 ${nextEditionNumber} 版）`,
-										`Current draft (Edition ${nextEditionNumber})`,
+										`草稿（第 ${nextEditionNumber} 版）`,
+										`Draft (Edition ${nextEditionNumber})`,
 									)}
 								</option>
 							)}
@@ -516,7 +514,7 @@ export function DeliveryColophon({
 										maxLength={400}
 										value={effectiveSummary}
 										disabled={busyAction !== null || saving}
-										placeholder={t("一句交付摘要（可选）", "Optional summary")}
+										placeholder={t("可选", "Optional")}
 										aria-label={summaryLabel}
 										onChange={(event) => {
 											const summary = event.target.value;
@@ -548,10 +546,7 @@ export function DeliveryColophon({
 						</div>
 						{viewingDraft && changed && (
 							<span role="status">
-								{t(
-									"清单已更新，请核对新版和排除项。",
-									"Review changes and exclusions.",
-								)}
+								{t("清单有变，请核对。", "Review changes and exclusions.")}
 							</span>
 						)}
 						{displayedArtifacts.length === 0 ? (
@@ -655,11 +650,14 @@ export function DeliveryColophon({
 				{error !== null && (
 					<span className="form-error" role="alert">
 						{error === "changed"
-							? t("内容已变更，请重新核对印本。", "Review the updated edition.")
+							? t(
+									"内容已变更，请重新核对。",
+									"Edition changed. Review it again.",
+								)
 							: error === "limit"
 								? t(
-										"单版最多纳入 64 项交付物，请取消部分勾选。",
-										"An edition can include up to 64 deliverables. Deselect some items.",
+										"每版最多 64 项，请减少勾选。",
+										"Up to 64 per edition. Deselect some.",
 									)
 								: errorText(error)}
 					</span>
@@ -672,7 +670,7 @@ export function DeliveryColophon({
 								className="link-button proof-current"
 								onClick={() => selectView(undefined)}
 							>
-								{t("查看当前草稿", "View current draft")}
+								{t("查看草稿", "View draft")}
 							</button>
 						)}
 						{!hasLiveDraft &&
@@ -703,7 +701,7 @@ export function DeliveryColophon({
 									}}
 								>
 									<PencilIcon />
-									{t("发起修订", "Start a revision")}
+									{t("发起修订", "Start revision")}
 								</button>
 							)}
 					</>
@@ -738,7 +736,7 @@ export function DeliveryColophon({
 					</>
 				) : (
 					<span role="status">
-						{t("仅房间成员可定稿", "Only members can sign off")}
+						{t("仅成员可定稿", "Only members can sign off")}
 					</span>
 				)}
 			</div>

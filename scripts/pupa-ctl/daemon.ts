@@ -1025,9 +1025,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 						.selectOption(models.get(model) ?? model);
 				}
 				const places = dialog.getByRole("group", { name: "运行位置" });
-				await places
-					.getByText("正在载入你的机器…")
-					.waitFor({ state: "hidden" });
+				await places.getByText("载入中…").waitFor({ state: "hidden" });
 				const on = textFlag(io.flags, "on");
 				if (on !== undefined) {
 					const place = places.getByRole("radio", {
@@ -1135,12 +1133,12 @@ export const runDaemon = async (options: DaemonOptions) => {
 					"The page shows no 邀请成员 button. Open a room where you may invite: its owner invites, but once it has an agent on the server only a team owner or admin does.",
 				);
 			}
-			const dialog = page.getByRole("dialog", { name: "邀请成员" });
+			const dialog = page.getByRole("dialog", { name: "邀请加入" });
 			const made = { link: "" };
 			await act(io, async () => {
 				await opener.click();
 				await dialog.getByLabel("邮箱").fill(io.args[0] ?? "");
-				await dialog.getByRole("button", { name: "生成邀请链接" }).click();
+				await dialog.getByRole("button", { name: "生成链接" }).click();
 				made.link = await dialog
 					.getByRole("textbox", { name: "邀请链接" })
 					.inputValue({ timeout: 5000 })
@@ -1169,7 +1167,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 			await act(io, async () => {
 				await page.goto(link);
 				await page.locator("h1").first().waitFor();
-				const signUp = page.getByRole("button", { name: "创建账号并加入" });
+				const signUp = page.getByRole("button", { name: "注册并加入" });
 				const signIn = page.getByRole("button", { name: "登录并加入" });
 				const join = page.getByRole("button", { name: "加入交付" });
 				if ((await signUp.count()) > 0) {

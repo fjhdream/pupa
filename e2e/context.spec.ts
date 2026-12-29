@@ -137,7 +137,7 @@ test("a room keeps the agreement on one compact row until it is opened", async (
 	await expect(card.getByRole("heading", { name: "我们要做" })).toHaveCount(0);
 	const rowBox = await boxOf(row);
 	const artifactBox = await boxOf(
-		page.getByRole("region", { name: "房间产物" }),
+		page.getByRole("region", { name: "交付文件" }),
 	);
 	const briefBox = await boxOf(page.getByRole("region", { name: "交付说明" }));
 	expect(rowBox.height).toBeLessThan(52);
@@ -596,9 +596,9 @@ test("a stale edit keeps the draft until the latest revision is reviewed or expl
 		},
 	});
 	expect(focusUpdate.status()).toBe(204);
-	await expect(card.getByRole("alert")).toContainText("约定刚被更新了");
+	await expect(card.getByRole("alert")).toContainText("约定已更新");
 	const compare = card.getByRole("button", { name: "对照最新内容" });
-	const save = card.getByRole("button", { name: "保存我的修改" });
+	const save = card.getByRole("button", { name: "保存修改" });
 	await expect(
 		card.getByRole("button", { name: "保存", exact: true }),
 	).toHaveCount(0);
@@ -642,13 +642,13 @@ test("a stale edit keeps the draft until the latest revision is reviewed or expl
 		},
 	});
 	expect(appended.status()).toBe(204);
-	await expect(card.getByRole("alert")).toContainText("约定刚被更新了");
+	await expect(card.getByRole("alert")).toContainText("约定已更新");
 	await compare.click();
 	await expect(card.locator(".context-latest")).toContainText("临时新增的限制");
 	await expect(
 		card.getByRole("textbox", { name: "不能做，第 2 条" }),
 	).toHaveValue("改掉第二条");
-	await card.getByRole("button", { name: "放弃我的修改" }).click();
+	await card.getByRole("button", { name: "放弃修改" }).click();
 	await expect(card.getByText("临时新增的限制。")).toBeVisible();
 	await expect(card.getByText("改掉第二条")).toHaveCount(0);
 	await expect(card.getByText("文案必须是中文。")).toBeVisible();
@@ -712,7 +712,7 @@ test("a save held after the client check loses to a remote update", async ({
 	await saving;
 
 	expect(status).toBe(409);
-	await expect(card.getByRole("alert")).toContainText("约定刚被更新了");
+	await expect(card.getByRole("alert")).toContainText("约定已更新");
 	await card.getByRole("button", { name: "对照最新内容" }).click();
 	await expect(card.locator(".context-latest")).toContainText("临时新增的限制");
 	await expect(
@@ -722,7 +722,7 @@ test("a save held after the client check loses to a remote update", async ({
 	await card
 		.getByRole("textbox", { name: "不能做，第 4 条" })
 		.fill("临时新增的限制");
-	await card.getByRole("button", { name: "保存我的修改" }).click();
+	await card.getByRole("button", { name: "保存修改" }).click();
 	await expect(card.getByText("临时新增的限制。")).toBeVisible();
 	await expect(card.getByText("文案必须是中文。")).toHaveCount(0);
 	await expect(card.getByText("改掉第二条。")).toBeVisible();
@@ -777,7 +777,7 @@ for (const revert of [false, true]) {
 		await card.getByRole("button", { name: "保存" }).click();
 		await expect(spokenFocus(card)).toHaveText("先核对初稿");
 		await expect(card.getByRole("alert")).toHaveCount(0);
-		await expect(card.getByRole("status")).toHaveText("正在保存…");
+		await expect(card.getByRole("status")).toHaveText("保存中…");
 		if (revert) {
 			const response = await request.post(paths.context(id), {
 				data: {
@@ -790,7 +790,7 @@ for (const revert of [false, true]) {
 		}
 		gate.resolve();
 		if (revert) {
-			await expect(card.getByRole("alert")).toContainText("约定刚被更新了");
+			await expect(card.getByRole("alert")).toContainText("约定已更新");
 			await expect(card.getByRole("textbox")).toHaveValue("先核对初稿");
 			await expect(
 				card.getByRole("button", { name: "对照最新内容" }),

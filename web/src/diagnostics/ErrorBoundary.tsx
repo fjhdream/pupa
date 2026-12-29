@@ -30,26 +30,21 @@ export class RootErrorBoundary extends Component<
 				<section
 					className="auth-card diag-error-fallback"
 					role="alert"
-					aria-label={t("页面出现异常", "Something went wrong")}
+					aria-label={t("页面出错", "Something went wrong")}
 				>
 					<div className="brand auth-brand">
 						<BrandMark />
 					</div>
 					<h1 className="auth-title">
-						{t("页面出现异常", "Something went wrong")}
+						{t("页面出错", "Something went wrong")}
 					</h1>
 					<div className="auth-lead">
-						<p>
-							{t(
-								"刷新可重试，诊断信息已脱敏。",
-								"Refresh to try again. Sensitive details have been removed from the diagnostic report.",
-							)}
-						</p>
+						<p>{t("诊断已脱敏。", "Diagnostics are redacted.")}</p>
 					</div>
 					<div className="diag-auth-actions">
 						<CopyDiagnosticsAction
 							fault={fault}
-							label={t("复制诊断信息", "Copy diagnostics")}
+							label={t("复制诊断", "Copy diagnostics")}
 							className="button-block button-large"
 						/>
 						<button
@@ -57,7 +52,7 @@ export class RootErrorBoundary extends Component<
 							className="button button-primary button-block button-large"
 							onClick={() => window.location.reload()}
 						>
-							{t("刷新页面", "Refresh page")}
+							{t("刷新", "Refresh")}
 						</button>
 					</div>
 					<LanguagePicker />

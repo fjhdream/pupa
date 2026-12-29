@@ -23,16 +23,14 @@ test("the first visitor creates a team and lands in the app", async ({
 	await page.getByLabel("邮箱").fill(e2e.ana.email);
 	await page.getByLabel("名字", { exact: true }).fill(e2e.ana.displayName);
 	await page.getByLabel("密码", { exact: true }).fill("short");
-	await page.getByRole("button", { name: "创建团队并进入" }).click();
-	await expect(signup.getByRole("alert")).toHaveText(
-		"密码要有 8 到 200 个字符。",
-	);
+	await page.getByRole("button", { name: "创建并进入" }).click();
+	await expect(signup.getByRole("alert")).toHaveText("密码须为 8–200 个字符。");
 	await shot(page, "auth-01-first-run");
 
 	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
-	await page.getByRole("button", { name: "创建团队并进入" }).click();
+	await page.getByRole("button", { name: "创建并进入" }).click();
 
-	await expect(page.getByRole("heading", { name: "还没有交付" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "暂无交付" })).toBeVisible();
 	const account = page.getByRole("region", { name: "当前账号" });
 	await expect(account).toContainText(e2e.ana.displayName);
 	await expect(account.getByText(e2e.ana.email)).not.toBeVisible();
@@ -53,12 +51,12 @@ test("the first visitor creates a team and lands in the app", async ({
 	const create = main.getByRole("button", { name: "新建交付" });
 	await expect(create).toBeVisible();
 	await shot(page, "auth-02-welcome");
-	const story = page.getByRole("button", { name: "七张半煎饼的故事" });
+	const story = page.getByRole("button", { name: "七张半煎饼" });
 	await expect(story.locator("svg use")).toBeVisible();
 	await story.click();
-	await expect(
-		page.getByRole("dialog", { name: "七张半煎饼的故事" }),
-	).toContainText("前面的草稿");
+	await expect(page.getByRole("dialog", { name: "七张半煎饼" })).toContainText(
+		"先前的提问、草稿与修改",
+	);
 	await page.keyboard.press("Escape");
 	await expect(story).toBeFocused();
 	await page.setViewportSize({ width: 320, height: 640 });

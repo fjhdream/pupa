@@ -17,8 +17,8 @@ export const InviteDialog = ({
 	return (
 		<Dialog
 			title={t(
-				`邀请成员加入交付「${delivery.title}」`,
-				`Invite members to “${delivery.title}”`,
+				`邀请加入「${delivery.title}」`,
+				`Invite to “${delivery.title}”`,
 			)}
 			busy={pending}
 			onClose={onClose}

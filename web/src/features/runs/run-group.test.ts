@@ -395,7 +395,7 @@ test("summarizes a mixed group by who is still going and who failed", () => {
 			}),
 		),
 	]);
-	assert.equal(summary, "3 个 Agent · 1 个还在进行 · 1 失败");
+	assert.equal(summary, "3 个 Agent · 1 进行中 · 1 失败");
 	assert.deepEqual(
 		groupAppearance([bare({ kind: "running", startedAt: at(1) }), succeeded()])
 			.icon,
@@ -423,7 +423,7 @@ test("summarizes a finished group with completions, stops, and failed steps", ()
 	);
 	assert.equal(
 		groupSummary([bare({ kind: "queued" }), bare({ kind: "queued" })]),
-		"2 个 Agent · 2 个排队中",
+		"2 个 Agent · 2 排队中",
 	);
 	assert.deepEqual(groupAppearance([bare(finished({ kind: "cancelled" }))]), {
 		state: "cancelled",
@@ -480,13 +480,13 @@ test("a running row keeps the latest steps and a finished row hides them until e
 	assert.deepEqual(stepsToShow(steps, "succeeded", true), steps);
 	assert.deepEqual(stepsToShow(steps, "failed", false), []);
 	assert.deepEqual(stepsToShow(steps, "queued", false), []);
-	assert.equal(moreStepsLabel(false, 4), "显示全部 4 步");
-	assert.equal(moreStepsLabel(true, 4), "只看最新几步");
+	assert.equal(moreStepsLabel(false, 4), "全部 4 步");
+	assert.equal(moreStepsLabel(true, 4), "收起");
 });
 
-test("the stop control reads 正在停止… once stopping has started", () => {
+test("the stop control reads 停止中… once stopping has started", () => {
 	assert.equal(stopLabel(false), "停止");
-	assert.equal(stopLabel(true), "正在停止…");
+	assert.equal(stopLabel(true), "停止中…");
 });
 
 test("a run names the agent whose stored steps it read", () => {
@@ -539,7 +539,7 @@ test("a run names the agent whose stored steps it read", () => {
 	assert.ok(reading);
 	assert.deepEqual(watchCopy(reading), {
 		label: "在看 @alice",
-		title: "读取 @alice 进行中的步骤，不打断它",
+		title: "读取实时步骤，不打断它",
 	});
 
 	const done = reduceRoom(running, {
@@ -557,7 +557,7 @@ test("a run names the agent whose stored steps it read", () => {
 	assert.ok(ended);
 	assert.equal(ended.reading, false);
 	assert.deepEqual(watchCopy(ended), {
-		label: "@alice 的这次运行已经结束，读到的是结束前记下的步骤。",
+		label: "@alice 已结束，显示已记录步骤。",
 		title: null,
 	});
 	const aliceAsker = running.runs.get(aliceRun);
@@ -660,10 +660,10 @@ test("one retry updates that agent's result without hiding its original failure"
 	assert.equal(groupAppearance([failed, again]).state, "succeeded");
 	const overlap = [queued, { ...again, id: newId.run() }];
 	assert.equal(groupAppearance(overlap).state, "queued");
-	assert.equal(groupSummary(overlap), "1 个 Agent · 共 2 次运行 · 1 个排队中");
+	assert.equal(groupSummary(overlap), "1 个 Agent · 2 次运行 · 1 排队中");
 	assert.equal(
 		groupSummary([failed, queued, { ...queued, agentId: newId.member() }]),
-		"2 个 Agent · 共 3 次运行 · 2 个排队中",
+		"2 个 Agent · 3 次运行 · 2 排队中",
 	);
 	const entries = feedEntries(
 		[
@@ -796,7 +796,7 @@ test("waiting for a connection is distinct from queued work", () => {
 			bare({ kind: "waiting", startedAt: null, since: at(2), deadline: at(9) }),
 			bare({ kind: "queued" }),
 		]),
-		"2 个 Agent · 1 个等待连接 · 1 个排队中",
+		"2 个 Agent · 1 等待连接 · 1 排队中",
 	);
 });
 

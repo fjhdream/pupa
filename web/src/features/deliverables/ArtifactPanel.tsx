@@ -46,7 +46,7 @@ function acceptedTitle(
 	const who = memberById.get(accepted.acceptedBy)?.displayName;
 	return who === undefined
 		? t("已采纳为终稿", "Approved as final")
-		: t(`${who} 已采纳为终稿`, `${who} approved this version as final`);
+		: t(`${who} 已采纳为终稿`, `Approved by ${who}`);
 }
 
 interface ArtifactProps {
@@ -239,10 +239,7 @@ export function CurrentFinal({
 			className="link-button proof-current"
 			onClick={() => onPreview(artifact)}
 		>
-			{t(
-				`查看当前终稿 v${artifact.version}`,
-				`View final version v${artifact.version}`,
-			)}
+			{t(`查看终稿 v${artifact.version}`, `View final v${artifact.version}`)}
 			{latest && t("（最新）", " (latest)")}
 		</button>
 	);
@@ -284,7 +281,7 @@ export function AcceptButton({
 	if (accepted && !current) {
 		return (
 			<span role="status">
-				{t("无法核对当前终稿", "Cannot verify the final version")}
+				{t("无法核对终稿", "Can’t verify the final version")}
 			</span>
 		);
 	}
@@ -305,22 +302,22 @@ export function AcceptButton({
 					? t("采纳中…", "Approving…")
 					: fileOnly
 						? t(
-								`仅设 v${artifact.version} 为文件终稿`,
-								`Approve file v${artifact.version} only`,
+								`仅采纳 v${artifact.version}`,
+								`Approve v${artifact.version} only`,
 							)
 						: confirm
 							? t(
 									`将 v${artifact.version} 设为终稿`,
-									`Set v${artifact.version} as final file version`,
+									`Set v${artifact.version} as final`,
 								)
-							: t("采纳为终稿", "Set as final file version")}
+							: t("采纳为终稿", "Set as final")}
 			</button>
 			{confirmation?.latestId === latest.id &&
 				confirmation.accepted === accepted && (
 					<Dialog
 						title={t(
 							`将 v${artifact.version} 设为终稿？`,
-							`Set v${artifact.version} as final file version?`,
+							`Set v${artifact.version} as final?`,
 						)}
 						onClose={() => setConfirmation(null)}
 					>
@@ -344,21 +341,20 @@ export function AcceptButton({
 							{older && (
 								<p data-copy="recovery">
 									{t(
-										`已有新版 v${latest.version}，采纳旧版后新版仍待确认。`,
-										`The newer v${latest.version} will remain in review if you approve this older version.`,
+										`新版 v${latest.version} 仍将待确认。`,
+										`Newer v${latest.version} stays in review.`,
 									)}
 								</p>
 							)}
 							{unavailable && (
 								<p data-copy="recovery">
 									{t(
-										"预览不可用，请确认已下载并核对原文件。",
-										"No preview. Download and check the original before approving.",
+										"无法预览，请先下载核对。",
+										"No preview. Download and check first.",
 									)}
 								</p>
 							)}
-							{current &&
-								t("原版本仍可回看。", "The prior version stays available.")}
+							{current && t("旧版仍可回看。", "Past versions stay available.")}
 						</div>
 						<form method="dialog" className="dialog-actions">
 							<button type="submit" className="button">
@@ -436,16 +432,13 @@ export function ArtifactPanel({
 	).length;
 	const previewText =
 		artifacts.length === 0
-			? t("还没有产物", "No deliverables yet")
+			? t("暂无交付物", "No deliverables yet")
 			: acceptedCount > 0
 				? t(
-						`${artifacts.length} 份产物 · ${acceptedCount} 份已采纳`,
-						`${artifacts.length} ${artifacts.length === 1 ? "deliverable" : "deliverables"} · ${acceptedCount} approved`,
+						`${artifacts.length} 份 · ${acceptedCount} 份已采纳`,
+						`${artifacts.length} total · ${acceptedCount} approved`,
 					)
-				: t(
-						`${artifacts.length} 份产物`,
-						`${artifacts.length} ${artifacts.length === 1 ? "deliverable" : "deliverables"}`,
-					);
+				: t(`${artifacts.length} 份`, `${artifacts.length} total`);
 
 	function triggerUpload() {
 		if (uploadDisabled) return;
@@ -499,14 +492,14 @@ export function ArtifactPanel({
 	return (
 		<section
 			className="artifact-card"
-			aria-label={t("房间产物", "Deliverables")}
+			aria-label={t("交付文件", "Deliverables")}
 			data-expanded={open ? "true" : "false"}
 		>
 			<input
 				ref={fileInputRef}
 				type="file"
 				hidden
-				aria-label={t("选择要上传的房间产物文件", "Choose a file to upload")}
+				aria-label={t("选择上传文件", "Choose a file to upload")}
 				disabled={uploadDisabled}
 				onChange={(event) => void onFileSelected(event)}
 			/>
@@ -515,7 +508,7 @@ export function ArtifactPanel({
 					type="button"
 					className="artifact-compact-toggle"
 					aria-label={t(
-						`房间产物 · 交付文件 · ${previewText}`,
+						`交付文件 · ${previewText}`,
 						`Files · Deliverables · ${previewText}`,
 					)}
 					title={previewText}
@@ -545,8 +538,8 @@ export function ArtifactPanel({
 							value={summary}
 							maxLength={400}
 							disabled={uploadDisabled}
-							placeholder={t("上传说明（可选）", "Optional note")}
-							aria-label={t("产物上传说明", "Upload note")}
+							placeholder={t("说明（可选）", "Optional note")}
+							aria-label={t("上传说明", "Upload note")}
 							onChange={(event) => setSummary(event.target.value)}
 						/>
 						<button
@@ -582,25 +575,22 @@ export function ArtifactPanel({
 						<p className="field-error" role="alert">
 							{error === "changed"
 								? t(
-										"文件版本或终稿已变更，请核对最新版本后重新确认。",
-										"The latest or final file version changed. Check it before approving again.",
+										"版本已变更，请重新核对。",
+										"Version changed. Review it again.",
 									)
 								: error === "tooLarge"
-									? t(
-											"文件超过 100 MB 上限，无法上传。",
-											"The file exceeds the 100 MB upload limit.",
-										)
+									? t("文件超过 100 MB。", "File exceeds 100 MB.")
 									: errorText(error)}
 						</p>
 					)}
 					{artifacts.length === 0 ? (
 						<p className="artifact-empty">
-							{t("还没有交付文件", "No deliverables yet")}
+							{t("暂无交付文件", "No deliverables yet")}
 						</p>
 					) : (
 						<ul
 							className="artifact-list"
-							aria-label={t("最新产物列表", "Latest deliverables")}
+							aria-label={t("最新交付文件", "Latest deliverables")}
 						>
 							{artifacts.map((artifact) => {
 								const accepted = state.acceptedArtifacts.get(

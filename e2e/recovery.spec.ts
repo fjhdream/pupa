@@ -31,7 +31,7 @@ const codexOnBensLaptop = async (
 		.inputValue();
 	const command =
 		(await dialog
-			.getByRole("figure", { name: "启动命令" })
+			.getByRole("figure", { name: "在目标电脑的终端运行" })
 			.locator("pre")
 			.textContent()) ?? "";
 	const machine = await machines.start(command, token);
@@ -48,7 +48,7 @@ const codexOnBensLaptop = async (
 	await addAgent.getByLabel("名称").fill("Ben 的 Codex");
 	await addAgent
 		.getByRole("checkbox", {
-			name: "我同意交付里的所有人让它在「Ben 的笔记本」上运行命令",
+			name: "同意现有及后续成员在「Ben 的笔记本」上运行命令",
 		})
 		.check();
 	await addAgent.getByRole("button", { name: "添加 Agent" }).click();
@@ -88,7 +88,7 @@ test("a machine that returns during the grace period resumes without a failure c
 	await expect(runGroup(ben.page)).toHaveAttribute("data-state", "succeeded", {
 		timeout: 25_000,
 	});
-	await expect(timeline(ben.page)).not.toContainText("没能恢复");
+	await expect(timeline(ben.page)).not.toContainText("未恢复");
 	await expect(composer(ben.page)).toBeVisible();
 	await returned.stop();
 });
@@ -107,14 +107,14 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	await send(ben.page, "@ben-codex 这次等不到");
 	await expectWaiting(ben.page);
 	await expect(
-		runGroup(ben.page).getByRole("button", { name: /个等待连接/ }),
+		runGroup(ben.page).getByRole("button", { name: /等待连接/ }),
 	).toBeVisible();
 	const card = timeline(ben.page).getByRole("region", { name: "无法恢复" });
 	await expect(card).toBeVisible({ timeout: 15_000 });
-	await expect(card).toContainText("1 条任务没能恢复");
-	await expect(card).toContainText("重新发起可能重复上次的修改。");
+	await expect(card).toContainText("1 条任务未恢复");
+	await expect(card).toContainText("可能重复之前的修改。");
 	await expect(card).not.toContainText("两分钟");
-	await expect(card).toContainText("还没连上");
+	await expect(card).toContainText("未连接");
 	await expect(card.locator("summary")).toHaveText("@ben-codex 这次等不到");
 	const reconnect = card.getByRole("button", { name: "重连机器" });
 	await expect(reconnect).toBeEnabled();
@@ -126,11 +126,9 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	const confirmed = ben.page.waitForResponse("**/api/machines/*/reconnect");
 	await reconnect.click();
 	await expect(
-		card.getByRole("button", { name: "正在请求重连…" }),
+		card.getByRole("button", { name: "请求重连中…" }),
 	).toBeDisabled();
-	await expect(
-		card.getByRole("button", { name: "正在请求重连…" }),
-	).toBeFocused();
+	await expect(card.getByRole("button", { name: "请求重连中…" })).toBeFocused();
 	reconnectGate.resolve();
 	await expect(card.getByRole("status")).toHaveText("已请求重连");
 	expect((await confirmed).ok()).toBeTruthy();
@@ -148,7 +146,7 @@ test("a machine that stays away shows a failure card and retry actions", async (
 		card.getByRole("button", { name: "重新发起本组（1 条）" }),
 	).toBeDisabled();
 	await expect(
-		ben.page.getByRole("button", { name: "重新连接这台电脑" }),
+		ben.page.getByRole("button", { name: "重连此电脑" }),
 	).toHaveCount(0);
 });
 
@@ -184,7 +182,7 @@ test("重新发起本组 queues only the remaining request, preserving the agent
 	const groups = runGroup(ben.page);
 	await expect(groups).toHaveCount(2);
 	await expandRunGroup(groups.nth(0));
-	const one = groups.nth(0).getByRole("button", { name: "重新发起这条任务" });
+	const one = groups.nth(0).getByRole("button", { name: "重新发起" });
 	await expect(one).toBeEnabled({ timeout: 20_000 });
 	const retryGate = Promise.withResolvers<void>();
 	await ben.page.route("**/api/deliveries/*/runs/*/retry", async (route) => {
@@ -193,7 +191,7 @@ test("重新发起本组 queues only the remaining request, preserving the agent
 	});
 	await one.click();
 	await expect(
-		groups.nth(0).getByRole("button", { name: "正在重新发起…" }),
+		groups.nth(0).getByRole("button", { name: "发起中…" }),
 	).toBeDisabled();
 	retryGate.resolve();
 	await expect(groups.nth(0)).toContainText("1 个 Agent · 第 2 次", {

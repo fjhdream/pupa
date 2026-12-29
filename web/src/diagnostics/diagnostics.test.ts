@@ -39,7 +39,7 @@ const makeSystemFault = (
 	method: "GET",
 	httpStatus: 503,
 	code: "internal",
-	uiMessageShown: "Pupa 服务出错了，请稍后重试。",
+	uiMessageShown: "服务出错，请稍后重试。",
 	surfaceMessage: "WorkspaceBlobUnavailableError",
 	primarySlice: "http",
 	...overrides,

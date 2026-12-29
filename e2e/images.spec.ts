@@ -153,7 +153,7 @@ test("paste reports unsupported files and permanent upload errors require replac
 		mimeType: "image/png",
 		buffer: Buffer.from("invalid"),
 	});
-	await expect(page.locator(".attach-tray")).toContainText("更换文件");
+	await expect(page.locator(".attach-tray")).toContainText("请换个文件");
 	await expect(page.getByRole("button", { name: /重试上传/ })).toHaveCount(0);
 	await expect(page.getByRole("button", { name: /移除图片/ })).toBeEnabled();
 });

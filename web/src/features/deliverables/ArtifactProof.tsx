@@ -81,7 +81,7 @@ function original(text: string, reason: string) {
 }
 
 function UnrenderedProof({ text }: { text: string }) {
-	return original(text, t("Markdown 排版失败", "Markdown rendering failed"));
+	return original(text, t("排版失败", "Rendering failed"));
 }
 
 type Proof = Preview | "failed";
@@ -116,10 +116,7 @@ function PreviewBody({ preview, retry }: ReturnType<typeof usePreview>) {
 		return (
 			<div className="proof-notice">
 				<p role="status" data-copy="recovery">
-					{t(
-						"预览加载失败，可重试或下载原文件。",
-						"Preview failed. Retry or download the original.",
-					)}
+					{t("预览失败", "Preview failed")}
 				</p>
 				<button
 					className="button"
@@ -129,7 +126,7 @@ function PreviewBody({ preview, retry }: ReturnType<typeof usePreview>) {
 						retry();
 					}}
 				>
-					{t("重新加载", "Retry")}
+					{t("重试", "Retry")}
 				</button>
 			</div>
 		);
@@ -137,17 +134,14 @@ function PreviewBody({ preview, retry }: ReturnType<typeof usePreview>) {
 	if (!preview || "message" in preview) {
 		return (
 			<p role="status" className="proof-notice">
-				{preview?.message ?? t("正在加载预览…", "Loading preview…")}
+				{preview?.message ?? t("载入中…", "Loading…")}
 			</p>
 		);
 	}
 	return (
 		<div className="proof-content">
 			{preview.format === "oversized" ? (
-				original(
-					preview.text,
-					t("Markdown 文件超过 32 KB", "Markdown exceeds 32 KB"),
-				)
+				original(preview.text, t("超过 32 KB", "Over 32 KB"))
 			) : preview.format === "markdown" ? (
 				<MarkdownOrText
 					key={locale()}
@@ -205,8 +199,8 @@ function Accept({
 					error.code === "stale_acceptance" &&
 					latest.id !== submittedLatest.current
 						? t(
-								`已有新版 v${latest.version}，请核对后再采纳 v${artifact.version}。`,
-								`Review v${latest.version} before approving v${artifact.version}.`,
+								`请先核对新版 v${latest.version}。`,
+								`Review v${latest.version} first.`,
 							)
 						: errorText(error)}
 				</span>
@@ -383,7 +377,7 @@ function SingleFileFinalizeButton({
 					: alreadyAccepted
 						? t("定稿盖章", "Sign off")
 						: t(
-								`采纳 v${artifact.version} 并定稿交付`,
+								`采纳 v${artifact.version} 并定稿`,
 								`Approve v${artifact.version} and sign off`,
 							)}
 			</button>
@@ -539,7 +533,7 @@ export function ArtifactProof({
 						className="link-button proof-latest"
 						aria-label={t(
 							`查看最新版 v${latest.version}`,
-							`View latest version v${latest.version}`,
+							`View latest v${latest.version}`,
 						)}
 						onClick={() => {
 							close.current?.focus();
@@ -631,7 +625,7 @@ export function ArtifactProof({
 								onClick={onOpenColophon}
 							>
 								<VersionsIcon />
-								{t("打开交付印本", "Open delivery edition")}
+								{t("打开印本", "Open edition")}
 							</button>
 						)}
 						{final ? (
@@ -710,7 +704,7 @@ export function ArtifactProof({
 								onClick={onOpenColophon}
 							>
 								<VersionsIcon />
-								{t("打开交付印本", "Open delivery edition")}
+								{t("打开印本", "Open edition")}
 							</button>
 						)}
 					</>

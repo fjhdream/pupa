@@ -142,7 +142,7 @@ test("denied clipboard falls back to execCommand and then to ManualCopyDialog wh
 	})()`);
 	await openAccountMenu(page);
 	await copyBtn.click();
-	const manualDialog = page.getByRole("dialog", { name: "手动复制诊断信息" });
+	const manualDialog = page.getByRole("dialog", { name: "手动复制诊断" });
 	await expect(manualDialog).toBeVisible();
 	const reportText = await manualDialog
 		.getByRole("textbox", { name: "脱敏诊断报告" })

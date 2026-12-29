@@ -17,7 +17,7 @@ export const imageSentences = {
 	type: (name: string) =>
 		t(
 			zh.type(name),
-			`“${name}” is not supported. Choose an image, PDF, audio, video or text file (TXT, Markdown, CSV or JSON).`,
+			`“${name}” isn’t supported. Use an image, PDF, audio, video or text file (TXT, Markdown, CSV, JSON).`,
 		),
 	sizeWithArtifactsHint: (
 		name: string,
@@ -25,23 +25,20 @@ export const imageSentences = {
 	) =>
 		t(
 			zh.sizeWithArtifactsHint(name, maxBytes),
-			`“${name}” exceeds the ${maxBytes / 1024 ** 2} MB message limit. Upload it in Deliverables instead.`,
+			`“${name}” exceeds ${maxBytes / 1024 ** 2} MB. Upload it in Deliverables.`,
 		),
 	get count() {
-		return t(
-			zh.count,
-			"You can attach up to 10 files at once. The extra files were skipped.",
-		);
+		return t(zh.count, "Up to 10 files at once. The rest were skipped.");
 	},
 	model: (name: string) =>
 		t(
 			zh.model(name),
-			`Message not sent. The model used by “${name}” cannot process images. Remove them or choose an agent that supports images.`,
+			`“${name}” can’t process images. Remove them or choose another agent.`,
 		),
 	modality: (name: string, modality: AttachmentModality) =>
 		t(
 			zh.modality(name, modality),
-			`Message not sent. “${name}” does not support ${formats[modality]}. Remove them or choose a different agent.`,
+			`“${name}” doesn’t support ${formats[modality]}. Remove them or choose another agent.`,
 		),
 	overRunnerCap: (
 		name: string,
@@ -50,6 +47,6 @@ export const imageSentences = {
 	) =>
 		t(
 			zh.overRunnerCap(name, modality, maxBytes),
-			`Message not sent. “${name}” accepts ${formats[modality]} up to ${maxBytes / 1024 ** 2} MB. Remove larger files or upload them in Deliverables.`,
+			`“${name}” accepts ${formats[modality]} up to ${maxBytes / 1024 ** 2} MB. Remove larger files or use Deliverables.`,
 		),
 };

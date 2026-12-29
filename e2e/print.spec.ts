@@ -10,10 +10,10 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await page.context().setExtraHTTPHeaders({});
 	await page.goto(`/d/${delivery.id}`);
 	const directory = page.getByRole("navigation", { name: "交付", exact: true });
-	const files = page.getByRole("region", { name: "房间产物" });
+	const files = page.getByRole("region", { name: "交付文件" });
 	const upload = async (version: number, text: string) => {
 		await files.getByRole("button", { name: /交付文件/ }).click();
-		await files.getByLabel("选择要上传的房间产物文件").setInputFiles({
+		await files.getByLabel("选择上传文件").setInputFiles({
 			name: "发布说明.md",
 			mimeType: "text/markdown",
 			buffer: Buffer.from(text),
@@ -43,7 +43,7 @@ test("review versions beside the conversation and return from mobile proof", asy
 		proof.locator(".proof-content a, .proof-content img"),
 	).toHaveCount(0);
 	await expect(status("review")).toBeVisible();
-	await proof.getByRole("button", { name: "仅设 v1 为文件终稿" }).click();
+	await proof.getByRole("button", { name: "仅采纳 v1" }).click();
 	await expect(status("final")).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(proof).not.toBeAttached();
@@ -69,11 +69,11 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await expect
 		.poll(() => modal.evaluate((el) => el.scrollWidth - el.clientWidth))
 		.toBe(0);
-	await modal.getByRole("button", { name: "查看当前终稿 v1" }).click();
+	await modal.getByRole("button", { name: "查看终稿 v1" }).click();
 	await expect(modal.locator(".proof-stamp")).toBeVisible();
 	await modal.getByLabel("选择文件版本").selectOption({ index: 0 });
-	const change = modal.getByRole("button", { name: "仅设 v2 为文件终稿" });
-	const finalize = modal.getByRole("button", { name: "采纳 v2 并定稿交付" });
+	const change = modal.getByRole("button", { name: "仅采纳 v2" });
+	const finalize = modal.getByRole("button", { name: "采纳 v2 并定稿" });
 	await expect(change).toHaveCount(1);
 	await expect(finalize).toBeVisible();
 	const fileBox = await change.boundingBox();
@@ -95,7 +95,7 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await expect(finalize).toBeFocused();
 	await change.click();
 	const confirm = page.getByRole("dialog", { name: "将 v2 设为终稿？" });
-	await expect(confirm).toContainText(/当前终稿 v1.*新终稿 v2.*原版本仍可回看/);
+	await expect(confirm).toContainText(/当前终稿 v1.*新终稿 v2.*旧版仍可回看/);
 	await confirm.getByRole("button", { name: "取消" }).click();
 	await expect(change).toBeFocused();
 	await change.click();
@@ -110,7 +110,7 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await expect(status("final")).toHaveText(delivery.title);
 	await expect(timeline(page)).toContainText("采纳了《发布说明.md》v1");
 	await expect(timeline(page)).toContainText(
-		"将《发布说明.md》的终稿从 v1 改为 v2",
+		"将《发布说明.md》终稿由 v1 改为 v2",
 	);
 	await timeline(page)
 		.getByRole("button", { name: "预览 发布说明.md v2" })
@@ -189,25 +189,23 @@ test("preview actions stay in place from loading through failure and retry", asy
 			}),
 		);
 	}
-	const sign = proof.getByRole("button", { name: "采纳 v1 并定稿交付" });
+	const sign = proof.getByRole("button", { name: "采纳 v1 并定稿" });
 	await expect(sign).toBeDisabled();
-	await expect(
-		proof.getByRole("button", { name: "打开交付印本" }),
-	).toBeEnabled();
+	await expect(proof.getByRole("button", { name: "打开印本" })).toBeEnabled();
 	const initial = await positions();
 	expect(initial).toHaveLength(4);
 	expect(
 		initial.every(({ width, height }) => width >= 44 && height >= 44),
 	).toBe(true);
 	first.resolve();
-	const retry = proof.getByRole("button", { name: "重新加载" });
+	const retry = proof.getByRole("button", { name: "重试" });
 	await expect(retry).toBeVisible();
 	await expect(sign).toBeDisabled();
 	expect(await positions()).toEqual(initial);
 	await retry.click();
 	await expect(sign).toBeEnabled();
 	expect(await positions()).toEqual(initial);
-	await proof.getByRole("button", { name: "打开交付印本" }).click();
+	await proof.getByRole("button", { name: "打开印本" }).click();
 	await expect(page.getByLabel("交付摘要")).toBeVisible();
 	await expect(page.locator(".proof-stamp")).toHaveCount(0);
 });

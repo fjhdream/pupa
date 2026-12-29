@@ -155,7 +155,7 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 		.inputValue();
 	const command =
 		(await machinesDialog
-			.getByRole("figure", { name: "启动命令" })
+			.getByRole("figure", { name: "在目标电脑的终端运行" })
 			.locator("pre")
 			.textContent()) ?? "";
 	process.env.PUPA_E2E_CURSOR_LOGGED_IN = "1";
@@ -223,7 +223,7 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 
 	await dialog
 		.getByRole("checkbox", {
-			name: `我同意交付里的所有人让它在「${machineName}」上运行命令`,
+			name: `同意现有及后续成员在「${machineName}」上运行命令`,
 		})
 		.check();
 	const added = await postedJson(page, paths.agents(delivery.id), () =>
@@ -259,7 +259,7 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 	await composer(page).fill("@codex 看一下");
 	const once = page.locator(".mention-once");
 	const onceEffort = once.getByRole("button", { name: /思考强度/ });
-	await expect(once).toContainText("这一次 · Codex");
+	await expect(once).toContainText("本次 · Codex");
 	await expect(onceEffort).toHaveAccessibleName("思考强度 high");
 	await expect(once.getByRole("button", { name: /速度/ })).toHaveAccessibleName(
 		"速度 fast",
@@ -303,7 +303,7 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 	await expect(dialog.getByText("思考与速度")).toHaveCount(0);
 	await dialog
 		.getByRole("checkbox", {
-			name: `我同意交付里的所有人让它在「${machineName}」上运行命令`,
+			name: `同意现有及后续成员在「${machineName}」上运行命令`,
 		})
 		.check();
 	const cursorAdded = await postedJson(page, paths.agents(delivery.id), () =>

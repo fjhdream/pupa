@@ -464,7 +464,7 @@ test("private repository 404 retries with gh auth token, uses API asset.url, str
 			const rejected = await updater.check();
 			assert.equal(rejected.kind, "error");
 			if (rejected.kind === "error") {
-				assert.match(rejected.message, /SHA-256/);
+				assert.match(rejected.message, /sha256-mismatch/);
 			}
 			assert.equal(updater.state().kind, "error");
 			assert.equal(authHeadersSeen[0], undefined);
@@ -686,7 +686,9 @@ test(
 
 			const damaged = await updater().check();
 			assert.equal(damaged.kind, "error");
-			if (damaged.kind === "error") assert.match(damaged.message, /SHA-256/);
+			if (damaged.kind === "error") {
+				assert.match(damaged.message, /sha256-mismatch/);
+			}
 			assert.deepEqual(readdirSync(downloadDir), []);
 
 			ranges.length = 0;

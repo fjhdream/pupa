@@ -120,7 +120,7 @@ test("checks bundle replaceability across dev, DMG, translocation, and permissio
 		{
 			ok: false,
 			reason: "not-packaged",
-			message: "未打包的开发模式不支持原地自动更新。",
+			message: "开发版不支持自动更新。",
 		},
 	);
 

@@ -483,7 +483,7 @@ export function Composer({
 		pending !== undefined && sameRetry(pending, post) && !uploading && !failed;
 	const uncertain = pending !== undefined && !sending;
 	const sendLabel = sending
-		? t("正在发送", "Sending")
+		? t("发送中", "Sending")
 		: uncertain
 			? unchanged
 				? t("原样重试", "Retry unchanged")
@@ -796,13 +796,10 @@ export function Composer({
 							type="button"
 							className="icon-button attach"
 							aria-label={t(
-								"添加文件（图片、PDF、音频、视频、文本），也可以粘贴或拖入",
-								"Attach files (images, PDFs, audio, video or text). You can also paste or drop them here.",
-							)}
-							title={t(
-								"添加文件，也可以粘贴或拖入",
+								"添加、粘贴或拖入文件",
 								"Attach, paste or drop files",
 							)}
+							title={t("添加、粘贴或拖入文件", "Attach, paste or drop files")}
 							disabled={sending}
 							onClick={() => picker.current?.click()}
 						>
@@ -834,14 +831,14 @@ export function Composer({
 						aria-hidden="true"
 					>
 						<ImageIcon />
-						<span>{t("放到这条消息里", "Drop files into this message")}</span>
+						<span>{t("放入此消息", "Drop files here")}</span>
 					</div>
 				</div>
 				{slow && (
 					<span role="status" className="sr-only">
 						{t(
-							"正在发送，完成后可添加附件",
-							"Sending. Attach more files when complete.",
+							"发送中，完成后可添加附件",
+							"Sending. Attach more when complete.",
 						)}
 					</span>
 				)}
@@ -857,7 +854,7 @@ export function Composer({
 					<span className="sr-only" id={`${menuId}-status`}>
 						{t(
 							"Enter 发送，Shift+Enter 换行，@ 提及成员",
-							"Enter to send, Shift+Enter for a new line, @ to mention a member",
+							"Enter to send, Shift+Enter for a new line, @ to mention",
 						)}
 					</span>
 				)}

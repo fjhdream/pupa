@@ -79,7 +79,7 @@ export const clickStop = async (stop: Locator) => {
 	const page = stop.page();
 	await page.evaluate(`(() => {
 		const mark = () => {
-			if (document.body.textContent && document.body.textContent.includes("正在停止")) {
+			if (document.body.textContent && document.body.textContent.includes("停止中")) {
 				window.__pupaSawStopping = true;
 			}
 		};
@@ -118,7 +118,7 @@ export const expectUnmentionable = async (
 
 	await composer(page).fill(`@${agent.handle}`);
 	const blocked = page
-		.getByRole("list", { name: "还不能提及" })
+		.getByRole("list", { name: "暂不可提及" })
 		.getByRole("listitem");
 	await expect(blocked).toContainText(`@${agent.handle}`);
 	await expect(blocked).toContainText(agent.hint);

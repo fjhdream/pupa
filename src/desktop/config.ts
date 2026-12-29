@@ -29,8 +29,8 @@ function readServerAddress(userData: string): ServerAddress {
 		return {
 			ok: false,
 			messages: [
-				"无法读取保存的服务地址，请重新填写。",
-				"Could not read the saved server address. Enter it again.",
+				"服务地址读取失败，请重新填写。",
+				"Couldn’t read the saved address. Enter it again.",
 			],
 		};
 	}

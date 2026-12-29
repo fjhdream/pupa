@@ -300,8 +300,8 @@ export const RoomView = ({
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
 			? t(
-					"已有服务器 Agent，邀请需有运行权限。你发出的未用链接已失效。",
-					"Inviting members now requires permission to run server agents. Your unused invite links have expired.",
+					"邀请须有服务器 Agent 运行权限，你未用的链接已失效。",
+					"Inviting now requires permission to run server agents. Your unused links have expired.",
 				)
 			: null;
 	const showRail = rail.open && state.members.length > 0;

@@ -80,7 +80,7 @@ const emailProblem = (email: string) =>
 	Email.safeParse(email).success
 		? null
 		: {
-				text: () => t("请输入有效的邮箱地址。", "Enter a valid email address."),
+				text: () => t("请输入有效邮箱。", "Enter a valid email."),
 			};
 
 export const useSlow = (pending: boolean, afterMs = 1000) => {
@@ -100,11 +100,7 @@ export const passwordProblem = (password: string) =>
 	NewPassword.safeParse(password).success
 		? null
 		: {
-				text: () =>
-					t(
-						"密码要有 8 到 200 个字符。",
-						"Use 8 to 200 characters for your password.",
-					),
+				text: () => t("密码须为 8–200 个字符。", "Use 8–200 characters."),
 			};
 
 export const TextField = ({
@@ -224,10 +220,7 @@ export const SignInForm = ({
 			<FormError text={problem?.text() ?? null} error={problem?.error} />
 			{slow && (
 				<p className="form-status" role="status">
-					{t(
-						"正在核对密码，连续输错后最多需等 8 秒。",
-						"Checking password (up to 8 seconds)",
-					)}
+					{t("核对密码中，最多 8 秒。", "Checking password, up to 8 seconds")}
 				</p>
 			)}
 			<button
@@ -253,10 +246,7 @@ const accountProblem = (
 	(needsOrgName && !OrgName.safeParse(orgName).success
 		? {
 				text: () =>
-					t(
-						"团队名称不能为空，最多 60 个字符。",
-						"Enter a team name of up to 60 characters.",
-					),
+					t("团队名称须为 1–60 个字符。", "Team name must be 1–60 characters."),
 			}
 		: null) ??
 	emailProblem(email) ??
@@ -264,10 +254,7 @@ const accountProblem = (
 		? null
 		: {
 				text: () =>
-					t(
-						"名字不能为空，最多 60 个字符。",
-						"Enter a name of up to 60 characters.",
-					),
+					t("名字须为 1–60 个字符。", "Name must be 1–60 characters."),
 			}) ??
 	passwordProblem(password);
 
@@ -354,7 +341,7 @@ export const AccountForm = ({
 				autoComplete="new-password"
 				hint={
 					problem === null
-						? t("至少 8 个字符。", "At least 8 characters.")
+						? t("至少 8 个字符", "At least 8 characters")
 						: undefined
 				}
 				onValue={setPassword}
@@ -380,15 +367,12 @@ export const AccountForm = ({
 const signupErrorText = (error: ClientError) => {
 	if (isApiError(error, "forbidden")) {
 		return t(
-			"这台服务器暂未开放新建团队，请通过邀请链接加入。",
-			"Team creation is disabled on this server. Use an invitation link to join.",
+			"未开放创建，请用邀请链接加入。",
+			"Team creation is off. Use an invite link.",
 		);
 	}
 	if (isApiError(error, "too_many_attempts")) {
-		return t(
-			"注册请求太多了，请稍后再试。",
-			"Too many sign-up requests. Try again later.",
-		);
+		return t("注册过多，请稍后再试。", "Too many sign-ups. Try again later.");
 	}
 	return errorText(error);
 };
@@ -405,25 +389,22 @@ const SignupScreen = ({
 		<AuthPage
 			title={t("创建团队", "Create team")}
 			foot={
-				<>
-					<p>{t("已经有账号了？", "Already have an account?")}</p>
-					<button
-						type="button"
-						className="link-button"
-						disabled={pending}
-						onClick={onSignIn}
-					>
-						{t("登录", "Sign in")}
-					</button>
-				</>
+				<button
+					type="button"
+					className="link-button"
+					disabled={pending}
+					onClick={onSignIn}
+				>
+					{t("登录", "Sign in")}
+				</button>
 			}
 		>
 			<AccountForm
 				fixedEmail={null}
 				needsOrgName
 				onPendingChange={setPending}
-				submitLabel={t("创建团队并进入", "Create team and sign in")}
-				pendingLabel={t("正在创建…", "Creating…")}
+				submitLabel={t("创建并进入", "Create and sign in")}
+				pendingLabel={t("创建中…", "Creating…")}
 				describeError={signupErrorText}
 				onSubmit={async ({ email, displayName, password, orgName }) => {
 					const result = await api.signup({
@@ -465,23 +446,17 @@ export const SignInScreen = ({
 			title={t("登录", "Sign in")}
 			foot={
 				orgSignup ? (
-					<>
-						<p>{t("有邀请链接可直接加入", "Use an invite link to join.")}</p>
-						<button
-							type="button"
-							className="link-button"
-							disabled={pending}
-							onClick={() => setSigningUp(true)}
-						>
-							{t("创建团队", "Create team")}
-						</button>
-					</>
+					<button
+						type="button"
+						className="link-button"
+						disabled={pending}
+						onClick={() => setSigningUp(true)}
+					>
+						{t("创建团队", "Create team")}
+					</button>
 				) : (
 					<p>
-						{t(
-							"注册仅限邀请，请联系交付所有者或管理员。",
-							"Ask the owner or admin for an invite.",
-						)}
+						{t("注册须受邀，请联系管理员。", "Ask an admin for an invite.")}
 					</p>
 				)
 			}
@@ -490,7 +465,7 @@ export const SignInScreen = ({
 				onPendingChange={setPending}
 				fixedEmail={null}
 				submitLabel={t("登录", "Sign in")}
-				pendingLabel={t("正在登录…", "Signing in…")}
+				pendingLabel={t("登录中…", "Signing in…")}
 				onSubmit={async (credentials) => {
 					const result = await api.login(credentials);
 					if (!result.ok) return result.error;

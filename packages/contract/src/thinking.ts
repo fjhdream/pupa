@@ -217,8 +217,8 @@ export const thinkingNotice = (
 	fallback: Effort | null,
 ): string =>
 	fallback === null
-		? `这个模型没有${effortText[missing]}。`
-		: `这个模型没有${effortText[missing]}，已回到${effortText[fallback]}。`;
+		? `此模型不支持${effortText[missing]}。`
+		: `此模型不支持${effortText[missing]}，已改用${effortText[fallback]}。`;
 
 // Switch models inside one program. An explicit tier the new model lacks
 // clears back to unset, so the row shows that model's official default, or

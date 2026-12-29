@@ -301,12 +301,12 @@ const Account = ({
 				>
 					<SignOutIcon />
 					{signingOut
-						? t("正在退出…", "Signing out…")
+						? t("退出中…", "Signing out…")
 						: t("退出登录", "Sign out")}
 				</button>
 				{error !== null && (
 					<p className="account-error" role="alert">
-						{t("没能退出：", "Couldn’t sign out. ")}
+						{t("退出失败：", "Sign-out failed. ")}
 						{errorText(error)}
 					</p>
 				)}
@@ -561,7 +561,7 @@ export const Sidebar = ({
 		<nav className="delivery-nav" aria-label={t("交付", "Deliveries")}>
 			<h2 className="sr-only">{t("交付", "Deliveries")}</h2>
 			{deliveries.kind === "loading" && (
-				<p className="nav-empty">{t("正在载入…", "Loading…")}</p>
+				<p className="nav-empty">{t("载入中…", "Loading…")}</p>
 			)}
 			{deliveries.kind === "failed" && (
 				<div className="nav-empty">
@@ -574,7 +574,7 @@ export const Sidebar = ({
 				</div>
 			)}
 			{deliveries.kind === "ready" && deliveries.deliveries.length === 0 && (
-				<p className="nav-empty">{t("还没有交付", "No deliveries yet")}</p>
+				<p className="nav-empty">{t("暂无交付", "No deliveries")}</p>
 			)}
 			{deliveries.kind === "ready" && deliveries.deliveries.length > 0 && (
 				<DeliveryLinks
@@ -586,9 +586,7 @@ export const Sidebar = ({
 			)}
 			{elsewhere.length > 0 && (
 				<>
-					<h2 className="nav-label">
-						{t("其他团队的交付", "Deliveries in other teams")}
-					</h2>
+					<h2 className="nav-label">{t("其他团队", "Other teams")}</h2>
 					<DeliveryLinks
 						statuses={statuses}
 						deliveries={elsewhere}

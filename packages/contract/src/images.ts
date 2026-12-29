@@ -336,34 +336,33 @@ const formatLimitMb = (maxBytes: number): string => {
 
 export const imageSentences = {
 	type: (name: string) =>
-		`「${name}」不是现在能添加的格式。请使用图片、PDF、音频、视频或文本文件（TXT、Markdown、CSV、JSON）。`,
+		`「${name}」格式不支持，仅限图片、PDF、音频、视频或文本（TXT、Markdown、CSV、JSON）。`,
 	size: (name: string, maxBytes: number = imageLimits.maxBytes) =>
-		`「${name}」超过 ${formatLimitMb(maxBytes)} MB，没有添加。`,
+		`「${name}」超过 ${formatLimitMb(maxBytes)} MB，未添加。`,
 	sizeWithArtifactsHint: (
 		name: string,
 		maxBytes: number = imageLimits.maxBytes,
 	) =>
-		`「${name}」超过 ${formatLimitMb(maxBytes)} MB 上限，无法随聊天消息发送。请改用右上角「交付文件」面板上传。`,
+		`「${name}」超过 ${formatLimitMb(maxBytes)} MB，请改从「交付文件」上传。`,
 	overRunnerCap: (
 		displayName: string,
 		modality: AttachmentModality,
 		maxBytes: number,
 	) => {
 		const label = modalityLabels[modality];
-		return `「${displayName}」对${label}的原生直传上限是 ${formatLimitMb(maxBytes)} MB，这条没有发出去。请去掉超限文件，或改用「交付文件」面板上传。`;
+		return `「${displayName}」的${label}上限为 ${formatLimitMb(maxBytes)} MB，请移除超限文件，或改从「交付文件」上传。`;
 	},
-	failed: (name: string) => `「${name}」没有添加成功，请再试一次。`,
-	count: "一次最多添加 10 个文件，多出来的没有加入。",
+	failed: (name: string) => `「${name}」添加失败，请重试。`,
+	count: "一次最多 10 个文件，其余未添加。",
 	model: (displayName: string) =>
-		`「${displayName}」用的模型不支持图片，这条没有发出去。请去掉图片，或改用一个支持图片的 Agent。`,
+		`「${displayName}」的模型不支持图片，请移除图片或换个 Agent。`,
 	modality: (displayName: string, modality: AttachmentModality) => {
 		const label = modalityLabels[modality];
-		return `「${displayName}」不支持${label}，这条没有发出去。请去掉${label}，或改用一个支持${label}的 Agent。`;
+		return `「${displayName}」不支持${label}，请移除或换个 Agent。`;
 	},
-	antigravity:
-		"Antigravity CLI 的非交互模式目前不能接收图片，这条没有发出去。请去掉图片，或改用一个能接收图片的 Agent。",
+	antigravity: "Antigravity CLI 不支持图片，请移除图片或换个 Agent。",
 	machine: (machineName: string) =>
-		`「${machineName}」上的机器程序还不能把图片交给 Agent。请先更新那台电脑上的 Pupa，再发送。`,
+		`「${machineName}」的 Pupa 不支持图片，请更新后再发送。`,
 	machineMultimodal: (machineName: string) =>
-		`「${machineName}」上的机器程序还不能把这类文件交给 Agent。请先更新那台电脑上的 Pupa，再发送。`,
+		`「${machineName}」的 Pupa 不支持此类文件，请更新后再发送。`,
 };

@@ -105,7 +105,7 @@ const makeLargeBundle = (
 			method: "POST",
 			httpStatus: 503,
 			code: "internal",
-			uiMessageShown: "Pupa 服务出错了，请稍后重试。",
+			uiMessageShown: "服务出错，请稍后重试。",
 			surfaceMessage: "POST /images/complete failed with HTTP 503 internal",
 			primarySlice: "http",
 			error: err,

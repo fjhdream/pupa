@@ -81,9 +81,9 @@ test("a late replacement cannot overwrite another window's decision", async ({
 	await page.getByRole("button", { name: "设为终稿 v2" }).click();
 	await pending;
 	try {
-		await peer.getByRole("button", { name: "仅设 v3 为文件终稿" }).click();
+		await peer.getByRole("button", { name: "仅采纳 v3" }).click();
 		await peer.getByRole("button", { name: "设为终稿 v3" }).click();
-		await expect(page.getByRole("log")).toContainText("从 v1 改为 v3");
+		await expect(page.getByRole("log")).toContainText("由 v1 改为 v3");
 	} finally {
 		release();
 	}
@@ -92,7 +92,7 @@ test("a late replacement cannot overwrite another window's decision", async ({
 		proof.getByRole("button", { name: "将 v2 设为终稿" }),
 	).toBeEnabled();
 	await expect(
-		proof.getByRole("button", { name: "查看当前终稿 v3" }),
+		proof.getByRole("button", { name: "查看终稿 v3" }),
 	).toBeVisible();
 	await peer.goto(`/d/${other.id}`);
 	await composer(peer).fill("断线不能清空");
@@ -101,7 +101,7 @@ test("a late replacement cannot overwrite another window's decision", async ({
 	await expect(status("final")).toBeVisible();
 	await proof.getByRole("button", { name: "将 v2 设为终稿" }).click();
 	await page.getByRole("button", { name: "设为终稿 v2" }).click();
-	await expect(page.getByRole("log")).toContainText("从 v3 改为 v2");
+	await expect(page.getByRole("log")).toContainText("由 v3 改为 v2");
 	await request.post(e2e.dropStreamsPath);
 	await expect(status("review")).toBeVisible({ timeout: 12000 });
 	await expect(composer(peer)).toHaveValue("断线不能清空");
@@ -174,7 +174,7 @@ test("same-name contributors have distinct handles and quote paging focuses the 
 	const speaker = sheet.locator("summary").filter({ hasText: "11 条" });
 	expect((await speaker.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 	await speaker.click();
-	await sheet.getByRole("button", { name: "查看更多原话" }).click();
+	await sheet.getByRole("button", { name: "更多原话" }).click();
 	const last = sheet.locator(".colophon-quotes > li").last();
 	await expect(last).toContainText("意见 11");
 	await expect(last).toBeFocused();

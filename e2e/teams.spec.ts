@@ -45,10 +45,10 @@ async function fillSignUp(page: Page, team: Team) {
 
 const signUpTeam = async (page: Page, team: Team) => {
 	const form = await fillSignUp(page, team);
-	await form.getByRole("button", { name: "创建团队并进入" }).click();
+	await form.getByRole("button", { name: "创建并进入" }).click();
 	await expect(page).toHaveURL(/\/o\/org_[0-9a-z]{16}$/);
 	await expect(orgRegion(page)).toContainText(team.org);
-	await expect(page.getByRole("heading", { name: "还没有交付" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "暂无交付" })).toBeVisible();
 	return idAfter(page, "/o/");
 };
 
@@ -69,9 +69,7 @@ const expectHidden = async (page: Page, deliveryId: string, title: string) => {
 	await expect(deliveryNav(page)).toBeVisible();
 	await expect(deliveryNav(page)).not.toContainText(title);
 	await page.goto(`/d/${deliveryId}`);
-	await expect(
-		page.getByRole("heading", { name: "找不到这个交付" }),
-	).toBeVisible();
+	await expect(page.getByRole("heading", { name: "找不到交付" })).toBeVisible();
 	const listed = await page.request.get(paths.deliveries);
 	expect(JSON.stringify(await listed.json())).not.toContain(deliveryId);
 };
@@ -106,20 +104,20 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	await expect(members.getByRole("listitem")).toHaveCount(1);
 	await expect(members.getByRole("listitem")).toContainText("所有者");
 	await members.getByRole("button", { name: "邀请加入团队" }).click();
-	const invite = olivia.getByRole("dialog", { name: "邀请加入团队" });
-	await expect(invite).toHaveAccessibleName(`邀请加入团队「${one.org}」`);
+	const invite = olivia.getByRole("dialog", { name: "邀请加入" });
+	await expect(invite).toHaveAccessibleName(`邀请加入「${one.org}」`);
 	await expect(invite.getByRole("combobox", { name: "角色" })).toHaveValue(
 		"member",
 	);
 	await invite.getByLabel("邮箱").fill(caiEmail);
-	await invite.getByRole("button", { name: "生成邀请链接" }).click();
+	await invite.getByRole("button", { name: "生成链接" }).click();
 	const orgLink = await invite
 		.getByRole("textbox", { name: "邀请链接" })
 		.inputValue();
 	expect(new URL(orgLink).pathname).toMatch(/^\/join\/inv_/);
-	await expect(invite).toHaveAccessibleName(`邀请加入团队「${one.org}」`);
+	await expect(invite).toHaveAccessibleName(`邀请加入「${one.org}」`);
 	await expect(invite).toContainText(caiEmail);
-	await expect(invite).toContainText("加入后为成员");
+	await expect(invite).toContainText("角色为成员");
 	await expect(invite.locator("time")).toHaveText(/日.*\d{2}:\d{2}/);
 	await shot(olivia, "teams-03-org-invite");
 	await invite.getByRole("button", { name: "完成" }).click();
@@ -132,7 +130,7 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	).toContainText(`${one.owner} 邀请你加入团队`);
 	await cai.getByLabel("名字", { exact: true }).fill("Cai Wen");
 	await cai.getByLabel("密码", { exact: true }).fill(e2e.password);
-	await cai.getByRole("button", { name: "创建账号并加入" }).click();
+	await cai.getByRole("button", { name: "注册并加入" }).click();
 	await expect(cai).toHaveURL(`/o/${orgOne}`);
 	await expect(orgRegion(cai)).toContainText(one.org);
 	await shot(cai, "teams-04-colleague-joined");
@@ -140,14 +138,14 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	const title = "一号团队的交付";
 	const deliveryOne = await newDelivery(olivia, title);
 	await olivia.getByRole("button", { name: "邀请成员" }).click();
-	const roomInvite = olivia.getByRole("dialog", { name: "邀请成员" });
-	await expect(roomInvite).toHaveAccessibleName(`邀请成员加入交付「${title}」`);
+	const roomInvite = olivia.getByRole("dialog", { name: "邀请加入" });
+	await expect(roomInvite).toHaveAccessibleName(`邀请加入「${title}」`);
 	await roomInvite.getByLabel("邮箱").fill(caiEmail);
-	await roomInvite.getByRole("button", { name: "生成邀请链接" }).click();
+	await roomInvite.getByRole("button", { name: "生成链接" }).click();
 	const roomLink = await roomInvite
 		.getByRole("textbox", { name: "邀请链接" })
 		.inputValue();
-	await expect(roomInvite).toHaveAccessibleName(`邀请成员加入交付「${title}」`);
+	await expect(roomInvite).toHaveAccessibleName(`邀请加入「${title}」`);
 	await expect(roomInvite).toContainText(caiEmail);
 	await expect(roomInvite.locator("time")).toHaveText(/日.*\d{2}:\d{2}/);
 	await roomInvite.getByRole("button", { name: "完成" }).click();
@@ -157,7 +155,7 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	await expect(
 		deliveryNav(cai).getByRole("link", { name: title }),
 	).toBeVisible();
-	await expect(deliveryNav(cai)).not.toContainText("其他团队的交付");
+	await expect(deliveryNav(cai)).not.toContainText("其他团队");
 
 	const machinesDialog = await openMachinesDialog(cai);
 	await machinesDialog.getByLabel("机器名称").fill("Cai 的笔记本");
@@ -166,7 +164,7 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 		.getByRole("textbox", { name: "令牌" })
 		.inputValue();
 	const command = machinesDialog
-		.getByRole("figure", { name: "启动命令" })
+		.getByRole("figure", { name: "在目标电脑的终端运行" })
 		.locator("pre");
 	await expect(command).toHaveText(`curl -fsSL ${baseURL}/connect.sh | sh`);
 	await machines.start((await command.textContent()) ?? "", token);
@@ -186,7 +184,7 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	await expect(addAgent.getByLabel("提及名")).toHaveValue("cai-codex");
 	await addAgent
 		.getByRole("checkbox", {
-			name: "我同意交付里的所有人让它在「Cai 的笔记本」上运行命令",
+			name: "同意现有及后续成员在「Cai 的笔记本」上运行命令",
 		})
 		.check();
 	await addAgent.getByRole("button", { name: "添加 Agent" }).click();
@@ -226,7 +224,7 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	] as const) {
 		await viewer.goto(`/o/${orgId}`);
 		await expect(
-			viewer.getByRole("heading", { name: "找不到这个团队" }),
+			viewer.getByRole("heading", { name: "找不到团队" }),
 		).toBeVisible();
 	}
 });
@@ -254,22 +252,20 @@ test("a rate-limited sign-up or team creation names that request and keeps what 
 	const rana = await people.open();
 	await rana.route(paths.signup, (route) => route.fulfill(limited));
 	const form = await fillSignUp(rana, team);
-	await form.getByRole("button", { name: "创建团队并进入" }).click();
-	await expect(form.getByRole("alert")).toHaveText(
-		"注册请求太多了，请稍后再试。",
-	);
+	await form.getByRole("button", { name: "创建并进入" }).click();
+	await expect(form.getByRole("alert")).toHaveText("注册过多，请稍后再试。");
 	await expect(form.getByLabel("团队名称")).toHaveValue(team.org);
 	await shot(rana, "teams-08-sign-up-rate-limited");
 
 	const language = rana.getByRole("combobox", { name: /^(语言|Language)$/ });
 	await language.selectOption("en");
 	await expect(rana.getByRole("alert")).toHaveText(
-		"Too many sign-up requests. Try again later.",
+		"Too many sign-ups. Try again later.",
 	);
 	await language.selectOption("zh-CN");
 
 	await rana.unroute(paths.signup);
-	await form.getByRole("button", { name: "创建团队并进入" }).click();
+	await form.getByRole("button", { name: "创建并进入" }).click();
 	await expect(rana).toHaveURL(/\/o\/org_[0-9a-z]{16}$/);
 
 	await rana.route(paths.orgs, (route) =>
@@ -282,9 +278,7 @@ test("a rate-limited sign-up or team creation names that request and keeps what 
 	const dialog = rana.getByRole("dialog", { name: "创建团队" });
 	await dialog.getByLabel("团队名称").fill("限流团队二");
 	await dialog.getByRole("button", { name: "创建团队" }).click();
-	await expect(dialog.getByRole("alert")).toHaveText(
-		"创建团队的请求太多了，请稍后再试。",
-	);
+	await expect(dialog.getByRole("alert")).toHaveText("请求过多，请稍后再试。");
 	await expect(dialog.getByLabel("团队名称")).toHaveValue("限流团队二");
 	await shot(rana, "teams-09-team-creation-rate-limited");
 });

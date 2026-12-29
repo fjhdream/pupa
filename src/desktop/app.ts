@@ -456,8 +456,8 @@ const startDesktop = async (
 			type: "info",
 			message,
 			detail: t(
-				"请先保存未发送的消息、附件和修改。选择稍后，Pupa 将在退出时更新。",
-				"Save unsent messages, attachments and edits before restarting. Choose Later to update when you quit Pupa.",
+				"请先保存草稿。「稍后」则退出时更新。",
+				"Save your drafts first. “Later” updates on quit.",
 			),
 			buttons: [t("立即重启", "Restart now"), t("稍后", "Later")],
 			defaultId: 1,
@@ -478,10 +478,10 @@ const startDesktop = async (
 				case "up-to-date": {
 					await showWindowMessageBox({
 						type: "info",
-						message: t("已经是最新版本", "Pupa is up to date"),
+						message: t("已是最新版本", "Pupa is up to date"),
 						detail: t(
-							`当前运行的 Pupa v${outcome.currentVersion} 已是最新版本。`,
-							`You have the latest version of Pupa (v${outcome.currentVersion}).`,
+							`Pupa v${outcome.currentVersion}`,
+							`Pupa v${outcome.currentVersion}`,
 						),
 						buttons: [t("好", "OK")],
 					});
@@ -490,8 +490,8 @@ const startDesktop = async (
 				case "ready": {
 					await confirmRestart(
 						t(
-							`Pupa v${outcome.version} 已准备好安装`,
-							`Pupa v${outcome.version} is ready to install`,
+							`Pupa v${outcome.version} 已就绪`,
+							`Pupa v${outcome.version} is ready`,
 						),
 					);
 					return;
@@ -499,7 +499,7 @@ const startDesktop = async (
 				case "error": {
 					await showWindowMessageBox({
 						type: "warning",
-						message: t("检查更新失败", "Could not check for updates"),
+						message: t("检查更新失败", "Update check failed"),
 						detail: outcome.message,
 						buttons: [t("好", "OK")],
 					});
@@ -601,9 +601,7 @@ const startDesktop = async (
 								state: updater.state(),
 								checkForUpdates: () => void checkForUpdatesManually(),
 								installUpdate: () =>
-									void confirmRestart(
-										t("重启以更新 Pupa？", "Restart to update Pupa?"),
-									),
+									void confirmRestart(t("重启并更新？", "Restart to update?")),
 							},
 						}),
 			}),
@@ -622,7 +620,7 @@ const startDesktop = async (
 		} catch (error) {
 			await reportDesktopFailure(
 				desktopDiag,
-				t("无法更改服务地址", "Could not change the server address"),
+				t("无法更改服务地址", "Couldn’t change server"),
 				error,
 			);
 		} finally {
@@ -704,7 +702,7 @@ export const runDesktop = async (options: DesktopOptions) => {
 	} catch (error) {
 		await reportDesktopFailure(
 			desktopDiag,
-			t("Pupa 无法启动", "Pupa could not start"),
+			t("Pupa 无法启动", "Pupa couldn’t start"),
 			error,
 		);
 		app.exit(1);

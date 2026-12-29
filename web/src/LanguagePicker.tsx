@@ -13,7 +13,7 @@ export function LanguagePicker() {
 					chooseLanguage(parseLanguageChoice(event.currentTarget.value))
 				}
 			>
-				<option value="system">{t("跟随系统", "Follow system")}</option>
+				<option value="system">{t("跟随系统", "System")}</option>
 				<option value="zh-CN" lang="zh-CN">
 					简体中文
 				</option>

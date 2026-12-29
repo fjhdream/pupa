@@ -75,18 +75,15 @@ const initialForm: FormState = {
 const formErrors = {
 	get invalid() {
 		return t(
-			"请检查必填项、链接地址或提交哈希格式。",
-			"Check the required fields, URL and commit hash.",
+			"请检查必填项、链接或哈希。",
+			"Check required fields, URL and hash.",
 		);
 	},
 	get prNumber() {
-		return t(
-			"PR 编号须为正整数。",
-			"Enter a positive integer for the PR number.",
-		);
+		return t("PR 编号须为正整数。", "Enter a positive PR number.");
 	},
 	get checkStatus() {
-		return t("请选择验证结果。", "Choose the check result.");
+		return t("请选择结果。", "Choose a result.");
 	},
 };
 
@@ -461,7 +458,7 @@ export function RegisterDeliverableDialog({
 							value={form.codeUrl}
 							maxLength={500}
 							disabled={submitting}
-							placeholder={t("粘贴 PR 或提交链接", "PR or commit URL")}
+							placeholder={t("PR 或提交链接", "PR or commit URL")}
 							onChange={(v) => onUrlChange("codeUrl", v)}
 						/>
 						<div className="deliverable-row-two">
@@ -506,7 +503,7 @@ export function RegisterDeliverableDialog({
 							maxLength={40}
 							value={form.commitSha}
 							disabled={submitting}
-							placeholder={t("7 到 40 位哈希", "7–40 hex digits")}
+							placeholder={t("7–40 位哈希", "7–40 hex digits")}
 							onChange={(v) => set("commitSha", v)}
 						/>
 					</>
@@ -546,7 +543,7 @@ export function RegisterDeliverableDialog({
 							maxLength={2000}
 							value={form.checkExcerpt}
 							disabled={submitting}
-							placeholder={t("粘贴关键输出", "Paste key output")}
+							placeholder={t("关键输出", "Key output")}
 							onChange={(v) => set("checkExcerpt", v)}
 						/>
 					</>
@@ -571,7 +568,7 @@ export function RegisterDeliverableDialog({
 								disabled={submitting}
 								onClick={() => onUrlChange("codeUrl", form.linkUrl)}
 							>
-								{t("改为登记代码 PR 或提交", "Register as PR or commit")}
+								{t("改为登记代码", "Register as code")}
 							</button>
 						)}
 						<SelectField
@@ -592,7 +589,7 @@ export function RegisterDeliverableDialog({
 						maxLength={1200}
 						value={form.statement}
 						disabled={submitting}
-						placeholder={t("写明已确认的结论", "Enter decision")}
+						placeholder={t("已确认的结论", "What was decided")}
 						onChange={(v) => set("statement", v)}
 					/>
 				)}
@@ -614,11 +611,11 @@ export function RegisterDeliverableDialog({
 				/>
 
 				<TextField
-					label={t("补充说明（可选）", "Notes (optional)")}
+					label={t("说明（可选）", "Notes (optional)")}
 					maxLength={400}
 					value={form.summary}
 					disabled={submitting}
-					placeholder={t("一句补充说明", "Add a note")}
+					placeholder={t("一句说明", "Add a note")}
 					onChange={(v) => set("summary", v)}
 				/>
 
