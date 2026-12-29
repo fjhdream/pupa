@@ -52,7 +52,6 @@ async function mentionOffline(
 		sweepIntervalMs: 0,
 	});
 	const rooms = await openRooms({
-		dataDir: dir,
 		store,
 		log,
 		eventStream,

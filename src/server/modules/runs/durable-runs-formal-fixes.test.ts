@@ -85,7 +85,6 @@ const createHarness = async (t: TestContext): Promise<Harness> => {
 
 	const openRuntime = async (reconcileStartup: boolean) => {
 		const rawRooms = await openRooms({
-			dataDir: dir,
 			store: rawStore,
 			log: silentLog,
 			eventStream,
@@ -865,7 +864,6 @@ test("Bug 11 (NoStrandedRun): cross-gateway reconcileOnce expiring an undelivere
 	const gatewayBDir = mkdtempSync(join(tmpdir(), "pupa-formal-b-"));
 	const gatewayBEventStream = createLocalEventStream({ store: h.rawStore });
 	const gatewayBRooms = await openRooms({
-		dataDir: gatewayBDir,
 		store: h.rawStore,
 		log: silentLog,
 		eventStream: gatewayBEventStream,

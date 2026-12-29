@@ -47,24 +47,32 @@ export function createLeaderGate({
 	);
 	const followerBackoffMs = Math.max(sweepMs, Math.floor(leaseTtlMs / 2));
 	let nextAttemptAtMs = 0;
+	let acquiring: Promise<boolean> | undefined;
 
 	return {
 		shouldRunTick: async (nowMs) => {
-			if (nowMs < nextAttemptAtMs) {
+			if (acquiring !== undefined || nowMs < nextAttemptAtMs) {
 				return false;
 			}
 			const nowIso = new Date(nowMs).toISOString();
 			const expiresAtIso = new Date(nowMs + leaseTtlMs).toISOString();
-			const won = await store.tryAcquireMaintenanceLease(
+			acquiring = store.tryAcquireMaintenanceLease(
 				maintenanceLeaseName,
 				holderId,
 				nowIso,
 				expiresAtIso,
 			);
-			nextAttemptAtMs = won ? 0 : nowMs + followerBackoffMs;
-			return won;
+			try {
+				const won = await acquiring;
+				nextAttemptAtMs = won ? 0 : nowMs + followerBackoffMs;
+				return won;
+			} finally {
+				acquiring = undefined;
+			}
 		},
 		release: async () => {
+			// An acquire that commits after the delete would keep the lease.
+			await acquiring?.catch(() => undefined);
 			await store
 				.releaseMaintenanceLease(maintenanceLeaseName, holderId)
 				.catch(() => undefined);

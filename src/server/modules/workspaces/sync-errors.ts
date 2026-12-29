@@ -29,7 +29,7 @@ import {
 	WorkspaceNotInitializedError,
 	WorkspaceSyncAbortedError,
 	WorkspaceUnsafeDestinationError,
-} from "./server-workspace.ts";
+} from "./workspace-errors.ts";
 
 export type WorkspaceSyncErrorReason =
 	| "sync_superseded"
@@ -190,7 +190,6 @@ export function workspaceUpdatedEvent(
 		"id" | "memberId" | "backing" | "syncMode" | "remoteRevision"
 	>,
 	fields: {
-		remoteRevision?: number;
 		lastSyncedAt?: string | null;
 		lastSyncError?: string | null;
 	},
@@ -201,7 +200,7 @@ export function workspaceUpdatedEvent(
 		memberId: workspace.memberId,
 		backing: workspace.backing,
 		syncMode: workspace.syncMode,
-		remoteRevision: fields.remoteRevision ?? workspace.remoteRevision,
+		remoteRevision: workspace.remoteRevision,
 		...(fields.lastSyncedAt === undefined
 			? {}
 			: { lastSyncedAt: fields.lastSyncedAt }),
@@ -211,10 +210,8 @@ export function workspaceUpdatedEvent(
 	};
 }
 
-export const createWorkspaceSyncErrorResponder = (
-	hooks: WorkspaceSyncErrorHooks,
-) => {
-	const respond = (
+export interface WorkspaceSyncErrorResponder {
+	fail(
 		c: Context,
 		workspaceId: WorkspaceId,
 		reason: WorkspaceSyncErrorReason,
@@ -222,7 +219,33 @@ export const createWorkspaceSyncErrorResponder = (
 		code: ApiErrorCode,
 		message: string,
 		syncId?: WorkspaceSyncId,
-	): Response => {
+	): Response;
+	// Answers for a sync that the request itself ran.
+	handleInline(
+		c: Context,
+		error: unknown,
+		workspaceId: WorkspaceId,
+		syncId: WorkspaceSyncId,
+	): Response;
+	handleConflict(
+		c: Context,
+		error: unknown,
+		workspaceId: WorkspaceId,
+	): Response;
+}
+
+export function createWorkspaceSyncErrorResponder(
+	hooks: WorkspaceSyncErrorHooks,
+): WorkspaceSyncErrorResponder {
+	const respond: WorkspaceSyncErrorResponder["fail"] = (
+		c,
+		workspaceId,
+		reason,
+		status,
+		code,
+		message,
+		syncId,
+	) => {
 		const traceId = currentTraceContext(c.req.raw)?.traceId;
 		hooks.log?.warn("workspace.sync_failed", {
 			workspaceId,
@@ -240,70 +263,27 @@ export const createWorkspaceSyncErrorResponder = (
 		return fail(c, status, code, message);
 	};
 
-	const handleInline = async (
-		c: Context,
-		error: unknown,
-		workspaceId: WorkspaceId,
-		syncId: WorkspaceSyncId,
-		signalAborted: boolean,
-		settleFailed: (message: string) => Promise<void>,
-	): Promise<Response> => {
-		const classified = classifyWorkspaceSyncError(error, signalAborted);
-		if (classified?.superseded === true) {
+	return {
+		fail: respond,
+		handleInline: (c, error, workspaceId, syncId) => {
+			const classified = classifyWorkspaceSyncError(error);
+			if (classified === undefined) throw error;
+			const { reason, status, code, message } = classified;
+			return respond(c, workspaceId, reason, status, code, message, syncId);
+		},
+		handleConflict: (c, error, workspaceId) => {
+			const isAborted = error instanceof WorkspaceSyncAbortedError;
+			if (!isAborted && !(error instanceof WorkspaceIdempotencyConflictError)) {
+				throw error;
+			}
 			return respond(
 				c,
 				workspaceId,
-				classified.reason,
-				classified.status,
-				classified.code,
-				classified.message,
-				syncId,
-			);
-		}
-		const message =
-			error instanceof Error ? error.message.slice(0, 400) : String(error);
-		await settleFailed(message);
-		if (classified !== undefined) {
-			return respond(
-				c,
-				workspaceId,
-				classified.reason,
-				classified.status,
-				classified.code,
-				classified.message,
-				syncId,
-			);
-		}
-		throw error;
-	};
-
-	const handleConflict = (
-		c: Context,
-		error: unknown,
-		workspaceId: WorkspaceId,
-	): Response => {
-		if (error instanceof WorkspaceSyncAbortedError) {
-			return respond(
-				c,
-				workspaceId,
-				"sync_superseded",
+				isAborted ? "sync_superseded" : "idempotency_conflict",
 				409,
 				"invalid_request",
 				error.message,
 			);
-		}
-		if (error instanceof WorkspaceIdempotencyConflictError) {
-			return respond(
-				c,
-				workspaceId,
-				"idempotency_conflict",
-				409,
-				"invalid_request",
-				error.message,
-			);
-		}
-		throw error;
+		},
 	};
-
-	return { fail: respond, handleInline, handleConflict };
-};
+}

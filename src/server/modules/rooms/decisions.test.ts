@@ -25,21 +25,20 @@ import {
 	Sha256,
 } from "../../../../packages/contract/src/workspaces.ts";
 import type { Invite } from "../../store.ts";
+import { patchContext } from "./context-decisions.ts";
 import {
-	abandonUnfinishedRuns,
-	acceptArtifact,
 	acceptInvite,
-	addAgent,
-	finishRun,
 	foundDelivery,
 	type Inviter,
 	inviteState,
 	join,
-	patchContext,
-	planRecovery,
 	postMessage,
 	updateWorkspacePolicy,
 } from "./decisions.ts";
+import { acceptArtifact } from "./edition-decisions.ts";
+import { addAgent } from "./placement.ts";
+import { planRecovery } from "./recovery.ts";
+import { finishRun } from "./run-end.ts";
 
 const deliveryId = newId.delivery();
 
@@ -702,7 +701,7 @@ test("abandoning fails every unfinished run once", () => {
 		finishRun(second.state, run, { kind: "aborted" }),
 	);
 
-	const abandoned = abandonUnfinishedRuns(finishedFirst);
+	const abandoned = planRecovery(finishedFirst, () => undefined, 0, 0).events;
 
 	assert.deepEqual(abandoned, [
 		{
@@ -711,7 +710,8 @@ test("abandoning fails every unfinished run once", () => {
 			outcome: { kind: "failed", failure: { reason: "server-restarted" } },
 		},
 	]);
-	assert.deepEqual(abandonUnfinishedRuns(apply(finishedFirst, abandoned)), []);
+	const recovered = apply(finishedFirst, abandoned);
+	assert.deepEqual(planRecovery(recovered, () => undefined, 0, 0).events, []);
 });
 
 test("a restart keeps a machine run inside the grace from its last heartbeat", () => {

@@ -312,6 +312,9 @@ export async function openGateway(
 	let isOverdue = false;
 	const overdue = setTimeout(() => {
 		isOverdue = true;
+		// What does not come may hold up the end of the test too. Then nobody
+		// reports the error below.
+		process.exitCode = 1;
 		throw new Error("The test waits for something that does not come.");
 	}, 30_000);
 	// Taken here, because the timers of a test may be mocked by then.
@@ -358,7 +361,6 @@ export async function openGateway(
 			},
 		};
 		const rooms = await openRooms({
-			dataDir: dir,
 			store: following(store, calls),
 			log,
 			eventStream,

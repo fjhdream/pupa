@@ -2,56 +2,30 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
-import { routePath } from "hono/route";
-import {
-	parseEdgeRequestId,
-	parseTraceparent,
-} from "../../packages/contract/src/diagnostics/index.ts";
-import {
-	AttachmentMediaType,
-	attachmentLimits,
-	imageNameFromHeader,
-	imageNameHeader,
-	imageSentences,
-	maxBytesForMediaType,
-} from "../../packages/contract/src/images.ts";
-import { machineApi } from "../../packages/contract/src/machine-api.ts";
 import {
 	deliveryInviteSignupJoinsOrg,
 	deliveryInvitesAdmitGuests,
 } from "../../packages/contract/src/orgs.ts";
 import { ownerCommandHoldMs } from "../../packages/contract/src/owner-commands.ts";
 import {
-	type ContractClient,
 	type ContractWindows,
-	contractHeader,
-	contractQuery,
 	defaultWindows,
-	fenceReasonHeader,
-	railwayRequestIdHeader,
-	requestIdHeader,
-	skewOf,
-	traceIdHeader,
-	traceIdQuery,
-	versionOf,
 } from "../../packages/contract/src/version.ts";
-import { artifactLimits } from "../../packages/contract/src/workspaces.ts";
-import {
-	currentTraceContext,
-	runWithRequestTrace,
-} from "../runtime/diagnostics/index.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
+import {
+	answerErrors,
+	guardRequests,
+	limitApi,
+	observeApi,
+} from "./api-middleware.ts";
 import { type Callers, callersOver } from "./callers.ts";
 import type { ServerConfig } from "./config.ts";
 import { connectRoutes } from "./connect-script.ts";
 import { createPostgresEventStream, type EventStream } from "./event-stream.ts";
-import { createGuard, isMachinePath } from "./guard.ts";
-import { fail, notFound } from "./http.ts";
+import { notFound } from "./http.ts";
 import {
 	accountRoutes,
-	BusyError,
 	createPasswords,
 	createSessions,
 	createThrottle,
@@ -68,7 +42,6 @@ import {
 	createDirectoryObjectStore,
 	createS3ObjectStore,
 	type ObjectStore,
-	objectTransferPrefix,
 } from "./modules/images/index.ts";
 import { orgInviteRoutes, orgRoutes } from "./modules/orgs/index.ts";
 import {
@@ -95,19 +68,6 @@ import {
 } from "./rate-limit.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
-import { isInvalidStoredText } from "./stored-text.ts";
-import {
-	annotateRequestRoute,
-	annotateRequestSpan,
-	readActiveOtelContext,
-	recordSpanError,
-} from "./telemetry.ts";
-import {
-	formatServerTiming,
-	initRequestTiming,
-	isServerTimingEnabled,
-	recordTiming,
-} from "./timing.ts";
 
 export type Limits = {
 	hashing: { concurrency: number; queue: number };
@@ -159,15 +119,6 @@ export type PupaApp = {
 	beginDrain(): void;
 	close(): Promise<void>;
 };
-
-const maxBodyBytes = 256 * 1024;
-const secretInPath = /\b(inv|pmt|pss|pek)_[A-Za-z0-9_-]{43}/g;
-const transferTicketInPath = /(\/object-transfer\/)[^/?#]+/gi;
-
-const withoutSecrets = (path: string) =>
-	path
-		.replace(transferTicketInPath, "$1[REDACTED]")
-		.replace(secretInPath, "$1_…");
 
 type Services = {
 	store: Store;
@@ -286,7 +237,6 @@ const build = async (
 			: await loadSandboxesAtStart(sandboxConfig, options.sandboxDriver);
 	let coordinatorRef: DurableRunCoordinator | undefined;
 	const rooms = await openRooms({
-		dataDir: options.dataDir,
 		store,
 		log,
 		eventStream,
@@ -334,7 +284,6 @@ const build = async (
 					holder: eventStream.nodeId,
 				});
 	const closing = new AbortController();
-	const guard = createGuard(options.publicUrl);
 	const sessions = createSessions({
 		store,
 		secure: options.publicUrl?.protocol === "https:",
@@ -381,157 +330,8 @@ const build = async (
 
 	const app = new Hono();
 
-	app.onError((error, c) => {
-		const trace = currentTraceContext(c.req.raw);
-		if (trace !== undefined) {
-			c.header(traceIdHeader, trace.traceId);
-			c.header(requestIdHeader, trace.requestId);
-		}
-		if (error instanceof BusyError) {
-			return fail(
-				c,
-				429,
-				"too_many_attempts",
-				"Too many password checks are waiting. Wait for one to finish, then try that check again.",
-			);
-		}
-		const path = withoutSecrets(c.req.path);
-		if (isInvalidStoredText(error)) {
-			log.warn("http.invalid_text", {
-				method: c.req.method,
-				path,
-				...(trace === undefined
-					? {}
-					: { traceId: trace.traceId, requestId: trace.requestId }),
-			});
-			return fail(
-				c,
-				400,
-				"invalid_request",
-				"This text cannot contain a NUL character.",
-			);
-		}
-		recordSpanError(error);
-		log.error("http.unhandled", {
-			method: c.req.method,
-			path,
-			...(trace === undefined
-				? {}
-				: { traceId: trace.traceId, requestId: trace.requestId }),
-			error,
-		});
-		return fail(
-			c,
-			500,
-			"internal",
-			"The server failed to handle this request. Retry it once. If it fails again, read the server log event http.unhandled.",
-		);
-	});
-
-	app.use("/api/*", async (c, next) => {
-		const incomingTraceId =
-			c.req.header(traceIdHeader) ?? c.req.query(traceIdQuery);
-		const edgeRequestId = parseEdgeRequestId(
-			c.req.header(railwayRequestIdHeader),
-		);
-		const otelTraceId =
-			readActiveOtelContext()?.traceId ??
-			parseTraceparent(c.req.header("traceparent"))?.traceId;
-		const safePath = withoutSecrets(c.req.path);
-		const startedAt = performance.now();
-		await runWithRequestTrace(
-			c.req.raw,
-			{
-				route: safePath,
-				method: c.req.method,
-				incomingTraceId,
-				...(otelTraceId === undefined ? {} : { otelTraceId }),
-				...(edgeRequestId === undefined ? {} : { edgeRequestId }),
-			},
-			async (trace) => {
-				annotateRequestSpan({
-					traceId: trace.traceId,
-					requestId: trace.requestId,
-					...(trace.edgeRequestId === undefined
-						? {}
-						: { edgeRequestId: trace.edgeRequestId }),
-				});
-				c.header(traceIdHeader, trace.traceId);
-				c.header(requestIdHeader, trace.requestId);
-				let matchedRoute: string | undefined;
-				try {
-					await next();
-					const candidateRoute = routePath(c);
-					if (
-						candidateRoute !== undefined &&
-						candidateRoute !== "*" &&
-						candidateRoute !== "/api/*"
-					) {
-						matchedRoute = candidateRoute;
-						annotateRequestRoute(c.req.method, matchedRoute);
-					}
-					const fenceReason = c.res.headers.get(fenceReasonHeader);
-					if (fenceReason !== null) {
-						log.warn("machine.fenced", {
-							reason: fenceReason,
-							status: c.res.status,
-							path: safePath,
-						});
-						diagnostics.recordMachineFence({
-							reason: fenceReason,
-							status: c.res.status,
-							traceId: trace.traceId,
-						});
-					}
-				} finally {
-					c.header(traceIdHeader, trace.traceId);
-					c.header(requestIdHeader, trace.requestId);
-					const status = c.res?.status ?? 500;
-					const durationMs =
-						Math.round((performance.now() - startedAt) * 10) / 10;
-					const level =
-						status >= 500 ? "error" : status >= 400 ? "warn" : "info";
-					log[level]("http.request", {
-						message: `${c.req.method} ${safePath} ${status} ${durationMs}ms [${trace.requestId}]`,
-						method: c.req.method,
-						path: safePath,
-						...(matchedRoute === undefined ? {} : { route: matchedRoute }),
-						status,
-						durationMs,
-					});
-				}
-			},
-		);
-	});
-
-	app.use("/api/*", async (c, next) => {
-		if (!isServerTimingEnabled()) {
-			await next();
-			return;
-		}
-		initRequestTiming(c.req.raw);
-		const startedAt = performance.now();
-		await next();
-		recordTiming(c.req.raw, "total", performance.now() - startedAt);
-		const header = formatServerTiming(c.req.raw);
-		if (header !== undefined) {
-			c.header("Server-Timing", header);
-		}
-	});
-
-	const privateBytes =
-		/^\/api\/(?:deliveries\/[^/]+\/(?:images|artifacts)\/[^/]+|machine\/(?:jobs\/[^/]+\/images\/[^/]+|workspaces\/[^/]+\/(?:artifacts|blobs)\/[^/]+))$/;
-	app.use("/api/*", async (c, next) => {
-		await next();
-		c.header(
-			"Cache-Control",
-			c.req.method === "GET" &&
-				c.res.status === 200 &&
-				privateBytes.test(c.req.path)
-				? "private"
-				: "no-store",
-		);
-	});
+	answerErrors(app, log);
+	observeApi(app, { log, diagnostics });
 
 	app.get("/healthz", async (c) => {
 		c.header("Cache-Control", "no-store");
@@ -559,126 +359,12 @@ const build = async (
 		}
 	});
 
-	app.use("*", async (c, next) => {
-		const rejection = guard({
-			method: c.req.method,
-			path: c.req.path,
-			host: c.req.header("host") ?? new URL(c.req.url).host,
-			origin: c.req.header("origin"),
-			contentType: c.req.header("content-type"),
-		});
-		if (rejection !== null) {
-			return fail(c, rejection.status, rejection.code, rejection.message);
-		}
-		await next();
-	});
-
+	guardRequests(app, options.publicUrl);
 	connectRoutes(app, options.publicUrl);
 
-	const contract = { ...defaultWindows, ...options.contract };
-	app.use("/api/*", async (c, next) => {
-		const client: ContractClient = isMachinePath(c.req.path)
-			? "machine"
-			: "web";
-		const sent = c.req.header(contractHeader) ?? c.req.query(contractQuery);
-		if (
-			sent === undefined &&
-			client === "machine" &&
-			c.req.path === machineApi.jobs.pattern
-		) {
-			log.warn("machine.contract_missing", {
-				hint: "This machine program is older than contract versions. Update Pupa's code on that computer.",
-			});
-		}
-		if (skewOf(versionOf(sent), contract[client]) === "client-too-old") {
-			return fail(
-				c,
-				426,
-				"client_outdated",
-				client === "machine"
-					? "This machine program is too old for this server. Update Pupa's code on that computer, then start the machine again."
-					: "This page is too old for this server. Refresh the page.",
-			);
-		}
-		await next();
-	});
-
-	const imageUpload = /^\/api\/deliveries\/[^/]+\/images$/;
-	const artifactUpload =
-		/^\/api\/(?:deliveries\/[^/]+\/artifacts|machine\/workspaces\/[^/]+\/artifacts)$/;
-	const blobUpload = /^\/api\/machine\/workspaces\/[^/]+\/blobs\/[^/]+$/;
-	const manifestCommit = /^\/api\/machine\/workspaces\/[^/]+\/manifest$/;
-	const imageBodyAllowance = 8 * 1024;
-	const manifestMaxBytes = 2 * 1024 * 1024;
-	app.use(`${objectTransferPrefix}/*`, (c, next) =>
-		bodyLimit({
-			maxSize: attachmentLimits.maxBytes + imageBodyAllowance,
-			onError: () =>
-				fail(
-					c,
-					413,
-					"invalid_request",
-					imageSentences.size(
-						imageNameFromHeader(c.req.header(imageNameHeader)),
-						attachmentLimits.maxBytes,
-					),
-				),
-		})(c, next),
-	);
-	app.use("/api/*", async (c, next) => {
-		if (c.req.method === "POST" && imageUpload.test(c.req.path)) {
-			const name = imageNameFromHeader(c.req.header(imageNameHeader));
-			const declared = AttachmentMediaType.safeParse(
-				c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
-			);
-			const cap = declared.success
-				? maxBytesForMediaType(declared.data)
-				: attachmentLimits.maxBytes;
-			return bodyLimit({
-				maxSize: cap + imageBodyAllowance,
-				onError: () =>
-					declared.success
-						? fail(c, 413, "invalid_request", imageSentences.size(name, cap))
-						: fail(c, 400, "invalid_request", imageSentences.type(name)),
-			})(c, next);
-		}
-		if (
-			(c.req.method === "POST" && artifactUpload.test(c.req.path)) ||
-			(c.req.method === "PUT" && blobUpload.test(c.req.path))
-		) {
-			return bodyLimit({
-				maxSize: artifactLimits.maxBytes + imageBodyAllowance,
-				onError: (c) =>
-					fail(
-						c,
-						413,
-						"invalid_request",
-						"The upload exceeds the 100 MB limit.",
-					),
-			})(c, next);
-		}
-		if (c.req.method === "POST" && manifestCommit.test(c.req.path)) {
-			return bodyLimit({
-				maxSize: manifestMaxBytes,
-				onError: (c) =>
-					fail(
-						c,
-						413,
-						"invalid_request",
-						"The workspace manifest is larger than 2 MB.",
-					),
-			})(c, next);
-		}
-		return bodyLimit({
-			maxSize: maxBodyBytes,
-			onError: (c) =>
-				fail(
-					c,
-					413,
-					"invalid_request",
-					"The request body is larger than 256 kB.",
-				),
-		})(c, next);
+	limitApi(app, {
+		log,
+		contract: { ...defaultWindows, ...options.contract },
 	});
 
 	sessionRoutes(app, services);

@@ -10,7 +10,7 @@ import { delivery, person } from "../../store-test-helpers.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
 import { hashToken } from "../accounts/index.ts";
 import type { MachineLaunch } from "./driver.ts";
-import { createSandboxKeeper } from "./keeper.ts";
+import { createSandboxKeeper, type SandboxSettings } from "./keeper.ts";
 import type { SandboxRef } from "./rows.ts";
 import { createFakeSandboxDriver, type FakeSandbox } from "./testing.ts";
 
@@ -45,7 +45,10 @@ async function world(t: TestContext) {
 	const logged: Logged[] = [];
 	const log = createLogger((line) => logged.push(JSON.parse(line)));
 	const online = { now: false };
-	function keeper(holder: string) {
+	function keeper(
+		holder: string,
+		settings: Pick<SandboxSettings, "closeWaitMs"> = {},
+	) {
 		const made = createSandboxKeeper({
 			store,
 			coordinator: {
@@ -61,6 +64,7 @@ async function world(t: TestContext) {
 				sweepMs: 600_000,
 				leaseMs,
 				settleMs,
+				...settings,
 			},
 			log,
 			holder,
@@ -217,6 +221,49 @@ test("the wake that finds a third launch without a connection replaces the sandb
 	assert.ok(logged.some((line) => line.event === "sandbox.replaced"));
 });
 
+test("a third launch without a connection still replaces the sandbox when that wake cannot open it", async (t) => {
+	const { driver, keeper, machine, advance, owe } = await world(t);
+	const node = keeper("node-a");
+	await node.register(machine);
+	await owe();
+	for (let wake = 0; wake < 3; wake += 1) {
+		await node.sweepOnce();
+		advance(settleMs + 1);
+	}
+	driver.failNext("open");
+	await node.sweepOnce();
+	assert.equal(driver.sandboxes.size, 1);
+
+	for (let wake = 0; wake < 3; wake += 1) {
+		advance(60_000);
+		await node.sweepOnce();
+	}
+	const [first, second, ...more] = sandboxesOf(driver);
+	assert.deepEqual(more, []);
+	assert.equal(first?.destroyed, true);
+	assert.deepEqual(second?.launches, ["started"]);
+});
+
+test("attempts that could not reach the platform do not replace the sandbox", async (t) => {
+	const { driver, keeper, machine, advance, owe } = await world(t);
+	const node = keeper("node-a");
+	await node.register(machine);
+	await node.sweepOnce();
+	const [sandbox] = sandboxesOf(driver);
+	assert.ok(sandbox?.token);
+	await owe();
+	advance(settleMs + 1);
+	driver.failNext("open", 2);
+	for (let wake = 0; wake < 3; wake += 1) {
+		await node.sweepOnce();
+		advance(60_000);
+	}
+
+	assert.equal(driver.sandboxes.size, 1);
+	assert.equal(sandbox.destroyed, false);
+	assert.equal(sandbox.launches.length, 2);
+});
+
 test("a sandbox the platform destroyed is made again at the next wake", async (t) => {
 	const { store, driver, keeper, machine, advance, owe } = await world(t);
 	const node = keeper("node-a");
@@ -304,6 +351,75 @@ test("a machine that is online is left alone while its run goes on", async (t) =
 	advance(settleMs + 1);
 	assert.equal(await node.sweepOnce(), 1);
 	assert.deepEqual(sandboxesOf(driver)[0]?.launches, ["started"]);
+});
+
+async function makesSandboxes(
+	driver: { sandboxes: ReadonlyMap<SandboxRef, FakeSandbox> },
+	count: number,
+) {
+	for (let tries = 0; driver.sandboxes.size < count; tries += 1) {
+		assert.ok(tries < 200, `there are not ${count} sandboxes`);
+		await sleep(10);
+	}
+}
+
+test("a sandbox that is slow to make does not hold up another machine", async (t) => {
+	const { driver, keeper, machine } = await world(t);
+	const node = keeper("node-a");
+	const slow = driver.hold("create");
+	await node.register(machine);
+	node.kick();
+	await slow.reached;
+	try {
+		await node.register({ ...machine, id: newId.machine() });
+		node.kick();
+		await makesSandboxes(driver, 1);
+	} finally {
+		slow.release();
+	}
+});
+
+test("a node with every place taken wakes the next machine when one is free", async (t) => {
+	const { driver, keeper, machine } = await world(t);
+	const node = keeper("node-a");
+	const [first, ...others] = Array.from({ length: 8 }, () =>
+		driver.hold("create"),
+	);
+	assert.ok(first);
+	for (let machines = 0; machines < 9; machines += 1) {
+		await node.register({ ...machine, id: newId.machine() });
+	}
+	node.kick();
+	await Promise.all([first, ...others].map((create) => create.reached));
+	try {
+		node.kick();
+		await sleep(50);
+		assert.equal(driver.sandboxes.size, 0);
+		first.release();
+		await makesSandboxes(driver, 2);
+	} finally {
+		for (const create of [first, ...others]) {
+			create.release();
+		}
+	}
+});
+
+test("closing does not wait for a sandbox that is slow to make", async (t) => {
+	const { driver, keeper, machine } = await world(t);
+	const node = keeper("node-a", { closeWaitMs: 20 });
+	const slow = driver.hold("create");
+	await node.register(machine);
+	node.kick();
+	await slow.reached;
+	try {
+		const outcome = await Promise.race([
+			node.close().then(() => "closed"),
+			sleep(2_000, "still waiting"),
+		]);
+		assert.equal(outcome, "closed");
+	} finally {
+		slow.release();
+	}
 });
 
 test("a run wakeup on the event stream wakes the sandbox without waiting for the next sweep", async (t) => {

@@ -76,18 +76,18 @@ import {
 } from "../images/object-store.ts";
 import { openRooms } from "../rooms/rooms.ts";
 import { createDurableRunCoordinator } from "../runs/durable-runs.ts";
+import { pullServerWorkspace } from "./pull-workspace.ts";
+import { publishOutboxAndPushServerWorkspace } from "./push-workspace.ts";
+import { publishRoomArtifact } from "./room-artifacts.ts";
+import { serverWorkspaceRoot } from "./server-workspace.ts";
 import {
-	publishOutboxAndPushServerWorkspace,
-	publishRoomArtifact,
-	pullServerWorkspace,
-	serverWorkspaceRoot,
 	WorkspaceBlobUnavailableError,
 	WorkspaceFileChangedError,
 	WorkspaceManifestConflictError,
 	WorkspaceNotInitializedError,
 	WorkspaceSyncAbortedError,
 	WorkspaceUnsafeDestinationError,
-} from "./server-workspace.ts";
+} from "./workspace-errors.ts";
 
 const sha256Of = (bytes: Uint8Array): Sha256 =>
 	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));

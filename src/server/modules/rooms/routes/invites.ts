@@ -29,13 +29,13 @@ import {
 	inviteState,
 	inviteTo,
 	join,
-	type Rejection,
 	usableInvite,
 } from "../decisions.ts";
+import type { Rejection } from "../rejections.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { RoomsStore } from "../store.ts";
-import { seatedIn } from "./deliveries.ts";
+import { seatedIn } from "./gates.ts";
 
 export const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 

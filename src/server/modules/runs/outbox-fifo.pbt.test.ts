@@ -506,7 +506,6 @@ test("PBT: multi-run per-agent FIFO, cancel finality, stale epoch fencing & reco
 				sweepIntervalMs: 0,
 			});
 			const rooms = await openRooms({
-				dataDir: dir,
 				store,
 				log,
 				eventStream,

@@ -82,7 +82,8 @@ test("S3 object store installs staging lifecycle rules, presigns direct PUT/GET,
 	assert.equal(head.bytes, png.byteLength);
 	assert.equal(magicMatches("image/png", head.headerBytes), true);
 
-	assert.equal(await store.promoteToCommitted(stagingKey, committedKey), true);
+	assert.equal(await store.copyObject(stagingKey, committedKey), true);
+	await store.deleteObject(stagingKey);
 	assert.equal(s3.runLifecycleExpiration(), 1);
 	assert.deepEqual(s3.objectKeys(), [committedKey]);
 
@@ -141,10 +142,8 @@ test("directory object store verifies transfer tickets, promotes claims, and rec
 
 	await store.putObject(keptStaging, png, "image/png");
 	await store.putObject(staleStaging, png, "image/png");
-	assert.equal(
-		await store.promoteToCommitted(keptStaging, keptCommitted),
-		true,
-	);
+	assert.equal(await store.copyObject(keptStaging, keptCommitted), true);
+	await store.deleteObject(keptStaging);
 
 	const swept = await store.sweepExpiredStaging?.(Date.now() + 1_000);
 	assert.equal(swept, 1);

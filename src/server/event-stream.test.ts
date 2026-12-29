@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { connect, createServer, type Socket } from "node:net";
 import { describe, type TestContext, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import pg from "pg";
 import type {
 	RunStep,
 	TimelineEvent,
@@ -211,6 +214,170 @@ test("a subscriber catches up after a failed read of the events it missed", asyn
 	await stream.publishEvents(deliveryId, events.slice(2));
 	await eventually(() => live.length === 3, "all three events arrive");
 	assert.deepEqual(live, [1, 2, 3]);
+});
+
+test("an event published while a catch-up is ending still arrives", async () => {
+	const store = await openPostgresStore(await createTestDatabase());
+	try {
+		const deliveryId = newId.delivery();
+		const [e1, e2, e3] = [1, 2, 3].map((seq) =>
+			makeEvent(deliveryId, seq, "news"),
+		);
+		assert.ok(e1 && e2 && e3);
+		for (let ticks = 0; ticks < 12; ticks += 1) {
+			let missed: TimelineEvent[] = [];
+			const reading = Promise.withResolvers<TimelineEvent[]>();
+			const stream = createLocalEventStream({
+				store: {
+					...store,
+					eventsAfter: () =>
+						missed.length === 0 ? Promise.resolve([]) : reading.promise,
+				},
+			});
+			const live: number[] = [];
+			const sub = stream.subscribe(deliveryId, 0, ({ seq }) => live.push(seq));
+			await Array.fromAsync(sub.replay);
+			missed = [e1, e2];
+			await stream.publishEvents(deliveryId, [e2]);
+			reading.resolve(missed);
+			for (let tick = 0; tick < ticks; tick += 1) {
+				await Promise.resolve();
+			}
+			await stream.publishEvents(deliveryId, [e3]);
+			await new Promise((resolve) => setImmediate(resolve));
+			sub.unsubscribe();
+			assert.deepEqual(live, [1, 2, 3], `published after ${ticks} ticks`);
+		}
+	} finally {
+		await store.close();
+	}
+});
+
+async function listenersOf(admin: pg.Client) {
+	const { rows } = await admin.query<{ pid: number }>(
+		`SELECT pid FROM pg_stat_activity
+		WHERE datname = current_database() AND application_name = 'pupa-stream-sub'`,
+	);
+	return rows.map(({ pid }) => pid);
+}
+
+test("a listener that fails while it reconnects is replaced by one connection, and close ends it", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const store = await openPostgresStore(databaseUrl);
+	const admin = new pg.Client({ connectionString: databaseUrl });
+	await admin.connect();
+	let failures = 0;
+	const failed: string[] = [];
+	const stream = await createPostgresEventStream({
+		databaseUrl,
+		store: {
+			...store,
+			eventsAfter: async (...args) => {
+				if (failures > 0) {
+					failures -= 1;
+					throw new Error("the database is restarting");
+				}
+				return store.eventsAfter(...args);
+			},
+		},
+		log: createLogger((line) => failed.push(line)),
+	});
+	t.after(async () => {
+		await stream.close();
+		await store.close();
+		await admin.end();
+	});
+	const sub = stream.subscribe(newId.delivery(), 0, () => {});
+	t.after(() => sub.unsubscribe());
+	await Array.fromAsync(sub.replay);
+
+	const [firstPid] = await listenersOf(admin);
+	assert.ok(firstPid);
+	failures = 1;
+	await admin.query("SELECT pg_terminate_backend($1)", [firstPid]);
+	await eventually(
+		() => failed.some((line) => line.includes("stream.listener_failed")),
+		"the first reconnect fails while it catches up",
+	);
+	await eventually(
+		async () => (await listenersOf(admin)).length > 0,
+		"a listener is back",
+	);
+	await sleep(750);
+	assert.equal((await listenersOf(admin)).length, 1);
+
+	const signals: string[] = [];
+	const other = await createPostgresEventStream({
+		databaseUrl,
+		store,
+		log: silent,
+	});
+	t.after(() => other.close());
+	stream.onControl((signal) => signals.push(signal.kind));
+	await other.publishControl({ kind: "outbox.wakeup" });
+	await eventually(() => signals.length > 0, "the signal arrives");
+	await sleep(50);
+	assert.deepEqual(signals, ["outbox.wakeup"]);
+
+	await other.close();
+	await stream.close();
+	await eventually(
+		async () => (await listenersOf(admin)).length === 0,
+		"close ends every listener",
+	);
+});
+
+test("closing the stream ends a listener that is still connecting", async (t) => {
+	const databaseUrl = new URL(await createTestDatabase());
+	const store = await openPostgresStore(databaseUrl.href);
+	const target = {
+		host: databaseUrl.hostname,
+		port: Number(databaseUrl.port),
+	};
+	let answers = true;
+	const clients = new Set<Socket>();
+	const proxy = createServer((client) => {
+		clients.add(client);
+		client.on("error", () => {});
+		client.on("close", () => clients.delete(client));
+		if (!answers) {
+			client.resume();
+			return;
+		}
+		const upstream = connect(target);
+		upstream.on("error", () => client.destroy());
+		client.on("close", () => upstream.destroy());
+		client.pipe(upstream).pipe(client);
+	});
+	await new Promise<void>((resolve) =>
+		proxy.listen(0, "127.0.0.1", () => resolve()),
+	);
+	const address = proxy.address();
+	assert.ok(address !== null && typeof address === "object");
+	databaseUrl.hostname = "127.0.0.1";
+	databaseUrl.port = String(address.port);
+	const stream = await createPostgresEventStream({
+		databaseUrl: databaseUrl.href,
+		store,
+		log: silent,
+	});
+	t.after(async () => {
+		await stream.close();
+		for (const client of clients) {
+			client.destroy();
+		}
+		await new Promise((resolve) => proxy.close(resolve));
+		await store.close();
+	});
+
+	answers = false;
+	for (const client of clients) {
+		client.destroy();
+	}
+	await eventually(() => clients.size === 0, "the first listener is gone");
+	await eventually(() => clients.size === 1, "the listener reconnects");
+	await stream.close();
+	await eventually(() => clients.size === 0, "its connection ends");
 });
 
 test("EventStream isolates subscriber ALS traces from publishers on direct delivery and gap catch-up", async (t) => {

@@ -85,7 +85,6 @@ async function idleMachine(t: TestContext): Promise<IdleMachine> {
 		sweepIntervalMs: 0,
 	});
 	const rooms = await openRooms({
-		dataDir: dir,
 		store,
 		log,
 		eventStream,

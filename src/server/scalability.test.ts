@@ -15,6 +15,7 @@ import {
 	paths,
 	UploadedArtifact,
 } from "../../packages/contract/src/web-api.ts";
+import { createPooledMachineTransport } from "../machine/transport.ts";
 import {
 	fetchLatestArtifacts,
 	publishOutboxArtifacts,
@@ -414,9 +415,12 @@ test("direct S3 transfer works end-to-end for web artifacts and machine workspac
 	const pushWs = executionWorkspace({ rootPath: join(tempDir(), "push-ws") });
 	ensureExecutionWorkspace(pushWs);
 	writeFileSync(join(pushWs.rootPath, "draft.md"), "# Direct blob sync\n");
+	const transport = createPooledMachineTransport();
+	t.after(() => transport.close());
 	const pushed = await pushRemoteDesk({
 		serverUrl: http.url,
 		token,
+		transport,
 		workspaceId: workspace.id,
 		executionWs: pushWs,
 	});
@@ -428,6 +432,7 @@ test("direct S3 transfer works end-to-end for web artifacts and machine workspac
 	const pulled = await pullRemoteDesk({
 		serverUrl: http.url,
 		token,
+		transport,
 		workspaceId: workspace.id,
 		executionWs: pullWs,
 	});
@@ -443,6 +448,7 @@ test("direct S3 transfer works end-to-end for web artifacts and machine workspac
 	const outboxPublished = await publishOutboxArtifacts({
 		serverUrl: http.url,
 		token,
+		transport,
 		workspaceId: workspace.id,
 		executionWs: pullWs,
 	});
@@ -453,6 +459,7 @@ test("direct S3 transfer works end-to-end for web artifacts and machine workspac
 	const latest = await fetchLatestArtifacts({
 		serverUrl: http.url,
 		token,
+		transport,
 		workspaceId: workspace.id,
 	});
 	assert.ok(latest.length >= 2);
@@ -464,6 +471,7 @@ test("direct S3 transfer works end-to-end for web artifacts and machine workspac
 	await stageRoomArtifacts({
 		serverUrl: http.url,
 		token,
+		transport,
 		workspaceId: workspace.id,
 		artifacts: latest,
 		executionWs: stageWs,

@@ -21,7 +21,7 @@ import {
 import { timeSpan, timeSync } from "../../../timing.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import type { RoomsStore } from "../store.ts";
-import type { ReadSeat } from "./deliveries.ts";
+import type { ReadSeat } from "./gates.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const maxStreamsPerSession = 16;

@@ -469,7 +469,7 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 			},
 		],
 	});
-	await directStore.releaseRoomLease(delivery.id, crashedHolder, lease.epoch);
+	await directStore.parkRoomLease(delivery.id, crashedHolder, lease.epoch);
 
 	const outboxEvents = await readEvents(clientB, delivery.id, finishedRuns(1));
 	assert.equal(serverRuns, 1);

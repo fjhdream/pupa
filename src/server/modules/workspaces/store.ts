@@ -111,9 +111,77 @@ export type WorkspacesStore = RoomsStore &
 		| "updateWorkspacePolicy"
 		| "workspace"
 		| "workspaceByMember"
+		| "workspaceSync"
 		| "durableRun"
 		| "machineByToken"
 	>;
+
+type SyncRequest = Parameters<Store["enqueueWorkspaceSync"]>[0];
+
+// A sync starts as pending, or running under the claim of `claimOwner`.
+async function insertSync(
+	{ one }: Pick<StoreSql, "one">,
+	{
+		id,
+		workspaceId,
+		deliveryId,
+		machineId,
+		direction,
+		requestedBy,
+		createdAt,
+	}: SyncRequest,
+	claimOwner?: string,
+): Promise<WorkspaceSyncRecord> {
+	const isClaimed = claimOwner !== undefined;
+	const inserted = await one(
+		`INSERT INTO workspace_syncs (
+			id, workspace_id, delivery_id, machine_id, direction, status,
+			claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, $9, $10, $10)
+		RETURNING ${workspaceSyncColumns}`,
+		[
+			id,
+			workspaceId,
+			deliveryId,
+			machineId,
+			direction,
+			isClaimed ? "running" : "pending",
+			claimOwner ?? null,
+			isClaimed ? 1 : 0,
+			requestedBy,
+			createdAt,
+		],
+		(row) => WorkspaceSyncRow.parse(row),
+	);
+	if (inserted === undefined) {
+		throw new Error(`Failed to enqueue workspace sync ${id}.`);
+	}
+	return inserted;
+}
+
+type HeldClaim = Parameters<Store["renewServerWorkspaceSync"]>[0];
+
+// Changes a server sync while the caller still holds its claim. `set` may name
+// the time as $4 and `values` from $5 on.
+function updateHeldSync(
+	{ one }: Pick<StoreSql, "one">,
+	{ syncId, claimOwner, claimEpoch, updatedAt }: HeldClaim,
+	set: string,
+	values: ReadonlyArray<string | null> = [],
+): Promise<WorkspaceSyncRecord | undefined> {
+	return one(
+		`UPDATE workspace_syncs
+		SET ${set}
+		WHERE id = $1
+			AND machine_id IS NULL
+			AND status = 'running'
+			AND claim_owner = $2
+			AND claim_epoch = $3
+		RETURNING ${workspaceSyncColumns}`,
+		[syncId, claimOwner, claimEpoch, updatedAt, ...values],
+		(row) => WorkspaceSyncRow.parse(row),
+	);
+}
 
 export const workspacesStoreOver = (
 	{ query, one, many, transaction, inTransaction }: StoreSql,
@@ -233,36 +301,7 @@ export const workspacesStoreOver = (
 			currentRevision: current,
 		};
 	},
-	enqueueWorkspaceSync: async ({
-		id,
-		workspaceId,
-		deliveryId,
-		machineId,
-		direction,
-		requestedBy,
-		createdAt,
-	}) => {
-		const inserted = await one(
-			`INSERT INTO workspace_syncs (
-				id, workspace_id, delivery_id, machine_id, direction, status, claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at
-			) VALUES ($1, $2, $3, $4, $5, 'pending', NULL, 0, NULL, $6, $7, $7)
-			RETURNING ${workspaceSyncColumns}`,
-			[
-				id,
-				workspaceId,
-				deliveryId,
-				machineId,
-				direction,
-				requestedBy,
-				createdAt,
-			],
-			(row) => WorkspaceSyncRow.parse(row),
-		);
-		if (inserted === undefined) {
-			throw new Error(`Failed to enqueue workspace sync ${id}.`);
-		}
-		return inserted;
-	},
+	enqueueWorkspaceSync: (request) => insertSync({ one }, request),
 	claimPendingWorkspaceSyncs: async (machineId, updatedAt, staleBeforeIso) => {
 		const returning = workspaceSyncColumns
 			.split(", ")
@@ -332,15 +371,12 @@ export const workspacesStoreOver = (
 			(row) => WorkspaceSyncRow.parse(row),
 		),
 	enqueueOrClaimServerWorkspaceSync: async ({
-		id,
-		workspaceId,
-		deliveryId,
-		direction,
-		requestedBy,
 		claimOwner,
-		createdAt,
 		claimImmediately,
+		...input
 	}) => {
+		const request = { ...input, machineId: null };
+		const { workspaceId, deliveryId } = request;
 		const run = async () => {
 			// Lock the workspace row first (global lock order:
 			// workspaces -> workspace_syncs -> durable_runs) so inline HTTP
@@ -382,42 +418,16 @@ export const workspacesStoreOver = (
 								(row) => IdRow.parse(row).id,
 							);
 				if (busySync === undefined && busyRun === undefined) {
-					const claimed = await one(
-						`INSERT INTO workspace_syncs (
-							id, workspace_id, delivery_id, machine_id, direction, status,
-							claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at
-						) VALUES ($1, $2, $3, NULL, $4, 'running', $5, 1, NULL, $6, $7, $7)
-						RETURNING ${workspaceSyncColumns}`,
-						[
-							id,
-							workspaceId,
-							deliveryId,
-							direction,
-							claimOwner,
-							requestedBy,
-							createdAt,
-						],
-						(row) => WorkspaceSyncRow.parse(row),
-					);
-					if (claimed === undefined) {
-						throw new Error(`Failed to claim workspace sync ${id}.`);
-					}
-					return { kind: "claimed" as const, sync: claimed };
+					return {
+						kind: "claimed" as const,
+						sync: await insertSync({ one }, request, claimOwner),
+					};
 				}
 			}
-			const queued = await one(
-				`INSERT INTO workspace_syncs (
-					id, workspace_id, delivery_id, machine_id, direction, status,
-					claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at
-				) VALUES ($1, $2, $3, NULL, $4, 'pending', NULL, 0, NULL, $5, $6, $6)
-				RETURNING ${workspaceSyncColumns}`,
-				[id, workspaceId, deliveryId, direction, requestedBy, createdAt],
-				(row) => WorkspaceSyncRow.parse(row),
-			);
-			if (queued === undefined) {
-				throw new Error(`Failed to enqueue workspace sync ${id}.`);
-			}
-			return { kind: "queued" as const, sync: queued };
+			return {
+				kind: "queued" as const,
+				sync: await insertSync({ one }, request),
+			};
 		};
 		return inTransaction() ? run() : transaction("runs", run);
 	},
@@ -428,35 +438,22 @@ export const workspacesStoreOver = (
 		excludeWorkspaceIds,
 	) => {
 		const excluded = new Set(excludeWorkspaceIds ?? []);
-		const candidates =
-			staleBeforeIso === undefined
-				? await many(
-						`SELECT id, workspace_id FROM workspace_syncs
-						WHERE machine_id IS NULL AND status = 'pending'
-						ORDER BY created_at ASC, id ASC`,
-						[],
-						(row) =>
-							z
-								.object({
-									id: WorkspaceSyncId,
-									workspace_id: WorkspaceId,
-								})
-								.parse(row),
-					)
-				: await many(
-						`SELECT id, workspace_id FROM workspace_syncs
-						WHERE machine_id IS NULL
-							AND (status = 'pending' OR (status = 'running' AND updated_at <= $1))
-						ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END ASC, created_at ASC, id ASC`,
-						[staleBeforeIso],
-						(row) =>
-							z
-								.object({
-									id: WorkspaceSyncId,
-									workspace_id: WorkspaceId,
-								})
-								.parse(row),
-					);
+		// Without a time no running sync is stale: nothing compares to null.
+		const staleBefore = staleBeforeIso ?? null;
+		const candidates = await many(
+			`SELECT id, workspace_id FROM workspace_syncs
+			WHERE machine_id IS NULL
+				AND (status = 'pending' OR (status = 'running' AND updated_at <= $1))
+			ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END ASC, created_at ASC, id ASC`,
+			[staleBefore],
+			(row) =>
+				z
+					.object({
+						id: WorkspaceSyncId,
+						workspace_id: WorkspaceId,
+					})
+					.parse(row),
+		);
 		const claimed: WorkspaceSyncRecord[] = [];
 		for (const { id, workspace_id: workspaceId } of candidates) {
 			if (excluded.has(workspaceId)) continue;
@@ -472,94 +469,62 @@ export const workspacesStoreOver = (
 					FOR UPDATE`,
 					[workspaceId],
 				);
-				if (staleBeforeIso !== undefined) {
-					// Fence and demote other stale running server syncs (or this stale
-					// row if a fresher running sync already exists) under the workspace
-					// row lock so pre-existing duplicate claims cannot deadlock recovery.
-					await query(
-						`UPDATE workspace_syncs
-						SET status = 'pending',
-							claim_owner = NULL,
-							claim_epoch = claim_epoch + 1,
-							updated_at = $4
-						WHERE workspace_id = $1
-							AND machine_id IS NULL
-							AND status = 'running'
-							AND updated_at <= $3
-							AND (
-								id != $2
-								OR EXISTS (
-									SELECT 1 FROM workspace_syncs fresh
-									WHERE fresh.workspace_id = $1
-										AND fresh.machine_id IS NULL
-										AND fresh.status = 'running'
-										AND fresh.id != workspace_syncs.id
-										AND fresh.updated_at > $3
-								)
-							)`,
-						[workspaceId, id, staleBeforeIso, updatedAt],
-					);
-				}
-				return staleBeforeIso === undefined
-					? await one(
-							`UPDATE workspace_syncs
-							SET status = 'running',
-								claim_owner = $2,
-								claim_epoch = claim_epoch + 1,
-								updated_at = $3
-							WHERE id = $1
-								AND machine_id IS NULL
-								AND status = 'pending'
-								AND NOT EXISTS (
-									SELECT 1 FROM workspace_syncs active
-									WHERE active.workspace_id = workspace_syncs.workspace_id
-										AND active.machine_id IS NULL
-										AND active.status = 'running'
-								)
-								AND NOT EXISTS (
-									SELECT 1 FROM workspaces w
-									JOIN durable_runs r
-										ON r.delivery_id = w.delivery_id
-										AND r.agent_id = w.member_id
-									WHERE w.id = workspace_syncs.workspace_id
-										AND w.host_kind = 'server'
-										AND r.host_kind = 'server'
-										AND r.status IN ('leased', 'settling')
-								)
-							RETURNING ${workspaceSyncColumns}`,
-							[id, owner, updatedAt],
-							(item) => WorkspaceSyncRow.parse(item),
+				// Fence and demote other stale running server syncs (or this stale
+				// row if a fresher running sync already exists) under the workspace
+				// row lock so pre-existing duplicate claims cannot deadlock recovery.
+				await query(
+					`UPDATE workspace_syncs
+					SET status = 'pending',
+						claim_owner = NULL,
+						claim_epoch = claim_epoch + 1,
+						updated_at = $4
+					WHERE workspace_id = $1
+						AND machine_id IS NULL
+						AND status = 'running'
+						AND updated_at <= $3
+						AND (
+							id != $2
+							OR EXISTS (
+								SELECT 1 FROM workspace_syncs fresh
+								WHERE fresh.workspace_id = $1
+									AND fresh.machine_id IS NULL
+									AND fresh.status = 'running'
+									AND fresh.id != workspace_syncs.id
+									AND fresh.updated_at > $3
+							)
+						)`,
+					[workspaceId, id, staleBefore, updatedAt],
+				);
+				return one(
+					`UPDATE workspace_syncs
+					SET status = 'running',
+						claim_owner = $2,
+						claim_epoch = claim_epoch + 1,
+						updated_at = $3
+					WHERE id = $1
+						AND machine_id IS NULL
+						AND (status = 'pending' OR (status = 'running' AND updated_at <= $4))
+						AND NOT EXISTS (
+							SELECT 1 FROM workspace_syncs active
+							WHERE active.workspace_id = workspace_syncs.workspace_id
+								AND active.machine_id IS NULL
+								AND active.status = 'running'
+								AND active.id != workspace_syncs.id
 						)
-					: await one(
-							`UPDATE workspace_syncs
-							SET status = 'running',
-								claim_owner = $2,
-								claim_epoch = claim_epoch + 1,
-								updated_at = $3
-							WHERE id = $1
-								AND machine_id IS NULL
-								AND (status = 'pending' OR (status = 'running' AND updated_at <= $4))
-								AND NOT EXISTS (
-									SELECT 1 FROM workspace_syncs active
-									WHERE active.workspace_id = workspace_syncs.workspace_id
-										AND active.machine_id IS NULL
-										AND active.status = 'running'
-										AND active.id != workspace_syncs.id
-								)
-								AND NOT EXISTS (
-									SELECT 1 FROM workspaces w
-									JOIN durable_runs r
-										ON r.delivery_id = w.delivery_id
-										AND r.agent_id = w.member_id
-									WHERE w.id = workspace_syncs.workspace_id
-										AND w.host_kind = 'server'
-										AND r.host_kind = 'server'
-										AND r.status IN ('leased', 'settling')
-								)
-							RETURNING ${workspaceSyncColumns}`,
-							[id, owner, updatedAt, staleBeforeIso],
-							(item) => WorkspaceSyncRow.parse(item),
-						);
+						AND NOT EXISTS (
+							SELECT 1 FROM workspaces w
+							JOIN durable_runs r
+								ON r.delivery_id = w.delivery_id
+								AND r.agent_id = w.member_id
+							WHERE w.id = workspace_syncs.workspace_id
+								AND w.host_kind = 'server'
+								AND r.host_kind = 'server'
+								AND r.status IN ('leased', 'settling')
+						)
+					RETURNING ${workspaceSyncColumns}`,
+					[id, owner, updatedAt, staleBefore],
+					(item) => WorkspaceSyncRow.parse(item),
+				);
 			};
 			const row = inTransaction()
 				? await tryClaim()
@@ -568,62 +533,24 @@ export const workspacesStoreOver = (
 		}
 		return claimed;
 	},
-	renewServerWorkspaceSync: ({ syncId, claimOwner, claimEpoch, updatedAt }) =>
-		one(
-			`UPDATE workspace_syncs
-			SET updated_at = CASE WHEN updated_at < $4 THEN $4 ELSE updated_at END
-			WHERE id = $1
-				AND machine_id IS NULL
-				AND status = 'running'
-				AND claim_owner = $2
-				AND claim_epoch = $3
-			RETURNING ${workspaceSyncColumns}`,
-			[syncId, claimOwner, claimEpoch, updatedAt],
-			(row) => WorkspaceSyncRow.parse(row),
+	renewServerWorkspaceSync: (claim) =>
+		updateHeldSync(
+			{ one },
+			claim,
+			"updated_at = CASE WHEN updated_at < $4 THEN $4 ELSE updated_at END",
 		),
-	releaseServerWorkspaceSync: ({ syncId, claimOwner, claimEpoch, updatedAt }) =>
-		one(
-			`UPDATE workspace_syncs
-			SET status = 'pending',
-				claim_owner = NULL,
-				updated_at = $4
-			WHERE id = $1
-				AND machine_id IS NULL
-				AND status = 'running'
-				AND claim_owner = $2
-				AND claim_epoch = $3
-			RETURNING ${workspaceSyncColumns}`,
-			[syncId, claimOwner, claimEpoch, updatedAt],
-			(row) => WorkspaceSyncRow.parse(row),
+	releaseServerWorkspaceSync: (claim) =>
+		updateHeldSync(
+			{ one },
+			claim,
+			"status = 'pending', claim_owner = NULL, updated_at = $4",
 		),
-	completeServerWorkspaceSync: ({
-		syncId,
-		claimOwner,
-		claimEpoch,
-		ok,
-		error,
-		updatedAt,
-	}) =>
-		one(
-			`UPDATE workspace_syncs
-			SET status = $4,
-				error_text = $5,
-				updated_at = $6
-			WHERE id = $1
-				AND machine_id IS NULL
-				AND status = 'running'
-				AND claim_owner = $2
-				AND claim_epoch = $3
-			RETURNING ${workspaceSyncColumns}`,
-			[
-				syncId,
-				claimOwner,
-				claimEpoch,
-				ok ? "completed" : "failed",
-				ok ? null : (error ?? null),
-				updatedAt,
-			],
-			(row) => WorkspaceSyncRow.parse(row),
+	completeServerWorkspaceSync: ({ ok, error, ...claim }) =>
+		updateHeldSync(
+			{ one },
+			claim,
+			"status = $5, error_text = $6, updated_at = $4",
+			[ok ? "completed" : "failed", ok ? null : (error ?? null)],
 		),
 	completeWorkspaceSync: ({ syncId, machineId, ok, error, updatedAt }) =>
 		one(

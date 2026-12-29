@@ -15,6 +15,7 @@ import {
 	runWithExplicitTrace,
 } from "../runtime/diagnostics/index.ts";
 import type { Logger } from "../runtime/log.ts";
+import { settledWithin } from "./settled-within.ts";
 import type { Store } from "./store.ts";
 
 export const ControlSignal = z.discriminatedUnion("kind", [
@@ -97,22 +98,36 @@ type Subscriber = {
 	ready: boolean;
 	closed: boolean;
 	buffered: Map<number, TimelineEvent>;
-	catchingUp: Promise<void> | undefined;
+	catchingUp: boolean;
 	onEvent: (event: TimelineEvent) => void;
 	runCatchUp: (work: () => Promise<void>) => Promise<void>;
 };
 
+function deliver(sub: Subscriber, event: TimelineEvent): void {
+	sub.cursor = event.seq;
+	sub.onEvent(event);
+}
+
+function deliverBuffered(sub: Subscriber): boolean {
+	let delivered = false;
+	for (;;) {
+		const next = sub.buffered.get(sub.cursor + 1);
+		if (next === undefined) {
+			return delivered;
+		}
+		sub.buffered.delete(next.seq);
+		deliver(sub, next);
+		delivered = true;
+	}
+}
+
 const createDeliveryHub = (store: Store) => {
 	const rooms = new Map<DeliveryId, Set<Subscriber>>();
 
-	const catchUpSubscriber = (
-		deliveryId: DeliveryId,
-		sub: Subscriber,
-	): Promise<void> => {
-		if (sub.closed) return Promise.resolve();
-		if (sub.catchingUp !== undefined) return sub.catchingUp;
-		const work = sub
-			.runCatchUp(async () => {
+	const catchUpSubscriber = (deliveryId: DeliveryId, sub: Subscriber) =>
+		sub.runCatchUp(async () => {
+			sub.catchingUp = true;
+			try {
 				while (!sub.closed) {
 					const missing = await store.eventsAfter(
 						deliveryId,
@@ -123,39 +138,19 @@ const createDeliveryHub = (store: Store) => {
 					for (const event of missing) {
 						if (event.seq <= sub.cursor) continue;
 						sub.buffered.delete(event.seq);
-						sub.cursor = event.seq;
-						sub.onEvent(event);
+						deliver(sub, event);
 					}
-					const nextBuffered = [...sub.buffered.keys()]
-						.filter((seq) => seq > sub.cursor)
-						.sort((a, b) => a - b);
-					let progressed = false;
-					for (const seq of nextBuffered) {
-						if (seq === sub.cursor + 1) {
-							const event = sub.buffered.get(seq);
-							sub.buffered.delete(seq);
-							if (event !== undefined) {
-								sub.cursor = event.seq;
-								sub.onEvent(event);
-								progressed = true;
-							}
-						} else {
-							break;
-						}
-					}
-					const remainingGap = [...sub.buffered.keys()].some(
-						(seq) => seq > sub.cursor + 1,
-					);
+					const progressed = deliverBuffered(sub);
+					const remainingGap = sub.buffered.size > 0;
 					if (!progressed && !remainingGap) break;
 					if (remainingGap && missing.length === 0) break;
 				}
-			})
-			.finally(() => {
-				sub.catchingUp = undefined;
-			});
-		sub.catchingUp = work;
-		return work;
-	};
+			} finally {
+				// Cleared before anything else runs, so no event is left in the
+				// buffer of a catch-up that has already ended.
+				sub.catchingUp = false;
+			}
+		});
 
 	const offer = (deliveryId: DeliveryId, events: readonly TimelineEvent[]) => {
 		const subs = rooms.get(deliveryId);
@@ -168,20 +163,13 @@ const createDeliveryHub = (store: Store) => {
 					sub.recheck = true;
 					continue;
 				}
-				if (sub.catchingUp !== undefined) {
+				if (sub.catchingUp) {
 					sub.buffered.set(event.seq, event);
 					continue;
 				}
 				if (event.seq === sub.cursor + 1) {
-					sub.cursor = event.seq;
-					sub.onEvent(event);
-					for (;;) {
-						const next = sub.buffered.get(sub.cursor + 1);
-						if (next === undefined) break;
-						sub.buffered.delete(sub.cursor + 1);
-						sub.cursor = next.seq;
-						sub.onEvent(next);
-					}
+					deliver(sub, event);
+					deliverBuffered(sub);
 				} else {
 					sub.buffered.set(event.seq, event);
 					// The next event of the room tries again.
@@ -240,7 +228,7 @@ const createDeliveryHub = (store: Store) => {
 			ready: false,
 			closed: false,
 			buffered: new Map(),
-			catchingUp: undefined,
+			catchingUp: false,
 			onEvent: boundOnEvent,
 			runCatchUp,
 		};
@@ -352,6 +340,87 @@ export const createLocalEventStream = ({
 
 const eventsChannel = "pupa_events";
 const controlChannel = "pupa_control";
+const lostRetryMs = 250;
+const failedRetryMs = 500;
+const endWaitMs = 1_000;
+
+interface OpenLink {
+	kind: "open";
+	client: pg.Client;
+	listening: Promise<void>;
+}
+
+type ListenerLink =
+	| OpenLink
+	| { kind: "waiting"; timer: ReturnType<typeof setTimeout> }
+	| { kind: "closed" };
+
+// pg reports one broken connection several times: as an error, as an end, and
+// as the failure of the query under way. Only the first one finds the link
+// open, so each connection is followed by one retry.
+async function openListener({
+	newClient,
+	onNotification,
+	catchUp,
+	log,
+}: {
+	newClient: () => pg.Client;
+	onNotification: (notification: pg.Notification) => void;
+	catchUp: () => Promise<void>;
+	log: Logger;
+}): Promise<{ close(): Promise<void> }> {
+	function retryAfter(client: pg.Client, delayMs: number) {
+		if (link.kind !== "open" || link.client !== client) {
+			return;
+		}
+		client.end().catch(() => undefined);
+		const timer = setTimeout(() => {
+			link = connect(true);
+		}, delayMs);
+		timer.unref();
+		link = { kind: "waiting", timer };
+	}
+
+	async function listen(client: pg.Client, isReconnect: boolean) {
+		try {
+			await client.connect();
+			await client.query(`LISTEN ${eventsChannel}`);
+			await client.query(`LISTEN ${controlChannel}`);
+			if (isReconnect) {
+				await catchUp();
+			}
+		} catch (error) {
+			if (link.kind !== "closed") {
+				log.error("stream.listener_failed", { error });
+			}
+			retryAfter(client, failedRetryMs);
+		}
+	}
+
+	function connect(isReconnect: boolean): OpenLink {
+		const client = newClient();
+		client.on("error", () => retryAfter(client, lostRetryMs));
+		client.on("end", () => retryAfter(client, lostRetryMs));
+		client.on("notification", onNotification);
+		return { kind: "open", client, listening: listen(client, isReconnect) };
+	}
+
+	const first = connect(false);
+	let link: ListenerLink = first;
+	await first.listening;
+
+	return {
+		close: async () => {
+			const last = link;
+			link = { kind: "closed" };
+			if (last.kind === "waiting") {
+				clearTimeout(last.timer);
+			} else if (last.kind === "open") {
+				await settledWithin(last.client.end(), endWaitMs);
+			}
+		},
+	};
+}
 
 export const createPostgresEventStream = async ({
 	databaseUrl,
@@ -377,8 +446,6 @@ export const createPostgresEventStream = async ({
 	publisher.on("error", () => undefined);
 
 	let closed = false;
-	let listener: pg.Client | undefined;
-	let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const handleNotification = (msg: pg.Notification) => {
 		if (msg.payload === undefined) return;
@@ -405,52 +472,21 @@ export const createPostgresEventStream = async ({
 					}
 				}
 			}
-		} catch {}
-	};
-
-	const connectListener = async (isReconnect: boolean) => {
-		if (closed) return;
-		const client = new postgres.Client({
-			connectionString: databaseUrl,
-			application_name: "pupa-stream-sub",
-		});
-		const scheduleReconnect = () => {
-			if (closed || listener !== client) return;
-			listener = undefined;
-			client.end().catch(() => undefined);
-			reconnectTimer = setTimeout(() => {
-				reconnectTimer = undefined;
-				void connectListener(true);
-			}, 250);
-			reconnectTimer.unref();
-		};
-		client.on("error", scheduleReconnect);
-		client.on("end", scheduleReconnect);
-		client.on("notification", handleNotification);
-		try {
-			await client.connect();
-			if (closed) {
-				await client.end().catch(() => undefined);
-				return;
-			}
-			listener = client;
-			await client.query(`LISTEN ${eventsChannel}`);
-			await client.query(`LISTEN ${controlChannel}`);
-			if (isReconnect) await hub.catchUpAll();
-		} catch (error) {
-			client.end().catch(() => undefined);
-			if (!closed) {
-				log.error("stream.listener_failed", { error });
-				reconnectTimer = setTimeout(() => {
-					reconnectTimer = undefined;
-					void connectListener(true);
-				}, 500);
-				reconnectTimer.unref();
-			}
+		} catch {
+			// Not one of ours: any program can notify on these channels.
 		}
 	};
 
-	await connectListener(false);
+	const listener = await openListener({
+		newClient: () =>
+			new postgres.Client({
+				connectionString: databaseUrl,
+				application_name: "pupa-stream-sub",
+			}),
+		onNotification: handleNotification,
+		catchUp: hub.catchUpAll,
+		log,
+	});
 
 	const sendNotify = async (
 		channel: string,
@@ -491,10 +527,7 @@ export const createPostgresEventStream = async ({
 		close: async () => {
 			if (closed) return;
 			closed = true;
-			if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
-			const current = listener;
-			listener = undefined;
-			await current?.end().catch(() => undefined);
+			await listener.close();
 			await publisher.end().catch(() => undefined);
 		},
 	};

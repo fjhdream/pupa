@@ -17,6 +17,7 @@ import { createLogger } from "../../../runtime/log.ts";
 import { WorkspaceScanLimitError } from "../../../runtime/workspace.ts";
 import { createMachine, setUpAdmin, startPupa } from "../../testing.ts";
 import type { DurableRunCoordinator } from "../runs/index.ts";
+import { classifyWorkspaceSyncError } from "../workspaces/sync-errors.ts";
 import {
 	WorkspaceBlobUnavailableError,
 	WorkspaceFileChangedError,
@@ -24,8 +25,7 @@ import {
 	WorkspaceNotInitializedError,
 	WorkspaceSyncAbortedError,
 	WorkspaceUnsafeDestinationError,
-} from "../workspaces/server-workspace.ts";
-import { classifyWorkspaceSyncError } from "../workspaces/sync-errors.ts";
+} from "../workspaces/workspace-errors.ts";
 import { createServerDiagnostics } from "./index.ts";
 
 const quietLog = createLogger(() => {});

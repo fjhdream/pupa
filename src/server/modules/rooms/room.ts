@@ -1,4 +1,4 @@
-import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
 	EventBody,
@@ -17,8 +17,6 @@ import {
 } from "../../store.ts";
 import type { RoomsStore } from "./store.ts";
 
-const detached = new AsyncResource("pupa-room-notify");
-
 type EventBodies =
 	| readonly EventBody[]
 	| ((state: RoomState) => readonly EventBody[]);
@@ -28,17 +26,21 @@ export type Room = {
 	state(): RoomState;
 	epoch(): number;
 	replayedEventsCount(): number;
-	isBusy(): boolean;
-	lastUsedAt(): number;
+	// Undefined while someone uses the room and once it is closed.
+	idleSince(): number | undefined;
+	use<T>(work: () => Promise<T>): Promise<T>;
 	sync(): Promise<void>;
 	transaction<T>(work: () => Promise<T>): Promise<T>;
 	append(bodies: EventBodies): Promise<TimelineEvent[]>;
-	attach(
-		after: number,
-		listener: (event: TimelineEvent) => void,
-	): Promise<{ replay: TimelineEvent[]; unsubscribe(): void }>;
 	passivate(): Promise<void>;
 };
+
+// Only an idle room is evicted. A closed room has left the rooms map, and
+// another object may already serve the delivery, so it takes no more turns.
+type RoomLife =
+	| { kind: "idle"; since: number }
+	| { kind: "in-use"; count: number }
+	| { kind: "closed" };
 
 type TurnContext = {
 	epoch: number;
@@ -125,24 +127,36 @@ export const openRoom = async ({
 	let replayed = initialDelta.length;
 	let state = initialDelta.reduce(reduceRoom, snapshot?.state ?? emptyRoom);
 	let currentEpoch = 0;
-	let activeTurns = 0;
-	let queuedTurns = 0;
-	let usedAt = now();
-	let evicted = false;
+	let life: RoomLife = { kind: "idle", since: now() };
 	let turnChain: Promise<void> = Promise.resolve();
-	const localListeners = new Set<(event: TimelineEvent) => void>();
 
-	const enqueueTurn = <T>(work: () => Promise<T>): Promise<T> => {
-		queuedTurns += 1;
-		const run = turnChain.then(work).finally(() => {
-			queuedTurns -= 1;
+	async function use<T>(work: () => Promise<T>): Promise<T> {
+		if (life.kind !== "closed") {
+			const count = life.kind === "in-use" ? life.count : 0;
+			life = { kind: "in-use", count: count + 1 };
+		}
+		try {
+			return await work();
+		} finally {
+			if (life.kind === "in-use") {
+				life =
+					life.count > 1
+						? { kind: "in-use", count: life.count - 1 }
+						: { kind: "idle", since: now() };
+			}
+		}
+	}
+
+	function enqueueTurn<T>(work: () => Promise<T>): Promise<T> {
+		return use(() => {
+			const turn = turnChain.then(work);
+			turnChain = turn.then(
+				() => undefined,
+				() => undefined,
+			);
+			return turn;
 		});
-		turnChain = run.then(
-			() => undefined,
-			() => undefined,
-		);
-		return run;
-	};
+	}
 
 	const acquireLeaseWithRetry = async () => {
 		const deadline = now() + leaseWaitTimeoutMs;
@@ -171,11 +185,6 @@ export const openRoom = async ({
 		hasQueuedRuns: boolean,
 	) => {
 		if (events.length === 0) return;
-		detached.runInAsyncScope(() => {
-			for (const event of events) {
-				for (const listener of [...localListeners]) listener(event);
-			}
-		});
 		if (eventStream !== undefined) {
 			void eventStream.publishEvents(delivery.id, events);
 		}
@@ -186,8 +195,9 @@ export const openRoom = async ({
 
 	const runOuterTurn = <T>(work: () => Promise<T>): Promise<T> =>
 		enqueueTurn(async () => {
-			activeTurns += 1;
-			usedAt = now();
+			if (life.kind === "closed") {
+				throw new StaleRoomLeaseError(delivery.id, currentEpoch);
+			}
 			let renewalTimer: ReturnType<typeof setInterval> | undefined;
 			let acquiredEpoch = currentEpoch;
 			let committedEvents: TimelineEvent[] = [];
@@ -227,19 +237,19 @@ export const openRoom = async ({
 				} catch (error) {
 					state = priorState;
 					snapshotSeq = priorSnapshotSeq;
-					if (error instanceof StaleRoomLeaseError) {
-						evicted = true;
-						onEvict?.();
-					}
 					throw error;
 				}
 				committedEvents = context.committedEvents;
 				hasQueuedRuns = context.hasQueuedRuns;
+			} catch (error) {
+				if (error instanceof StaleRoomLeaseError) {
+					life = { kind: "closed" };
+					onEvict?.();
+				}
+				throw error;
 			} finally {
 				if (renewalTimer !== undefined) clearInterval(renewalTimer);
-				activeTurns -= 1;
-				usedAt = now();
-				if (activeTurns === 0 && !evicted && acquiredEpoch > 0) {
+				if (life.kind !== "closed" && acquiredEpoch > 0) {
 					await store
 						.parkRoomLease(delivery.id, holderId, acquiredEpoch)
 						.catch(() => undefined);
@@ -254,7 +264,6 @@ export const openRoom = async ({
 			return Promise.resolve();
 		}
 		return enqueueTurn(async () => {
-			usedAt = now();
 			const delta = await store.eventsAfter(delivery.id, state.lastSeq);
 			if (delta.length > 0) {
 				state = delta.reduce(reduceRoom, state);
@@ -321,54 +330,28 @@ export const openRoom = async ({
 		state: () => state,
 		epoch: () => currentEpoch,
 		replayedEventsCount: () => replayed,
-		isBusy: () => queuedTurns > 0 || activeTurns > 0 || localListeners.size > 0,
-		lastUsedAt: () => usedAt,
+		idleSince: () => (life.kind === "idle" ? life.since : undefined),
+		use,
 		sync,
 		transaction,
 		append,
-		attach: async (after, listener) => {
-			if (eventStream !== undefined) {
-				const sub = eventStream.subscribe(delivery.id, after, listener);
-				try {
-					return {
-						replay: (await Array.fromAsync(sub.replay)).flat(),
-						unsubscribe: sub.unsubscribe,
-					};
-				} catch (error) {
-					sub.unsubscribe();
-					throw error;
+		// The last turn: turns queued before it still run, and later ones are
+		// refused. The lease stays parked, since releasing it here could take it
+		// from the object that serves the delivery next.
+		passivate: () =>
+			enqueueTurn(async () => {
+				if (life.kind === "closed") return;
+				life = { kind: "closed" };
+				if (state.lastSeq > snapshotSeq) {
+					await store
+						.saveRoomSnapshot(
+							delivery.id,
+							state.lastSeq,
+							state,
+							new Date(now()).toISOString(),
+						)
+						.catch(() => undefined);
 				}
-			}
-			return store.transaction(delivery.id, async () => {
-				localListeners.add(listener);
-				const replay = await store.eventsAfter(delivery.id, after);
-				return {
-					replay,
-					unsubscribe: () => {
-						localListeners.delete(listener);
-					},
-				};
-			});
-		},
-		passivate: async () => {
-			if (evicted) return;
-			evicted = true;
-			if (state.lastSeq > snapshotSeq) {
-				await store
-					.saveRoomSnapshot(
-						delivery.id,
-						state.lastSeq,
-						state,
-						new Date(now()).toISOString(),
-					)
-					.catch(() => undefined);
-				snapshotSeq = state.lastSeq;
-			}
-			if (currentEpoch > 0) {
-				await store
-					.releaseRoomLease(delivery.id, holderId, currentEpoch)
-					.catch(() => undefined);
-			}
-		},
+			}),
 	};
 };

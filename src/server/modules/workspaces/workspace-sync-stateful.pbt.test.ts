@@ -27,14 +27,14 @@ import { openPostgresStore } from "../../store-postgres.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
 import { tempDir } from "../../testing.ts";
 import { createDirectoryObjectStore } from "../images/object-store.ts";
+import { pullServerWorkspace } from "./pull-workspace.ts";
+import { publishOutboxAndPushServerWorkspace } from "./push-workspace.ts";
+import { publishRoomArtifact } from "./room-artifacts.ts";
 import {
 	WorkspaceSyncAbortedError as AbortErr,
 	WorkspaceManifestConflictError as ConflictErr,
 	WorkspaceIdempotencyConflictError as IdemErr,
-	publishOutboxAndPushServerWorkspace,
-	publishRoomArtifact,
-	pullServerWorkspace,
-} from "./server-workspace.ts";
+} from "./workspace-errors.ts";
 
 const t0 = Date.parse("2026-12-09T00:00:00.000Z");
 const ttl = 30_000;
