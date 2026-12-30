@@ -55,7 +55,6 @@ export type RoomsStore = Pick<
 	| "oweCommandRun"
 	| "parkRoomLease"
 	| "pendingOutboxRunIds"
-	| "releaseRoomLease"
 	| "renewRoomLease"
 	| "roomMembers"
 	| "roomSeat"
@@ -120,7 +119,6 @@ export const roomsStoreOver = (
 	| "acquireRoomLease"
 	| "renewRoomLease"
 	| "parkRoomLease"
-	| "releaseRoomLease"
 	| "roomLease"
 	| "roomSnapshot"
 	| "saveRoomSnapshot"
@@ -308,6 +306,24 @@ export const roomsStoreOver = (
 				],
 			);
 		}
+	};
+
+	const saveRoomSnapshot: Store["saveRoomSnapshot"] = async (
+		deliveryId,
+		seq,
+		state,
+		updatedAt,
+	) => {
+		await query(
+			`INSERT INTO room_snapshots (delivery_id, seq, state_json, updated_at)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (delivery_id) DO UPDATE SET
+				seq = excluded.seq,
+				state_json = excluded.state_json,
+				updated_at = excluded.updated_at
+			WHERE excluded.seq > room_snapshots.seq`,
+			[deliveryId, seq, serializeRoomState(state), updatedAt],
+		);
 	};
 
 	return {
@@ -521,14 +537,6 @@ export const roomsStoreOver = (
 				[deliveryId, holderId, epoch, `idle:${holderId}`],
 			);
 		},
-		releaseRoomLease: async (deliveryId, holderId, epoch) => {
-			await query(
-				`UPDATE room_leases
-				SET holder_id = '', expires_at = '1970-01-01T00:00:00.000Z'
-				WHERE delivery_id = $1 AND (holder_id = $2 OR holder_id = $4) AND epoch = $3`,
-				[deliveryId, holderId, epoch, `idle:${holderId}`],
-			);
-		},
 		roomLease: (deliveryId) =>
 			one(
 				"SELECT holder_id, epoch, expires_at FROM room_leases WHERE delivery_id = $1",
@@ -541,18 +549,7 @@ export const roomsStoreOver = (
 				[deliveryId],
 				(row) => SnapshotRow.parse(row),
 			),
-		saveRoomSnapshot: async (deliveryId, seq, state, updatedAt) => {
-			await query(
-				`INSERT INTO room_snapshots (delivery_id, seq, state_json, updated_at)
-				VALUES ($1, $2, $3, $4)
-				ON CONFLICT (delivery_id) DO UPDATE SET
-					seq = excluded.seq,
-					state_json = excluded.state_json,
-					updated_at = excluded.updated_at
-				WHERE excluded.seq > room_snapshots.seq`,
-				[deliveryId, seq, serializeRoomState(state), updatedAt],
-			);
-		},
+		saveRoomSnapshot,
 		appendRoomEvents: ({
 			deliveryId,
 			holderId,
@@ -580,20 +577,11 @@ export const roomsStoreOver = (
 					await writeEventsAndProjections(events, outboxItems);
 				}
 				if (snapshot !== undefined) {
-					await query(
-						`INSERT INTO room_snapshots (delivery_id, seq, state_json, updated_at)
-						VALUES ($1, $2, $3, $4)
-						ON CONFLICT (delivery_id) DO UPDATE SET
-							seq = excluded.seq,
-							state_json = excluded.state_json,
-							updated_at = excluded.updated_at
-						WHERE excluded.seq > room_snapshots.seq`,
-						[
-							deliveryId,
-							snapshot.seq,
-							serializeRoomState(snapshot.state),
-							snapshot.updatedAt,
-						],
+					await saveRoomSnapshot(
+						deliveryId,
+						snapshot.seq,
+						snapshot.state,
+						snapshot.updatedAt,
 					);
 				}
 			};

@@ -34,7 +34,6 @@ import { MachineList, paths } from "../packages/contract/src/web-api.ts";
 import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 import {
 	changeServerMenuId,
-	copyDiagnosticsMenuId,
 	updateMenuId,
 } from "../src/desktop/menu-template.ts";
 import {
@@ -1527,13 +1526,6 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 		accountMenu(window).locator('button[data-diag-copy="menu"]'),
 	).toHaveCount(0);
 	await window.keyboard.press("Escape");
-
-	expect(
-		await desktop.app.evaluate(
-			({ Menu }, id) => Boolean(Menu.getApplicationMenu()?.getMenuItemById(id)),
-			copyDiagnosticsMenuId,
-		),
-	).toBe(false);
 
 	const snapshotPair = z
 		.object({

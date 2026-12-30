@@ -56,7 +56,9 @@ import {
 	WorkspaceScanLimitError,
 } from "../runtime/workspace.ts";
 import { runMachine } from "./run-machine.ts";
+import { createFetchMachineTransport } from "./transport.ts";
 import {
+	classifyMachineSyncError,
 	executeSyncTask,
 	fetchLatestArtifacts,
 	parseMountSpecs,
@@ -272,7 +274,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.deepEqual(first, { revision: 1, downloaded: 2, unsent: false });
 	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v1");
@@ -287,7 +289,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.deepEqual(second, { revision: 1, downloaded: 0, unsent: false });
 	assert.equal(downloadedBlobs.length, 2);
@@ -311,7 +313,7 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.deepEqual(third, { revision: 2, downloaded: 1, unsent: false });
 	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v2");
@@ -355,13 +357,13 @@ test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, 
 			token,
 			workspaceId,
 			executionWs: ws,
-			fetch: async (input) => {
+			transport: createFetchMachineTransport(async (input) => {
 				const url = new URL(String(input));
 				if (url.pathname === machinePaths.workspaceManifest(workspaceId)) {
 					return Response.json(manifest);
 				}
 				return new Response("tampered-bytes", { status: 200 });
-			},
+			}),
 		}),
 		/SHA-256 mismatch/,
 	);
@@ -452,8 +454,7 @@ test("pushRemoteDesk uploads only missing blobs, commits updated manifest, and i
 		token,
 		workspaceId,
 		executionWs: ws,
-		expectedRevision: 0,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	// Duplicate content across new-a.txt & new-b.txt uploads the blob once, and keep.txt is skipped.
 	assert.deepEqual(pushed, { revision: 5, uploaded: 1 });
@@ -466,7 +467,7 @@ test("pushRemoteDesk uploads only missing blobs, commits updated manifest, and i
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.deepEqual(noop, { revision: 5, uploaded: 0 });
 	assert.equal(commitCount, 1);
@@ -478,7 +479,7 @@ test("pushRemoteDesk uploads only missing blobs, commits updated manifest, and i
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.deepEqual(deleted, { revision: 6, uploaded: 0 });
 	assert.equal(commitCount, 2);
@@ -544,7 +545,7 @@ test("stageRoomArtifacts skips matching files, guards auth headers by origin, cl
 		workspaceId,
 		artifacts: [art1, art2],
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.deepEqual(first, { staged: 2, downloaded: 2, removed: 1 });
 	assert.equal(seenAuth[new URL(serverUrl).origin], `Bearer ${token}`);
@@ -566,7 +567,7 @@ test("stageRoomArtifacts skips matching files, guards auth headers by origin, cl
 		workspaceId,
 		artifacts: [art1, art2],
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.deepEqual(second, { staged: 2, downloaded: 0, removed: 0 });
 	assert.equal(downloads, 2);
@@ -579,7 +580,7 @@ test("stageRoomArtifacts skips matching files, guards auth headers by origin, cl
 		workspaceId,
 		artifacts: [art1, art2],
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(repaired.downloaded, 1);
 	assert.equal(readFileSync(brief, "utf8"), "server-artifact-bytes");
@@ -601,7 +602,7 @@ test("stageRoomArtifacts skips matching files, guards auth headers by origin, cl
 				},
 			],
 			executionWs: ws,
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		/symlink/,
 	);
@@ -650,7 +651,9 @@ test("fetchLatestArtifacts and publishOutboxArtifacts round-trip headers and rem
 			workspaceId,
 			runId,
 			executionWs: ws,
-			fetch: async () => new Response(null, { status: 500 }),
+			transport: createFetchMachineTransport(
+				async () => new Response(null, { status: 500 }),
+			),
 		}),
 		/HTTP 500/,
 	);
@@ -663,7 +666,7 @@ test("fetchLatestArtifacts and publishOutboxArtifacts round-trip headers and rem
 		workspaceId,
 		runId,
 		executionWs: ws,
-		fetch: async (input, init) => {
+		transport: createFetchMachineTransport(async (input, init) => {
 			const url = new URL(String(input));
 			if (
 				url.pathname === machinePaths.createWorkspaceArtifactUpload(workspaceId)
@@ -684,7 +687,7 @@ test("fetchLatestArtifacts and publishOutboxArtifacts round-trip headers and rem
 				),
 			});
 			return Response.json({ artifact: publishedArtifact }, { status: 201 });
-		},
+		}),
 	});
 	assert.deepEqual(published, [publishedArtifact]);
 	assert.deepEqual(captured, [
@@ -702,7 +705,7 @@ test("fetchLatestArtifacts and publishOutboxArtifacts round-trip headers and rem
 		serverUrl,
 		token,
 		workspaceId,
-		fetch: async (input) => {
+		transport: createFetchMachineTransport(async (input) => {
 			const url = new URL(String(input));
 			assert.equal(url.pathname, machinePaths.workspaceArtifacts(workspaceId));
 			assert.equal(publishedArtifact.source.kind, "file");
@@ -722,7 +725,7 @@ test("fetchLatestArtifacts and publishOutboxArtifacts round-trip headers and rem
 					},
 				],
 			});
-		},
+		}),
 	});
 	assert.equal(fetched.length, 1);
 	assert.equal(fetched[0]?.id, publishedArtifact.id);
@@ -760,7 +763,7 @@ test("executeSyncTask runs remote-desk pull/push, skips desk sync on host-mount,
 		task: hostTask,
 		workspacesRoot,
 		mounts,
-		fetch: async (input, init) => {
+		transport: createFetchMachineTransport(async (input, init) => {
 			const url = new URL(String(input));
 			if (url.pathname.includes("/manifest")) {
 				manifestCalls += 1;
@@ -796,7 +799,7 @@ test("executeSyncTask runs remote-desk pull/push, skips desk sync on host-mount,
 				return new Response(null, { status: 204 });
 			}
 			return new Response(null, { status: 404 });
-		},
+		}),
 	});
 	assert.deepEqual(hostResult, { ok: true });
 	assert.equal(manifestCalls, 0);
@@ -826,7 +829,7 @@ test("executeSyncTask runs remote-desk pull/push, skips desk sync on host-mount,
 		task: missingTask,
 		workspacesRoot,
 		mounts,
-		fetch: async (input, init) => {
+		transport: createFetchMachineTransport(async (input, init) => {
 			const url = new URL(String(input));
 			if (
 				url.pathname === machinePaths.completeWorkspaceSync(missingTask.syncId)
@@ -835,7 +838,7 @@ test("executeSyncTask runs remote-desk pull/push, skips desk sync on host-mount,
 				return new Response(null, { status: 204 });
 			}
 			return new Response(null, { status: 404 });
-		},
+		}),
 	});
 	assert.equal(failed.ok, false);
 	assert.deepEqual(completed[1], {
@@ -887,7 +890,7 @@ test("executeSyncTask runs remote-desk pull/push, skips desk sync on host-mount,
 		task: deskTask,
 		workspacesRoot,
 		mounts: [],
-		fetch: async (input, init) => {
+		transport: createFetchMachineTransport(async (input, init) => {
 			const url = new URL(String(input));
 			const method = init?.method ?? "GET";
 			if (
@@ -957,7 +960,7 @@ test("executeSyncTask runs remote-desk pull/push, skips desk sync on host-mount,
 				return new Response(null, { status: 204 });
 			}
 			return new Response(null, { status: 404 });
-		},
+		}),
 	});
 	assert.deepEqual(deskResult, { ok: true, remoteRevision: 2 });
 	assert.deepEqual(deskCompleted, [{ ok: true, remoteRevision: 2 }]);
@@ -1501,7 +1504,7 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(readFileSync(join(ws.rootPath, "foo"), "utf8"), "top-level-foo");
 
@@ -1520,7 +1523,7 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(
 		readFileSync(join(ws.rootPath, "foo", "bar"), "utf8"),
@@ -1542,7 +1545,7 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(readFileSync(join(ws.rootPath, "foo"), "utf8"), "top-level-foo");
 
@@ -1572,7 +1575,7 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		workspaceId,
 		artifacts: [artFile],
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(
 		readFileSync(join(ws.inboxPath, "foo"), "utf8"),
@@ -1585,7 +1588,7 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		workspaceId,
 		artifacts: [artNested],
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(
 		readFileSync(join(ws.inboxPath, "foo", "bar"), "utf8"),
@@ -1598,7 +1601,7 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		workspaceId,
 		artifacts: [artFile],
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(
 		readFileSync(join(ws.inboxPath, "foo"), "utf8"),
@@ -1612,7 +1615,7 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		workspaceId,
 		artifacts: [artFile, artNested],
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(simultaneous.staged, 2);
 	assert.equal(
@@ -1636,10 +1639,10 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: async () => {
+		transport: createFetchMachineTransport(async () => {
 			publishCalls += 1;
 			return new Response(null, { status: 500 });
-		},
+		}),
 	});
 	assert.deepEqual(published, []);
 	assert.equal(publishCalls, 0);
@@ -1655,7 +1658,7 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 			workspaceId,
 			artifacts: [],
 			executionWs: ws,
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		/symlink/,
 	);
@@ -1667,7 +1670,7 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 			workspaceId,
 			artifacts: [artFile],
 			executionWs: ws,
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		/symlink/,
 	);
@@ -1706,7 +1709,7 @@ test("pushRemoteDesk refuses incomplete scans and leaves the remote manifest unt
 			workspaceId,
 			executionWs: ws,
 			scanOptions: { maxFiles: 1 },
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		WorkspaceScanLimitError,
 	);
@@ -1717,7 +1720,7 @@ test("pushRemoteDesk refuses incomplete scans and leaves the remote manifest unt
 			workspaceId,
 			executionWs: ws,
 			scanOptions: { maxBytes: 3 },
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		WorkspaceScanLimitError,
 	);
@@ -1728,7 +1731,7 @@ test("pushRemoteDesk refuses incomplete scans and leaves the remote manifest unt
 			workspaceId,
 			executionWs: ws,
 			scanOptions: { maxTotalBytes: 5 },
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		WorkspaceScanLimitError,
 	);
@@ -1815,7 +1818,7 @@ test("executeSyncTask fetches the full artifact list when inline artifacts hit t
 		},
 		workspacesRoot: root,
 		mounts: [],
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(result.ok, true);
 	assert.equal(completedOk, true);
@@ -1889,7 +1892,7 @@ test("pushRemoteDesk and executeSyncTask(push) reject uninitialized local remote
 		},
 		workspacesRoot: root,
 		mounts: [],
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(syncResult.ok, false);
 	assert.equal(existsSync(coldRoot), false);
@@ -1908,7 +1911,7 @@ test("pushRemoteDesk and executeSyncTask(push) reject uninitialized local remote
 			token,
 			workspaceId,
 			executionWs: unpulledWs,
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		WorkspaceDeskNotInitializedError,
 	);
@@ -2150,7 +2153,7 @@ test("publishOutboxArtifacts preserves outbox files modified while publication i
 		token,
 		workspaceId,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(published.length, 1);
 	assert.equal(uploadedBody, "v1-content");
@@ -2208,7 +2211,6 @@ test("publishOutboxArtifacts sends stable idempotency key and run epoch across r
 		return new Response("not found", { status: 404 });
 	};
 
-	const publishKeys = new Map<string, string>();
 	await assert.rejects(
 		publishOutboxArtifacts({
 			serverUrl,
@@ -2216,9 +2218,8 @@ test("publishOutboxArtifacts sends stable idempotency key and run epoch across r
 			workspaceId,
 			runId,
 			runEpoch: 3,
-			idempotencyKeys: publishKeys,
 			executionWs: ws,
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 	);
 	const published = await publishOutboxArtifacts({
@@ -2227,9 +2228,8 @@ test("publishOutboxArtifacts sends stable idempotency key and run epoch across r
 		workspaceId,
 		runId,
 		runEpoch: 3,
-		idempotencyKeys: publishKeys,
 		executionWs: ws,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(published.length, 1);
 	assert.equal(seenKeys.length, 2);
@@ -2247,7 +2247,7 @@ test("publishOutboxArtifacts sends stable idempotency key and run epoch across r
 			token,
 			workspaceId,
 			executionWs: ws,
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		WorkspaceScanLimitError,
 	);
@@ -2259,7 +2259,7 @@ test("publishOutboxArtifacts sends stable idempotency key and run epoch across r
 			token,
 			workspaceId,
 			executionWs: ws,
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		WorkspaceScanLimitError,
 	);
@@ -2363,7 +2363,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		token,
 		workspaceId,
 		executionWs: sourceWs,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(pushed1.revision, 1);
 	assert.equal(
@@ -2381,7 +2381,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		token,
 		workspaceId,
 		executionWs: targetWs,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(pulled1.downloaded, 2);
 	assert.notEqual(
@@ -2398,7 +2398,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		token,
 		workspaceId,
 		executionWs: sourceWs,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(pushed2.revision, 2);
 	assert.equal(pushed2.uploaded, 0);
@@ -2413,7 +2413,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		token,
 		workspaceId,
 		executionWs: targetWs,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(pulled2.downloaded, 0);
 	assert.equal(blobDownloads, downloadsBeforeToggle);
@@ -2426,7 +2426,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		token,
 		workspaceId,
 		executionWs: sourceWs,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(pushed3.revision, 3);
 	const pulled3 = await pullRemoteDesk({
@@ -2434,7 +2434,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		token,
 		workspaceId,
 		executionWs: targetWs,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(pulled3.downloaded, 0);
 	assert.equal(blobDownloads, downloadsBeforeToggle);
@@ -2470,7 +2470,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 			token,
 			workspaceId,
 			executionWs: targetWs,
-			fetch: flakyFetch,
+			transport: createFetchMachineTransport(flakyFetch),
 		}),
 		TypeError,
 	);
@@ -2486,7 +2486,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		token,
 		workspaceId,
 		executionWs: targetWs,
-		fetch: mockFetch,
+		transport: createFetchMachineTransport(mockFetch),
 	});
 	assert.equal(recovered.revision, 4);
 	assert.equal(recovered.uploaded, 0);
@@ -2518,7 +2518,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 			token,
 			workspaceId,
 			executionWs: targetWs,
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		}),
 		WorkspaceDeskStaleError,
 	);
@@ -2556,11 +2556,11 @@ test("stageRoomArtifacts and pullRemoteDesk revalidate directories after awaited
 					sha256: sha256(payload),
 				},
 			],
-			fetch: async () => {
+			transport: createFetchMachineTransport(async () => {
 				rmSync(ws1.inboxPath, { recursive: true, force: true });
 				symlinkSync(outsideDir, ws1.inboxPath);
 				return new Response(Uint8Array.from(payload), { status: 200 });
-			},
+			}),
 		}),
 		WorkspaceMaterializationError,
 	);
@@ -2579,7 +2579,7 @@ test("stageRoomArtifacts and pullRemoteDesk revalidate directories after awaited
 			token,
 			workspaceId,
 			executionWs: ws2,
-			fetch: async (input) => {
+			transport: createFetchMachineTransport(async (input) => {
 				const url = new URL(String(input));
 				if (url.pathname === machinePaths.workspaceManifest(workspaceId)) {
 					return Response.json({
@@ -2599,7 +2599,7 @@ test("stageRoomArtifacts and pullRemoteDesk revalidate directories after awaited
 				rmSync(join(ws2.rootPath, "sub"), { recursive: true, force: true });
 				symlinkSync(outsideDir, join(ws2.rootPath, "sub"));
 				return new Response(Uint8Array.from(deskBytes), { status: 200 });
-			},
+			}),
 		}),
 		WorkspaceMaterializationError,
 	);
@@ -2633,7 +2633,7 @@ test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories af
 			token,
 			workspaceId,
 			executionWs: ws1,
-			fetch: async (input, init) => {
+			transport: createFetchMachineTransport(async (input, init) => {
 				if (
 					new URL(String(input)).pathname ===
 					machinePaths.createWorkspaceArtifactUpload(workspaceId)
@@ -2674,7 +2674,7 @@ test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories af
 					},
 					{ status: 201 },
 				);
-			},
+			}),
 		}),
 		WorkspaceMaterializationError,
 	);
@@ -2701,7 +2701,7 @@ test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories af
 			token,
 			workspaceId,
 			executionWs: ws2,
-			fetch: async (input, init) => {
+			transport: createFetchMachineTransport(async (input, init) => {
 				if (
 					new URL(String(input)).pathname ===
 					machinePaths.createWorkspaceArtifactUpload(workspaceId)
@@ -2733,7 +2733,7 @@ test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories af
 					},
 					{ status: 201 },
 				);
-			},
+			}),
 		}),
 		WorkspaceMaterializationError,
 	);
@@ -2753,7 +2753,7 @@ test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories af
 			token,
 			workspaceId,
 			executionWs: ws3,
-			fetch: async (input, init) => {
+			transport: createFetchMachineTransport(async (input, init) => {
 				const url = new URL(String(input));
 				const method = init?.method ?? "GET";
 				if (
@@ -2777,7 +2777,7 @@ test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories af
 					);
 				}
 				return new Response(null, { status: 404 });
-			},
+			}),
 		}),
 		WorkspaceMaterializationError,
 	);
@@ -2792,6 +2792,11 @@ function sharedDesk() {
 	const uploads: string[] = [];
 	let revision = 0;
 	let files: WorkspaceFileEntry[] = [];
+	const reports: unknown[] = [];
+	const link = {
+		// Answers a request in the server's place.
+		answer: (_method: string, _path: string): Response | undefined => undefined,
+	};
 	function store(content: string | Uint8Array) {
 		const bytes = Buffer.from(content);
 		blobs.set(sha256(bytes), bytes);
@@ -2809,6 +2814,11 @@ function sharedDesk() {
 		const { pathname } = new URL(String(input));
 		const method = init?.method ?? "GET";
 		const sha = pathname.split("/").at(-1) ?? "";
+		const isReport = pathname.startsWith("/api/machine/workspace-syncs/");
+		if (isReport) reports.push(JSON.parse(String(init?.body)));
+		const early = link.answer(method, pathname);
+		if (early !== undefined) return early;
+		if (isReport) return new Response(null, { status: 204 });
 		if (pathname === machinePaths.commitWorkspaceManifest(workspaceId)) {
 			if (method === "POST") {
 				files = JSON.parse(String(init?.body)).files;
@@ -2827,15 +2837,19 @@ function sharedDesk() {
 			: new Response(null, { status: 404 });
 	};
 	function computer() {
+		const workspacesRoot = tempDir();
 		const executionWs = ensureExecutionWorkspace(
-			executionWorkspace({ id: workspaceId, rootPath: join(tempDir(), "ws") }),
+			executionWorkspace({
+				id: workspaceId,
+				rootPath: join(workspacesRoot, workspaceId),
+			}),
 		);
 		const input = {
 			serverUrl,
 			token,
 			workspaceId,
 			executionWs,
-			fetch: fetchDesk,
+			transport: createFetchMachineTransport(fetchDesk),
 		};
 		return {
 			rootPath: executionWs.rootPath,
@@ -2844,9 +2858,27 @@ function sharedDesk() {
 			pull: () => pullRemoteDesk(input),
 			pullBeforeRun: () => pullRemoteDesk({ ...input, keepUnsent: true }),
 			push: () => pushRemoteDesk(input),
+			sync: (direction: MachineSyncTask["direction"]) =>
+				executeSyncTask({
+					...input,
+					task: {
+						syncId: newId.workspaceSync(),
+						workspaceId,
+						deliveryId: newId.delivery(),
+						backing: { kind: "remote-desk" },
+						direction,
+						remoteRevision: revision,
+						artifacts: [],
+					},
+					workspacesRoot,
+					mounts: [],
+					retryDelaysMs: [1, 1, 1],
+				}),
 		};
 	}
 	return {
+		link,
+		reports,
 		uploads,
 		computer,
 		paths: () => files.map((entry) => entry.path),
@@ -3006,4 +3038,193 @@ test("a workspace that is itself a repository keeps its files, and neither side 
 	rmSync(join(here.rootPath, ".git"), { recursive: true });
 	await assert.rejects(here.push(), WorkspaceDeskStaleError);
 	assert.deepEqual(desk.paths(), ["plan.md"]);
+});
+
+test("a finished sync is reported until the server takes it, and never as a failure", async () => {
+	const desk = sharedDesk();
+	const { rootPath, sync } = desk.computer();
+	const notes = join(rootPath, "notes.md");
+	function refuseReports(...answers: Array<Response | Error>) {
+		desk.link.answer = (_method, path) => {
+			if (!path.endsWith("/complete")) return undefined;
+			const next = answers.shift();
+			if (next instanceof Error) throw next;
+			return next;
+		};
+	}
+
+	writeFileSync(notes, "first");
+	refuseReports(
+		new Response(null, { status: 503 }),
+		new Response(null, { status: 429 }),
+		new TypeError("socket hang up"),
+	);
+	const first = { ok: true, remoteRevision: 1 };
+	assert.deepEqual(await sync("push"), first);
+	assert.deepEqual(desk.reports.splice(0), [first, first, first, first]);
+
+	// The server took the first report and only its answer was lost, so it no
+	// longer knows the sync.
+	writeFileSync(notes, "second");
+	refuseReports(
+		new TypeError("socket hang up"),
+		new Response(null, { status: 404 }),
+	);
+	const second = { ok: true, remoteRevision: 2 };
+	assert.deepEqual(await sync("push"), second);
+	assert.deepEqual(desk.reports.splice(0), [second, second]);
+
+	writeFileSync(notes, "third");
+	refuseReports(
+		...Array.from({ length: 4 }, () => new Response(null, { status: 503 })),
+	);
+	const third = { ok: true, remoteRevision: 3 };
+	assert.deepEqual(await sync("push"), third);
+	assert.deepEqual(desk.reports, [third, third, third, third]);
+});
+
+test("a failed sync is reported until the server takes it", async () => {
+	const desk = sharedDesk();
+	const { rootPath, sync } = desk.computer();
+	writeFileSync(join(rootPath, "notes.md"), "first");
+	desk.link.answer = (method, path) => {
+		if (path.endsWith("/complete")) {
+			return desk.reports.length === 1
+				? new Response(null, { status: 503 })
+				: undefined;
+		}
+		return method === "POST" && path.endsWith("/manifest")
+			? new Response(null, { status: 409 })
+			: undefined;
+	};
+	const failed = {
+		ok: false,
+		error: "Failed to commit workspace manifest (HTTP 409).",
+	};
+	assert.deepEqual(await sync("push"), failed);
+	assert.deepEqual(desk.reports, [failed, failed]);
+});
+
+test("a push someone asked for keeps its files here when it fails, and the next run brings them to the server", async () => {
+	const desk = sharedDesk();
+	desk.commit({ "notes.md": "first" });
+	const here = desk.computer();
+	await here.pull();
+	const notes = join(here.rootPath, "notes.md");
+	writeFileSync(notes, "edited here");
+
+	desk.link.answer = (method) =>
+		method === "PUT" ? new Response(null, { status: 503 }) : undefined;
+	assert.equal((await here.sync("push")).ok, false);
+
+	desk.link.answer = () => undefined;
+	assert.deepEqual(await here.pullBeforeRun(), {
+		revision: 1,
+		downloaded: 0,
+		unsent: true,
+	});
+	assert.equal(readFileSync(notes, "utf8"), "edited here");
+	assert.deepEqual(await here.push(), { revision: 2, uploaded: 1 });
+});
+
+test("a file that only an interrupted pull brought here goes away once the server drops it", async () => {
+	const desk = sharedDesk();
+	desk.commit({ "a.md": "a" });
+	const here = desk.computer();
+	const fresh = desk.computer();
+	await here.pull();
+
+	desk.commit({ "a.md": "a", "b.md": "b", "c.md": "c" });
+	desk.link.answer = (_method, path) =>
+		path.endsWith(sha256("c"))
+			? new Response(null, { status: 503 })
+			: undefined;
+	for (const computer of [here, fresh]) {
+		await assert.rejects(computer.pull(), /c\.md/);
+		assert.equal(existsSync(join(computer.rootPath, "b.md")), true);
+		// Half a pull is no base for a push.
+		await assert.rejects(computer.push(), /pull before pushing/);
+	}
+
+	desk.link.answer = () => undefined;
+	desk.commit({ "a.md": "a", "c.md": "c" });
+	for (const computer of [here, fresh]) {
+		await computer.pull();
+		await computer.push();
+		assert.deepEqual(desk.paths(), ["a.md", "c.md"]);
+	}
+});
+
+test("directories without files make way for a file of the same name, and directories with files stay", async () => {
+	const desk = sharedDesk();
+	desk.commit({ "notes/2026/plan.md": "plan" });
+	const here = desk.computer();
+	await here.pull();
+	const notes = join(here.rootPath, "notes");
+	rmSync(join(notes, "2026", "plan.md"));
+
+	desk.commit({ notes: "one file now" });
+	await here.pull();
+	assert.equal(readFileSync(notes, "utf8"), "one file now");
+
+	mkdirSync(join(here.rootPath, "drafts", "empty"), { recursive: true });
+	writeFileSync(join(here.rootPath, "drafts", "mine.md"), "mine");
+	desk.commit({ drafts: "one file now" });
+	await assert.rejects(here.pull(), /Workspace target is a directory: drafts/);
+	assert.deepEqual(readdirSync(join(here.rootPath, "drafts")).sort(), [
+		"empty",
+		"mine.md",
+	]);
+});
+
+test("a workspace keeps its lock key when its directory first appears", () => {
+	const workspacesRoot = join(tempDir(), "alias");
+	symlinkSync(tempDir(), workspacesRoot);
+	const place = {
+		workspaceId: newId.workspace(),
+		backing: { kind: "remote-desk" as const },
+		workspacesRoot,
+		mounts: [],
+	};
+	const before = workspaceLockKey(place);
+	mkdirSync(join(workspacesRoot, place.workspaceId));
+	assert.equal(workspaceLockKey(place), before);
+});
+
+test("a sync task reports its error without paths of this computer", async () => {
+	const desk = sharedDesk();
+	const { rootPath, sync } = desk.computer();
+	rmSync(rootPath, { recursive: true });
+	symlinkSync(tempDir(), rootPath);
+
+	const failed = {
+		ok: false,
+		error: "Refusing to traverse symlinked directory: .",
+	};
+	assert.deepEqual(await sync("pull"), failed);
+	assert.deepEqual(desk.reports, [failed]);
+});
+
+test("a sync error is classified by what happened, not by the name of the file", async () => {
+	async function codeOf(work: Promise<unknown>) {
+		const error = await work.then(
+			() => undefined,
+			(reason: unknown) => reason,
+		);
+		return classifyMachineSyncError(error).errorCode;
+	}
+	const desk = sharedDesk();
+	const here = desk.computer();
+	const symlinks = join(here.rootPath, "symlinks.md");
+	writeFileSync(symlinks, "before");
+	desk.link.answer = () => {
+		writeFileSync(symlinks, "after");
+		return undefined;
+	};
+	assert.equal(await codeOf(here.push()), "sync_failed");
+
+	desk.link.answer = () => undefined;
+	desk.commit({ "docs/plan.md": "plan" });
+	writeFileSync(join(here.rootPath, "docs"), "a file in the way");
+	assert.equal(await codeOf(here.pull()), "unsafe_destination");
 });

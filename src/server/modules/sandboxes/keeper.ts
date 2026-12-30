@@ -1,6 +1,7 @@
 import type { MachineId } from "../../../../packages/contract/src/ids.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import type { EventStream } from "../../event-stream.ts";
+import { settledWithin } from "../../settled-within.ts";
 import type { MachineRecord } from "../../store.ts";
 import { hashToken, newToken } from "../accounts/index.ts";
 import type { DurableRunCoordinator } from "../runs/index.ts";
@@ -35,6 +36,7 @@ export interface SandboxSettings {
 	sweepMs?: number;
 	leaseMs?: number;
 	settleMs?: number;
+	closeWaitMs?: number;
 }
 
 export interface SandboxKeeper {
@@ -47,8 +49,8 @@ export interface RunningSandboxKeeper extends SandboxKeeper {
 	close(): Promise<void>;
 }
 
-const claimLimit = 8;
-const replaceAfterAttemptsWithoutConnection = 3;
+const maxWakes = 8;
+const replaceEveryAttempts = 3;
 
 function backoffMs(attempts: number) {
 	return Math.min(60_000, 2_000 * 2 ** attempts);
@@ -64,6 +66,16 @@ function attemptsWithoutConnection(row: SandboxRecord): number {
 	if (row.lastError !== null || row.startedAt === null) return row.attempts;
 	const seen = row.lastSeenAt === null ? 0 : Date.parse(row.lastSeenAt);
 	return seen < Date.parse(row.startedAt) ? row.attempts + 1 : 0;
+}
+
+// Replaces at every third attempt, so a wake that fails at one of them leaves
+// the next. Attempts that could not open the sandbox say nothing about it.
+function isDueForReplacement(row: SandboxRecord, attempts: number): boolean {
+	return (
+		attempts > 0 &&
+		attempts % replaceEveryAttempts === 0 &&
+		row.lastError?.step !== "open"
+	);
 }
 
 function stateOf(row: SandboxRecord): Omit<SandboxState, "retryAt"> {
@@ -97,6 +109,7 @@ export function createSandboxKeeper({
 		sweepMs = 5_000,
 		leaseMs = 120_000,
 		settleMs = 15_000,
+		closeWaitMs = 5_000,
 	} = settings;
 	const env: LaunchEnv = {
 		...settings.modelEnv,
@@ -200,7 +213,7 @@ export function createSandboxKeeper({
 				const found = await driver.open(sandboxId);
 				if (found === "gone") {
 					log.warn("sandbox.gone", { machineId, sandboxId });
-				} else if (attempts === replaceAfterAttemptsWithoutConnection) {
+				} else if (isDueForReplacement(row, attempts)) {
 					log.warn("sandbox.replaced", { machineId, sandboxId, attempts });
 					await destroyQuietly(machineId, found);
 				} else {
@@ -264,37 +277,60 @@ export function createSandboxKeeper({
 		}
 	}
 
-	async function sweepOnce() {
+	const waking = new Set<Promise<void>>();
+	let claiming: Promise<void> | undefined;
+	let isSweepOwed = false;
+	let closed = false;
+
+	async function claimAndWake(): Promise<Array<Promise<void>>> {
+		const limit = maxWakes - waking.size;
+		if (limit <= 0) return [];
 		const rows = await store.claimDueSandboxes({
 			holder,
 			now: at(),
 			leaseUntil: at(leaseMs),
 			syncsAskedSince: at(-coordinator.sandboxWakeMs),
-			limit: claimLimit,
+			limit,
 		});
-		await Promise.all(rows.map(wakeHeld));
-		return rows.length;
+		return rows.map((row) => {
+			const wakeOfRow = wakeHeld(row).finally(() => {
+				waking.delete(wakeOfRow);
+				if (isSweepOwed) sweep();
+			});
+			waking.add(wakeOfRow);
+			return wakeOfRow;
+		});
 	}
 
-	let closed = false;
-	let sweeping: Promise<unknown> | undefined;
-	let again = false;
+	// Only the claim is single flight. A slow wake holds one of the places and
+	// leaves the others to the machines that come after it.
 	function sweep() {
 		if (closed) return;
-		if (sweeping !== undefined) {
-			again = true;
+		if (claiming !== undefined || waking.size >= maxWakes) {
+			isSweepOwed = true;
 			return;
 		}
-		sweeping = sweepOnce()
+		isSweepOwed = false;
+		claiming = claimAndWake()
+			.then(() => {})
 			.catch((error: unknown) => log.error("sandbox.sweep_failed", { error }))
 			.finally(() => {
-				sweeping = undefined;
-				if (again) {
-					again = false;
-					sweep();
-				}
+				claiming = undefined;
+				if (isSweepOwed) sweep();
 			});
 	}
+
+	async function sweepOnce() {
+		const wakes = await claimAndWake();
+		await Promise.all(wakes);
+		return wakes.length;
+	}
+
+	async function finishWakes() {
+		await claiming;
+		await Promise.all(waking);
+	}
+
 	const timer = setInterval(sweep, sweepMs);
 	timer.unref();
 	const unsubscribe = wakeups.onControl((signal) => {
@@ -310,7 +346,7 @@ export function createSandboxKeeper({
 			closed = true;
 			clearInterval(timer);
 			unsubscribe();
-			await sweeping;
+			await settledWithin(finishWakes(), closeWaitMs);
 		},
 	};
 }

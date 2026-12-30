@@ -99,3 +99,49 @@ test("a newly published version requires explicit approval of the old file", asy
 	await dialog.getByRole("button", { name: "设为终稿 v1" }).click();
 	await expect(proof.locator(".proof-stamp")).toHaveText("终稿");
 });
+
+test("an approval that fails after switching versions is reported on the version it was for", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "采纳时切换版本");
+	const versions: string[] = [];
+	for (const data of ["一", "二"]) {
+		const response = await request.post(paths.uploadArtifact(id), {
+			headers: {
+				[artifactNameHeader]: "proof.md",
+				"content-type": "text/markdown",
+			},
+			data,
+		});
+		versions.push(UploadedArtifact.parse(await response.json()).artifact.id);
+	}
+	const [first = "", second = ""] = versions;
+	await page.goto(`/d/${id}`);
+	await page
+		.getByRole("log")
+		.getByRole("button", { name: "预览 proof.md v2" })
+		.click();
+	const proof = page.locator(".artifact-proof");
+	const version = proof.getByLabel("选择文件版本");
+	const release = Promise.withResolvers<void>();
+	await page.route("**/artifacts/*/accept", async (route) => {
+		await release.promise;
+		await route.abort();
+	});
+	await proof.getByRole("button", { name: "仅采纳 v2" }).click();
+	await expect(proof.getByRole("button", { name: "采纳中…" })).toBeDisabled();
+
+	await version.selectOption(first);
+	await expect(proof.getByRole("heading", { name: "一" })).toHaveCount(0);
+	const failed = page.waitForEvent("requestfailed");
+	release.resolve();
+	await failed;
+	await expect(
+		proof.getByRole("button", { name: "将 v1 设为终稿" }),
+	).toBeEnabled();
+	await expect(proof.getByRole("alert")).toHaveCount(0);
+	await version.selectOption(second);
+	await expect(proof.getByRole("alert")).toBeVisible();
+	await expect(proof.getByRole("button", { name: "仅采纳 v2" })).toBeEnabled();
+});

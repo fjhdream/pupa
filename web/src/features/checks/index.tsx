@@ -76,21 +76,22 @@ export function CheckProposalRow({
 	memberById: ReadonlyMap<MemberId, Member>;
 	runs: ReadonlyMap<RunId, Run>;
 }) {
-	const [pending, setPending] = useState<CheckId | null>(null);
-	const [failure, setFailure] = useState<ClientError | null>(null);
+	const [requests, setRequests] = useState<
+		ReadonlyMap<CheckId, "pending" | ClientError | null>
+	>(new Map());
 	const first = checks[0];
 	if (first === undefined) return null;
 	const who = memberDisplayName(memberById, first.proposedBy);
 	async function decide(checkId: CheckId, agreed: boolean) {
-		setPending(checkId);
-		setFailure(null);
+		setRequests((current) => new Map(current).set(checkId, "pending"));
 		// Agreeing here authorizes the run: this page says what that means.
 		const result = await api.decideCheck(deliveryId, checkId, {
 			agreed,
 			authorizesRun: agreed,
 		});
-		setPending(null);
-		if (!result.ok) setFailure(result.error);
+		setRequests((current) =>
+			new Map(current).set(checkId, result.ok ? null : result.error),
+		);
 	}
 	return (
 		<section
@@ -110,6 +111,7 @@ export function CheckProposalRow({
 			<ul>
 				{checks.map((check) => {
 					const decision = check.decision;
+					const pending = requests.get(check.id) === "pending";
 					const decider =
 						decision === undefined
 							? ""
@@ -135,7 +137,7 @@ export function CheckProposalRow({
 												`Accept check · ${check.title}`,
 											)}
 											data-check-id={check.id}
-											disabled={pending === check.id}
+											disabled={pending}
 											onClick={() => void decide(check.id, true)}
 										>
 											{t("采用", "Accept")}
@@ -147,7 +149,7 @@ export function CheckProposalRow({
 												`不采用验收标准：${check.title}`,
 												`Decline check · ${check.title}`,
 											)}
-											disabled={pending === check.id}
+											disabled={pending}
 											onClick={() => void decide(check.id, false)}
 										>
 											{t("不采用", "Decline")}
@@ -174,7 +176,7 @@ export function CheckProposalRow({
 													`允许在服务器上运行：${check.title}`,
 													`Allow the server to run · ${check.title}`,
 												)}
-												disabled={pending === check.id}
+												disabled={pending}
 												onClick={() => void decide(check.id, true)}
 											>
 												{t("允许运行", "Allow")}
@@ -188,10 +190,11 @@ export function CheckProposalRow({
 					);
 				})}
 			</ul>
-			<FormError
-				text={failure === null ? null : errorText(failure)}
-				error={failure}
-			/>
+			{[...requests].map(([checkId, request]) =>
+				request === null || request === "pending" ? null : (
+					<FormError key={checkId} text={errorText(request)} error={request} />
+				),
+			)}
 		</section>
 	);
 }

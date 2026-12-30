@@ -19,7 +19,8 @@ import {
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
-import { connectRemoteMachine, followRemoteSignIn } from "./remote-machine.ts";
+import { followRemoteSignIn } from "./follow-sign-in.ts";
+import { connectRemoteMachine } from "./remote-machine.ts";
 
 test("after sign-in this computer connects with a machine token while DATABASE_URL is unset", async (t) => {
 	const previous = process.env.DATABASE_URL;
@@ -420,4 +421,98 @@ test("a signed-out cookie waits before asking the service again", async () => {
 	await settled();
 	assert.equal(calls, 2);
 	await followed.stop();
+});
+
+test("quitting while this computer is being added does not add it again next time", async (t) => {
+	const pupa = await startPupa();
+	const added = Promise.withResolvers<void>();
+	const answer = Promise.withResolvers<void>();
+	const server = await listen(pupa.app, async (request, env) => {
+		if (
+			request.method !== "POST" ||
+			new URL(request.url).pathname !== paths.machines
+		) {
+			return undefined;
+		}
+		const response = await pupa.app.fetch(request, env);
+		added.resolve();
+		await answer.promise;
+		return response;
+	});
+	t.after(async () => {
+		server.close();
+		await pupa.close();
+	});
+	const ana = await setUpAdmin(pupa.app);
+	const bindingDir = tempDir();
+	const connected: string[] = [];
+	function open(signal: AbortSignal) {
+		return connectRemoteMachine({
+			serverUrl: server.url,
+			cookie: ana.client.cookie ?? "",
+			machineName: "Desk",
+			workspacesRoot: tempDir(),
+			bindingDir,
+			log: createLogger(() => {}),
+			signal,
+			connect: async ({ token }) => {
+				connected.push(token);
+				return "stopped";
+			},
+		});
+	}
+
+	const quitting = new AbortController();
+	const first = open(quitting.signal);
+	await added.promise;
+	quitting.abort();
+	setTimeout(() => answer.resolve(), 50);
+	assert.equal(await first, "stopped");
+	assert.deepEqual(connected, []);
+
+	assert.equal(await open(new AbortController().signal), "stopped");
+	assert.equal(connected.length, 1);
+	const { machines } = MachineList.parse(
+		await json(await ana.client.get(paths.machines)),
+	);
+	assert.equal(machines.length, 1);
+});
+
+test("a server that never answers holds up quitting for three seconds", async (t) => {
+	const pupa = await startPupa();
+	const server = await listen(pupa.app);
+	t.after(async () => {
+		server.close();
+		await pupa.close();
+	});
+	const ana = await setUpAdmin(pupa.app);
+	const asked = Promise.withResolvers<AbortSignal>();
+	const quitting = new AbortController();
+	const end = connectRemoteMachine({
+		serverUrl: server.url,
+		cookie: ana.client.cookie ?? "",
+		machineName: "Desk",
+		workspacesRoot: tempDir(),
+		bindingDir: tempDir(),
+		log: createLogger(() => {}),
+		signal: quitting.signal,
+		connect: async () => {
+			throw new Error("a computer without a token must not connect");
+		},
+		fetch: async (input, init) => {
+			const signal = init?.signal;
+			if (init?.method !== "POST" || !signal) return fetch(input, init);
+			asked.resolve(signal);
+			return new Promise((_resolve, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason));
+			});
+		},
+	});
+	const request = await asked.promise;
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	quitting.abort();
+	t.mock.timers.tick(2999);
+	assert.equal(request.aborted, false);
+	t.mock.timers.tick(1);
+	assert.equal(await end, "stopped");
 });

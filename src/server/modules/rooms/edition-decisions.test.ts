@@ -18,7 +18,6 @@ import {
 	reduceRoom,
 } from "../../../../packages/contract/src/room.ts";
 import { ArtifactName } from "../../../../packages/contract/src/workspaces.ts";
-import { finishRun } from "./decisions.ts";
 import { readDeliverableReply } from "./deliverable-reply.ts";
 import {
 	acceptArtifact,
@@ -27,6 +26,7 @@ import {
 	reopenDelivery,
 	requestDeliveryReview,
 } from "./edition-decisions.ts";
+import { finishRun } from "./run-end.ts";
 
 const deliveryId = newId.delivery();
 

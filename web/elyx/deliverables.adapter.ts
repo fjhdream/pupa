@@ -4,8 +4,8 @@ import type {
 	RoomArtifactRecord,
 } from "@pupa/contract/room.ts";
 import type { ArtifactSource } from "@pupa/contract/workspaces.ts";
-import type { ConfirmFinalizeSnapshot } from "../src/features/deliverables/ColophonDialogs.tsx";
 import type { ColophonDraft } from "../src/features/deliverables/DeliveryColophon.tsx";
+import type { ConfirmFinalizeSnapshot } from "../src/features/deliverables/edition-submission.ts";
 import {
 	at,
 	ids,
@@ -101,7 +101,6 @@ export function finalizeSnapshot({
 			ids.artifact(index + 1),
 		),
 		summary: "两周发布计划",
-		...(edition > 1 ? { previousEditionNumber: edition - 1 } : {}),
 		...(replacesFile
 			? {
 					replaceArtifact: {

@@ -13,7 +13,8 @@ import {
 } from "../../../../packages/contract/src/web-api.ts";
 import { MountName } from "../../../../packages/contract/src/workspaces.ts";
 import type { MachineRecord } from "../../store.ts";
-import { addAgent, foundDelivery } from "./decisions.ts";
+import { foundDelivery } from "./decisions.ts";
+import { addAgent } from "./placement.ts";
 
 const anaUser = {
 	id: newId.user(),

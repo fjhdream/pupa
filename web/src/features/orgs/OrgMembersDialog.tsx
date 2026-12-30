@@ -5,13 +5,14 @@ import {
 	type OrgRole,
 } from "@pupa/contract/orgs.ts";
 import type { Org, OrgMember, User } from "@pupa/contract/web-api.ts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
 import { t } from "../../i18n.ts";
 import { UserPlusIcon } from "../../icons.tsx";
 import { orgRoleLabels } from "../../labels.ts";
+import { requestOrder } from "../../request-order.ts";
 import { InviteFlow, useInviteRefresh } from "../accounts/index.ts";
 
 type MembersLoad =
@@ -152,12 +153,12 @@ export const OrgMembersDialog = ({
 	const [load, setLoad] = useState<MembersLoad>({ kind: "loading" });
 	const [inviting, setInviting] = useState(false);
 	const [pending, setPending] = useState(false);
-	const request = useRef(0);
+	const [ask] = useState(requestOrder);
 	const fetchMembers = useCallback(
 		async (background = false) => {
-			const ticket = ++request.current;
+			const turn = ask();
 			const result = await api.orgMembers(org.id);
-			if (ticket !== request.current) return;
+			if (!turn.latest()) return;
 			if (
 				background &&
 				!result.ok &&
@@ -172,7 +173,7 @@ export const OrgMembersDialog = ({
 			);
 			if (!result.ok) setInviting(false);
 		},
-		[org.id],
+		[ask, org.id],
 	);
 	useEffect(() => {
 		void fetchMembers();

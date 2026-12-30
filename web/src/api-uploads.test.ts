@@ -142,3 +142,50 @@ test("api.uploadArtifact executes the three-step direct upload flow and falls ba
 	assert.deepEqual(steps, ["create", "legacy"]);
 	assert.deepEqual(fallbackBytes, payload);
 });
+
+test("a 404 on the claim falls back only when the server has no claim route", async (t) => {
+	const deliveryId = newId.delivery();
+	const realFetch = globalThis.fetch;
+	t.after(() => {
+		globalThis.fetch = realFetch;
+	});
+	async function requestsFor(
+		message: string,
+		upload: () => Promise<{ ok: boolean }>,
+	) {
+		const seen: string[] = [];
+		globalThis.fetch = async (input) => {
+			seen.push(String(input));
+			return seen.length === 1
+				? Response.json(
+						{ error: { code: "not_found", message } },
+						{ status: 404 },
+					)
+				: new Response(null, { status: 500 });
+		};
+		assert.equal((await upload()).ok, false);
+		return seen;
+	}
+	const image = new File(["png"], "a.png", { type: "image/png" });
+	const report = new File(["text"], "a.txt", { type: "text/plain" });
+	const room = `/api/deliveries/${deliveryId}`;
+
+	assert.deepEqual(
+		await requestsFor("No route for POST", () =>
+			api.uploadImage(deliveryId, image),
+		),
+		[`${room}/images/uploads`, `${room}/images`],
+	);
+	assert.deepEqual(
+		await requestsFor("No such delivery", () =>
+			api.uploadImage(deliveryId, image),
+		),
+		[`${room}/images/uploads`],
+	);
+	assert.deepEqual(
+		await requestsFor("No such delivery", () =>
+			api.uploadArtifact(deliveryId, report),
+		),
+		[`${room}/artifacts/uploads`, `${room}/artifacts`],
+	);
+});

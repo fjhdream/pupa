@@ -125,3 +125,37 @@ test("a session that ends elsewhere sends the next action back to sign-in", asyn
 	await signIn(page, e2e.ana.email, e2e.password);
 	await expect(roomTitle(page, delivery.title)).toBeVisible();
 });
+
+test("a session reply from before signing in does not undo it", async ({
+	page,
+}) => {
+	await page.goto("/");
+	await expect(signInCard(page)).toBeVisible();
+	const asked = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	await page.route(
+		paths.session,
+		async (route) => {
+			const response = await route.fetch();
+			asked.resolve();
+			await release.promise;
+			await route.fulfill({ response });
+		},
+		{ times: 1 },
+	);
+	// Another tab says the session changed. The answer is still "anonymous".
+	await page.evaluate(
+		`new BroadcastChannel("pupa-session").postMessage("changed")`,
+	);
+	await asked.promise;
+	const late = page.waitForResponse(`**${paths.session}`);
+	await signIn(page, e2e.ana.email, e2e.password);
+	const account = page.getByRole("region", { name: "当前账号" });
+	await expect(account).toBeVisible();
+	release.resolve();
+	await (await late).finished();
+	await expect(
+		(await openAccountMenu(page)).getByText(e2e.ana.email),
+	).toBeVisible();
+	await expect(signInCard(page)).toHaveCount(0);
+});

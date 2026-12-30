@@ -38,7 +38,8 @@ export const grokMachineOutdatedStatus = (): ProgramStatus => ({
 	hint: "这台机器上的 Pupa 机器程序版本过旧，还不支持 Grok CLI。请先更新那台电脑上的 Pupa，然后再重新连接。",
 });
 
-const programTitle = {
+/** What people call each program. */
+export const programTitle = {
 	"claude-code": "Claude Code",
 	codex: "Codex",
 	cursor: "Grok CLI",

@@ -9,10 +9,8 @@ import {
 	ipcMain,
 	Menu,
 	session,
-	shell,
 } from "electron";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
-import { machineNameOfThisComputer } from "../machine/computer-names.ts";
 import { type AppLauncher, residentFiles } from "../machine/resident.ts";
 import type { Logger } from "../runtime/log.ts";
 import { createRotatingFileLogger } from "../runtime/rotating-log.ts";
@@ -23,57 +21,46 @@ import {
 	startedFromShell,
 } from "../runtime/shell-env.ts";
 import { askServerUrl } from "./ask-server.ts";
+import { finishBeforeExit } from "./before-exit.ts";
 import { installBundledUi } from "./bundled-ui.ts";
 import { loadDesktopConfig, saveServerAddress } from "./config.ts";
 import {
 	createDesktopDiagnostics,
 	type DesktopDiagnostics,
-	isAllowedDiagSenderUrl,
 } from "./diagnostics.ts";
 import { desktopIdentity } from "./identity.ts";
 import { t } from "./language.ts";
-import {
-	createDesktopLanguage,
-	type DesktopLanguage,
-	preloadScript,
-} from "./language-bridge.ts";
-import { classifyLink } from "./links.ts";
+import { createDesktopLanguage } from "./language-bridge.ts";
 import { buildApplicationMenu } from "./menu.ts";
-import {
-	connectRemoteMachine,
-	followRemoteSignIn,
-	serverSession,
-} from "./remote-machine.ts";
-import {
-	leaveServer,
-	linkResidentMachine,
-	thisAppLauncher,
-} from "./resident-machine.ts";
+import { thisAppLauncher } from "./resident-machine.ts";
 import { type ServerOrigin, unencryptedWarning } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
 import {
 	createStartupPerf,
-	type ProcessMetricSnapshot,
 	parseSpawnEpoch,
 	type StartupPerf,
 } from "./startup-perf.ts";
 import { systemFetch } from "./system-fetch.ts";
-import { createDesktopUpdater, type DesktopUpdateOptions } from "./updater.ts";
+import { connectThisComputer } from "./this-computer.ts";
+import { createUpdateMenu } from "./update-menu.ts";
+import { createDesktopUpdater, type DesktopUpdaterOptions } from "./updater.ts";
+import { denyPermissions, openWindow, showWindowMessageBox } from "./window.ts";
 
-const safeAppVersion = () => {
+function safeAppVersion() {
 	try {
 		return app.getVersion();
 	} catch {
 		return "0.0.0";
 	}
-};
+}
 
-const pathEntries = () =>
-	(process.env.PATH ?? "").split(":").filter(Boolean).length;
+function pathEntries() {
+	return (process.env.PATH ?? "").split(":").filter(Boolean).length;
+}
 
-const loadShellEnvironment = async (
+async function loadShellEnvironment(
 	log: Logger,
-): Promise<"inherited" | "probed" | "failed"> => {
+): Promise<"inherited" | "probed" | "failed"> {
 	if (startedFromShell(process.env)) {
 		log.info("desktop.shell_env_inherited", { pathEntries: pathEntries() });
 		return "inherited";
@@ -89,240 +76,34 @@ const loadShellEnvironment = async (
 		pathEntries: pathEntries(),
 	});
 	return "probed";
-};
+}
 
-const snapshotAppMetrics = (): ProcessMetricSnapshot[] =>
-	app.getAppMetrics().map((metric) => ({
-		pid: metric.pid,
-		type: metric.type,
-		...(metric.name !== undefined
-			? { name: metric.name }
-			: metric.serviceName !== undefined
-				? { name: metric.serviceName }
-				: {}),
-		workingSetKB: metric.memory.workingSetSize,
-		peakWorkingSetKB: metric.memory.peakWorkingSetSize,
-		cumulativeCpuSec: metric.cpu.cumulativeCPUUsage ?? 0,
-	}));
+function describeStartFailure(error: unknown) {
+	return error instanceof Error ? error.message : String(error);
+}
 
-const interactiveProbeScript = `(() => new Promise((resolve) => {
-	const deadline = performance.now() + 10000;
-	const selector = ".brand-mark, .sidebar, .composer, .auth-card";
-	let done = false;
-	let timer = 0;
-	const finish = (matched) => {
-		if (done) return;
-		done = true;
-		clearTimeout(timer);
-		let webPerf;
-		try {
-			const perf = window.__pupaPerf;
-			const raw = perf && typeof perf.snapshot === "function" ? perf.snapshot() : undefined;
-			if (raw && typeof raw === "object" && !Array.isArray(raw)) webPerf = raw;
-		} catch {}
-		resolve({ matched, webPerf });
-	};
-	const check = () => {
-		if (done) return;
-		if (document.querySelector(selector)) {
-			finish(true);
-			return;
-		}
-		if (performance.now() >= deadline) {
-			finish(false);
-			return;
-		}
-		clearTimeout(timer);
-		timer = setTimeout(check, 100);
-		requestAnimationFrame(check);
-	};
-	timer = setTimeout(check, 100);
-	requestAnimationFrame(check);
-}))()`;
-
-const describeStartFailure = (error: unknown) =>
-	error instanceof Error ? error.message : String(error);
-
-const denyPermissions = (target: Electron.Session) => {
-	target.setPermissionRequestHandler((_contents, _permission, callback) => {
-		callback(false);
-	});
-	target.setPermissionCheckHandler(() => false);
-};
-
-const openWindow = (
-	origin: string,
-	show: boolean,
-	log: Logger,
-	language: DesktopLanguage,
-	jar: Electron.Session,
-	desktopDiag: DesktopDiagnostics,
-	startupPerf?: StartupPerf,
-) => {
-	denyPermissions(jar);
-	const win = new BrowserWindow({
-		width: 1280,
-		height: 820,
-		minWidth: 480,
-		minHeight: 480,
-		show: false,
-		titleBarStyle: "hidden",
-		titleBarOverlay: true,
-		trafficLightPosition: { x: 18, y: 21 },
-		webPreferences: {
-			session: jar,
-			sandbox: true,
-			contextIsolation: true,
-			nodeIntegration: false,
-			preload: preloadScript,
-		},
-	});
-	language.bind(win, (target) => isAllowedDiagSenderUrl(target, origin));
-	startupPerf?.mark("window_created");
-	const follow = (target: string) => {
-		const action = classifyLink(target, origin);
-		if (action === "open-in-browser") {
-			shell.openExternal(target).catch((error: unknown) => {
-				log.error("desktop.open_link_failed", { error });
-			});
-		}
-		return action;
-	};
-	win.webContents.setWindowOpenHandler(({ url: target }) => {
-		if (follow(target) === "stay") void win.loadURL(target);
-		return { action: "deny" };
-	});
-	win.webContents.on("will-navigate", (event) => {
-		if (follow(event.url) !== "stay") event.preventDefault();
-	});
-	win.webContents.on("did-change-theme-color", (_event, color) => {
-		if (color !== null) win.setBackgroundColor(color);
-	});
-	win.webContents.on("render-process-gone", (_event, details) => {
-		const info = { reason: details.reason, exitCode: details.exitCode };
-		log.error("desktop.render_process_gone", info);
-		desktopDiag.recordAlert(
-			"desktop.render_process_gone",
-			"render_process_gone",
-			info,
-		);
-	});
-	win.webContents.on(
-		"did-fail-load",
-		(_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-			if (errorCode === -3) return;
-			const info = { errorCode, errorDescription, validatedURL, isMainFrame };
-			log.error("desktop.did_fail_load", info);
-			desktopDiag.recordAlert("desktop.did_fail_load", "did_fail_load", info);
-		},
-	);
-	let readyToShowFired = false;
-	let interactiveDone = false;
-	let quitTimer: ReturnType<typeof setTimeout> | undefined;
-	const finalizePerfOut = (perfOut: string) => {
-		try {
-			startupPerf?.writeSummaryFile(perfOut);
-		} catch (error) {
-			log.error("desktop.startup_perf_write_failed", { error });
-		}
-		if (
-			process.env.PUPA_PERF_EXIT_AFTER_INTERACTIVE === "1" &&
-			interactiveDone &&
-			readyToShowFired
-		) {
-			clearTimeout(quitTimer);
-			app.quit();
-		}
-	};
-	if (show || startupPerf !== undefined) {
-		win.once("ready-to-show", () => {
-			readyToShowFired = true;
-			startupPerf?.mark("ready_to_show");
-			if (show) win.show();
-			const perfOut = process.env.PUPA_PERF_OUT?.trim();
-			if (interactiveDone && perfOut !== undefined && perfOut !== "") {
-				finalizePerfOut(perfOut);
-			}
-		});
-	}
-	if (startupPerf !== undefined) {
-		win.webContents.once("did-finish-load", () => {
-			startupPerf.mark("did_finish_load");
-			log.info("desktop.startup_perf", startupPerf.summary());
-			const perfOut = process.env.PUPA_PERF_OUT?.trim();
-			if (perfOut === undefined || perfOut === "") return;
-			try {
-				startupPerf.writeSummaryFile(perfOut);
-			} catch (error) {
-				log.error("desktop.startup_perf_write_failed", { error });
-			}
-			if (win.isDestroyed()) return;
-			void win.webContents
-				.executeJavaScript(interactiveProbeScript)
-				.then((result: unknown) => {
-					const probe =
-						result !== null && typeof result === "object"
-							? (result as { matched?: unknown; webPerf?: unknown })
-							: {};
-					if (probe.matched === true) {
-						startupPerf.mark("renderer_interactive");
-					}
-					if (
-						probe.webPerf !== null &&
-						typeof probe.webPerf === "object" &&
-						!Array.isArray(probe.webPerf)
-					) {
-						startupPerf.setWebPerf(probe.webPerf as Record<string, unknown>);
-					}
-					startupPerf.setAppMetrics(snapshotAppMetrics());
-					const summary = startupPerf.summary();
-					log.info("desktop.startup_interactive", summary);
-					interactiveDone = true;
-					finalizePerfOut(perfOut);
-					if (
-						process.env.PUPA_PERF_EXIT_AFTER_INTERACTIVE === "1" &&
-						!readyToShowFired
-					) {
-						quitTimer = setTimeout(() => app.quit(), 2000);
-					}
-				})
-				.catch((error: unknown) => {
-					if (!win.isDestroyed()) {
-						log.error("desktop.startup_interactive_failed", { error });
-						if (process.env.PUPA_PERF_EXIT_AFTER_INTERACTIVE === "1") {
-							app.quit();
-						}
-					}
-				});
-		});
-	}
-	startupPerf?.mark("load_url_start");
-	void win.loadURL(`${origin}/`);
-	return win;
-};
-
-export type DesktopOptions = {
+export interface DesktopOptions {
 	runners: (isolation: Isolation, workspacesRoot: string) => Runners;
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	show: boolean;
-	update?: DesktopUpdateOptions | false;
+	/** `false` turns updates off. */
+	update?:
+		| Partial<
+				Pick<
+					DesktopUpdaterOptions,
+					"currentVersion" | "bundlePath" | "initialDelayMs"
+				>
+		  >
+		| false;
 	resident?: AppLauncher;
-};
+}
 
-const showWindowMessageBox = (options: Electron.MessageBoxOptions) => {
-	const parent =
-		BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-	return parent !== undefined && !parent.isDestroyed()
-		? dialog.showMessageBox(parent, options)
-		: dialog.showMessageBox(options);
-};
-
-const reportDesktopFailure = (
+function reportDesktopFailure(
 	desktopDiag: DesktopDiagnostics,
 	title: string,
 	error: unknown,
-) =>
-	desktopDiag.reportBootFailure({
+) {
+	return desktopDiag.reportBootFailure({
 		title,
 		detail: describeStartFailure(error),
 		error,
@@ -334,31 +115,9 @@ const reportDesktopFailure = (
 		},
 		clipboard,
 	});
+}
 
-const startDesktop = async (
-	{
-		runners,
-		probe,
-		show,
-		update,
-		resident = thisAppLauncher({
-			isPackaged: app.isPackaged,
-			version: app.getVersion(),
-		}),
-	}: DesktopOptions,
-	startupPerf: StartupPerf,
-	desktopDiag: DesktopDiagnostics,
-) => {
-	// On macOS, closing the last window leaves the runner and menu available.
-	app.on("window-all-closed", () => {});
-	const userData = app.getPath("userData");
-	let refreshMenu = () => {};
-	const language = createDesktopLanguage(userData, () => refreshMenu());
-	const logPath = join(userData, "logs", "pupa.log");
-	desktopDiag.setUserData(userData);
-	desktopDiag.setLogPath(logPath);
-	mkdirSync(join(userData, "logs"), { recursive: true });
-	const log = createRotatingFileLogger(logPath);
+function recordCrashes(log: Logger, desktopDiag: DesktopDiagnostics) {
 	app.on("child-process-gone", (_event, details) => {
 		const info = {
 			type: details.type,
@@ -383,12 +142,43 @@ const startDesktop = async (
 		handlingUncaughtException = true;
 		try {
 			log.error("desktop.uncaught_exception", { error });
-		} catch {}
+		} catch {
+			// The app still has to exit.
+		}
 		try {
 			desktopDiag.recordUncaughtException(error);
-		} catch {}
+		} catch {
+			// The app still has to exit.
+		}
 		app.exit(1);
 	});
+}
+
+async function startDesktop(
+	{
+		runners,
+		probe,
+		show,
+		update = {},
+		resident = thisAppLauncher({
+			isPackaged: app.isPackaged,
+			version: app.getVersion(),
+		}),
+	}: DesktopOptions,
+	startupPerf: StartupPerf,
+	desktopDiag: DesktopDiagnostics,
+) {
+	// On macOS, closing the last window leaves the runner and menu available.
+	app.on("window-all-closed", () => {});
+	const userData = app.getPath("userData");
+	let refreshMenu: () => void = () => {};
+	const language = createDesktopLanguage(userData, () => refreshMenu());
+	const logPath = join(userData, "logs", "pupa.log");
+	desktopDiag.setUserData(userData);
+	desktopDiag.setLogPath(logPath);
+	mkdirSync(join(userData, "logs"), { recursive: true });
+	const log = createRotatingFileLogger(logPath);
+	recordCrashes(log, desktopDiag);
 	startupPerf.mark("shell_env_start");
 	const shellEnvMode = await loadShellEnvironment(log);
 	startupPerf.setShellEnvMode(shellEnvMode);
@@ -414,112 +204,30 @@ const startDesktop = async (
 	}
 	const workspacesRoot = join(app.getPath("documents"), "Pupa", "workspaces");
 	const agents = runners(desktopConfig.isolation, workspacesRoot);
-	const machineName = machineNameOfThisComputer();
 	let changingServer = false;
 	let quitting = false;
-	let manualCheckDialog: Promise<void> | undefined;
 
 	const updater =
 		update === false
 			? undefined
 			: createDesktopUpdater({
-					currentVersion: update?.currentVersion ?? app.getVersion(),
-					arch: update?.arch,
-					platform: update?.platform,
-					isPackaged: update?.isPackaged ?? app.isPackaged,
-					execPath: update?.execPath,
-					bundlePath: update?.bundlePath,
-					updateUrl: update?.updateUrl,
-					env: update?.env ?? process.env,
-					ghCommand: update?.ghCommand,
-					ghTimeoutMs: update?.ghTimeoutMs,
-					fetch: update?.fetch ?? systemFetch,
+					currentVersion: app.getVersion(),
+					...update,
+					isPackaged: app.isPackaged,
+					fetch: systemFetch,
 					downloadDir: join(userData, "updates"),
-					initialDelayMs: update?.initialDelayMs,
-					intervalMs: update?.intervalMs,
-					parentPid: update?.parentPid,
 					log,
 					onChange: () => refreshMenu(),
 				});
+	const updateMenu =
+		updater === undefined
+			? undefined
+			: createUpdateMenu(updater, () => quitting);
 
-	const autoCheckEnabled =
-		updater !== undefined &&
-		(update !== false && update?.enabled !== undefined
-			? update.enabled
-			: (update !== false && update?.bundlePath !== undefined) ||
-				(update !== false && update?.isPackaged !== undefined
-					? update.isPackaged
-					: app.isPackaged));
-
-	const confirmRestart = async (message: string) => {
-		const { response } = await showWindowMessageBox({
-			type: "info",
-			message,
-			detail: t(
-				"请先保存草稿。「稍后」则退出时更新。",
-				"Save your drafts first. “Later” updates on quit.",
-			),
-			buttons: [t("立即重启", "Restart now"), t("稍后", "Later")],
-			defaultId: 1,
-			cancelId: 1,
-		});
-		if (response === 0 && !quitting && updater?.markRelaunchOnQuit()) {
-			app.quit();
-		}
-	};
-
-	const checkForUpdatesManually = () => {
-		if (updater === undefined || quitting) return Promise.resolve();
-		if (manualCheckDialog !== undefined) return manualCheckDialog;
-		manualCheckDialog = (async () => {
-			const outcome = await updater.check();
-			if (quitting) return;
-			switch (outcome.kind) {
-				case "up-to-date": {
-					await showWindowMessageBox({
-						type: "info",
-						message: t("已是最新版本", "Pupa is up to date"),
-						detail: t(
-							`Pupa v${outcome.currentVersion}`,
-							`Pupa v${outcome.currentVersion}`,
-						),
-						buttons: [t("好", "OK")],
-					});
-					return;
-				}
-				case "ready": {
-					await confirmRestart(
-						t(
-							`Pupa v${outcome.version} 已就绪`,
-							`Pupa v${outcome.version} is ready`,
-						),
-					);
-					return;
-				}
-				case "error": {
-					await showWindowMessageBox({
-						type: "warning",
-						message: t("检查更新失败", "Update check failed"),
-						detail: outcome.message,
-						buttons: [t("好", "OK")],
-					});
-					return;
-				}
-				default: {
-					const unreachable: never = outcome;
-					return unreachable;
-				}
-			}
-		})().finally(() => {
-			manualCheckDialog = undefined;
-		});
-		return manualCheckDialog;
-	};
-
-	const openServer = async (
+	async function openServer(
 		server: ServerOrigin,
-		previous?: ReturnType<typeof followRemoteSignIn>,
-	) => {
+		previous?: ReturnType<typeof connectThisComputer>,
+	) {
 		const { origin } = server;
 		if (server.unencrypted) {
 			log.warn("desktop.unencrypted_server", {
@@ -534,35 +242,19 @@ const startDesktop = async (
 		}
 		await previous?.stopAndLeave();
 		desktopDiag.setMachineLogPath(residentFiles(origin).log);
-		const machine = followRemoteSignIn({
+		const machine = connectThisComputer({
+			origin,
+			jar,
+			userData,
+			workspacesRoot,
+			resident,
+			runners: agents,
+			probe,
 			log,
-			...serverSession(jar, origin),
 			onChange: () => refreshMenu(),
-			leave: () => leaveServer(origin, log),
-			start: async (cookie, signal, confirmRevoked) => {
-				const { linkLocalMachine } = await import("../machine/link.ts");
-				return connectRemoteMachine({
-					serverUrl: origin,
-					cookie,
-					machineName,
-					workspacesRoot,
-					bindingDir: join(
-						userData,
-						"server-machines",
-						encodeURIComponent(origin),
-					),
-					log,
-					signal,
-					confirmRevoked,
-					connect: linkResidentMachine(
-						resident,
-						linkLocalMachine({ runners: agents, probe }),
-					),
-				});
-			},
 		});
 		return { server, jar, machine };
-	};
+	}
 
 	let running = await openServer(initial);
 	desktopDiag.registerDesktopDiagIpc(
@@ -574,18 +266,11 @@ const startDesktop = async (
 		event.preventDefault();
 		if (quitting) return;
 		quitting = true;
-		updater?.stop();
-		void running.machine.stop().then(
-			() => {
-				updater?.applyStagedOnExit();
-				app.exit(0);
-			},
-			(error: unknown) => {
-				log.error("desktop.stop_failed", { error });
-				updater?.applyStagedOnExit();
-				app.exit(1);
-			},
-		);
+		void finishBeforeExit({
+			stopMachine: running.machine.stop,
+			updater,
+			log,
+		}).then((exitCode) => app.exit(exitCode));
 	});
 	refreshMenu = () =>
 		Menu.setApplicationMenu(
@@ -594,20 +279,11 @@ const startDesktop = async (
 				reconnectNeeded: running.machine.reconnectNeeded(),
 				reconnect: running.machine.reconnect,
 				changeServer: () => void changeServer(),
-				...(updater === undefined
-					? {}
-					: {
-							update: {
-								state: updater.state(),
-								checkForUpdates: () => void checkForUpdatesManually(),
-								installUpdate: () =>
-									void confirmRestart(t("重启并更新？", "Restart to update?")),
-							},
-						}),
+				update: updateMenu?.(),
 			}),
 		);
 
-	const changeServer = async () => {
+	async function changeServer() {
 		if (changingServer || quitting) return;
 		changingServer = true;
 		try {
@@ -627,10 +303,10 @@ const startDesktop = async (
 			changingServer = false;
 			refreshMenu();
 		}
-	};
+	}
 
-	let trackedFirstWindow = false;
-	const present = () => {
+	let firstWindowPerf: StartupPerf | undefined = startupPerf;
+	function present() {
 		const { jar, server } = running;
 		const existing = BrowserWindow.getAllWindows().find(
 			(win) =>
@@ -640,35 +316,36 @@ const startDesktop = async (
 			if (existing.isMinimized()) existing.restore();
 			if (show) existing.show();
 			existing.focus();
-			return existing;
+			return;
 		}
-		const perfForWindow = trackedFirstWindow ? undefined : startupPerf;
-		trackedFirstWindow = true;
-		const opened = openWindow(
-			server.origin,
-			show,
-			log,
-			language,
+		const opened = openWindow({
+			origin: server.origin,
 			jar,
+			show,
+			language,
 			desktopDiag,
-			perfForWindow,
-		);
+			startupPerf: firstWindowPerf,
+			log,
+		});
+		firstWindowPerf = undefined;
 		for (const win of BrowserWindow.getAllWindows()) {
 			if (win !== opened && !win.isModal() && !win.isDestroyed()) win.close();
 		}
-		return opened;
-	};
+	}
 
 	process.once("SIGINT", () => app.quit());
 	process.once("SIGTERM", () => app.quit());
 	app.on("second-instance", present);
 	refreshMenu();
-	if (autoCheckEnabled) updater?.startSchedule();
+	// A copy that runs from the sources has nothing to replace.
+	if (app.isPackaged || (update !== false && update.bundlePath !== undefined)) {
+		updater?.startSchedule();
+	}
 	app.on("activate", present);
 	present();
-};
+}
 
-export const runDesktop = async (options: DesktopOptions) => {
+export async function runDesktop(options: DesktopOptions) {
 	const startupPerf = createStartupPerf({
 		spawnEpochMs: parseSpawnEpoch(process.env.PUPA_BENCH_SPAWN_MS),
 	});
@@ -682,7 +359,9 @@ export const runDesktop = async (options: DesktopOptions) => {
 	app.setName(desktopIdentity.productName);
 	try {
 		desktopDiag.setUserData(app.getPath("userData"));
-	} catch {}
+	} catch {
+		// A crash report then has no folder to go to.
+	}
 	if (!app.commandLine.hasSwitch("js-flags")) {
 		// Electron starts the main isolate before it reads renderer switches.
 		setFlagsFromString("--optimize-for-size");
@@ -707,4 +386,4 @@ export const runDesktop = async (options: DesktopOptions) => {
 		);
 		app.exit(1);
 	}
-};
+}

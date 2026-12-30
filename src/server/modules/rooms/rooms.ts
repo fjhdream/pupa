@@ -12,15 +12,16 @@ import type {
 } from "../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import type { EventStream } from "../../event-stream.ts";
+import { settledWithin } from "../../settled-within.ts";
 import { type DeliveryRecord, StaleRoomLeaseError } from "../../store.ts";
 import { disconnectGraceMs } from "../runs/index.ts";
+import { foundDelivery } from "./decisions.ts";
 import {
-	foundDelivery,
 	planRecovery,
 	type RecoveredRun,
 	type RecoveryPlan,
-	type Rejection,
-} from "./decisions.ts";
+} from "./recovery.ts";
+import type { Rejection } from "./rejections.ts";
 import { openRoom, type Room } from "./room.ts";
 import type { RoomsStore } from "./store.ts";
 
@@ -58,10 +59,10 @@ export const openRooms = async ({
 	snapshotEveryEvents = 50,
 	idleEvictMs = 60_000,
 	evictSweepMs = 15_000,
+	closeWaitMs = 5_000,
 	reconcileStartup = true,
 	now = () => Date.now(),
 }: {
-	dataDir?: string;
 	store: RoomsStore;
 	log: Logger;
 	eventStream?: EventStream;
@@ -72,6 +73,7 @@ export const openRooms = async ({
 	snapshotEveryEvents?: number;
 	idleEvictMs?: number;
 	evictSweepMs?: number;
+	closeWaitMs?: number;
 	reconcileStartup?: boolean | "untracked";
 	now?: () => number;
 }): Promise<Rooms> => {
@@ -80,15 +82,23 @@ export const openRooms = async ({
 	const recoveries: Rooms["recoveries"] = [];
 	const graces: Rooms["graces"] = [];
 
-	const removeActor = (id: DeliveryId, target?: Room) => {
-		const existing = active.get(id);
-		if (
-			existing !== undefined &&
-			(target === undefined || existing === target)
-		) {
-			active.delete(id);
-		}
-	};
+	async function openActive(delivery: DeliveryRecord): Promise<Room> {
+		const room = await openRoom({
+			store,
+			delivery,
+			holderId,
+			eventStream,
+			onOutboxCommitted,
+			onEvict: () => {
+				if (active.get(delivery.id) === room) active.delete(delivery.id);
+			},
+			leaseTtlMs,
+			snapshotEveryEvents,
+			now,
+		});
+		active.set(delivery.id, room);
+		return room;
+	}
 
 	const activate = async (id: DeliveryId): Promise<Room | undefined> => {
 		const warm = active.get(id);
@@ -100,21 +110,7 @@ export const openRooms = async ({
 		if (opening === undefined) {
 			opening = (async () => {
 				const delivery = await store.delivery(id);
-				if (delivery === undefined) return undefined;
-				let actor: Room | undefined;
-				actor = await openRoom({
-					store,
-					delivery,
-					holderId,
-					eventStream,
-					onOutboxCommitted,
-					onEvict: () => removeActor(id, actor),
-					leaseTtlMs,
-					snapshotEveryEvents,
-					now,
-				});
-				active.set(id, actor);
-				return actor;
+				return delivery === undefined ? undefined : openActive(delivery);
 			})().finally(() => {
 				activating.delete(id);
 			});
@@ -130,27 +126,22 @@ export const openRooms = async ({
 		id: DeliveryId,
 		work: (room: Room) => Promise<T>,
 	): Promise<T | undefined> => {
-		for (let attempt = 0; attempt < 2; attempt += 1) {
+		for (let attempt = 0; ; attempt += 1) {
 			const room = await activate(id);
 			if (room === undefined) return undefined;
 			try {
-				return await work(room);
+				return await room.use(() => work(room));
 			} catch (error) {
-				if (error instanceof StaleRoomLeaseError && attempt === 0) {
-					removeActor(id, room);
-					continue;
-				}
-				throw error;
+				if (!(error instanceof StaleRoomLeaseError) || attempt > 0) throw error;
 			}
 		}
-		return undefined;
 	};
 
 	const evictIdle = async (nowMs = now()): Promise<number> => {
 		let evicted = 0;
 		for (const [id, room] of [...active.entries()]) {
-			if (room.isBusy()) continue;
-			if (nowMs - room.lastUsedAt() < idleEvictMs) continue;
+			const idleSince = room.idleSince();
+			if (idleSince === undefined || nowMs - idleSince < idleEvictMs) continue;
 			active.delete(id);
 			await room.passivate();
 			evicted += 1;
@@ -203,7 +194,9 @@ export const openRooms = async ({
 					log.info("runs.recovered", {
 						deliveryId: room.delivery.id,
 						kept: plan.adopt.length,
-						finished: plan.events.length - plan.adopt.length,
+						finished: plan.events.filter(
+							(event) => event.kind === "run.finished",
+						).length,
 					});
 				}
 				for (const run of plan.adopt) recoveries.push({ room, run });
@@ -236,20 +229,8 @@ export const openRooms = async ({
 				orgId: org.id,
 			};
 			await store.insertDelivery(delivery);
-			let actor: Room | undefined;
-			actor = await openRoom({
-				store,
-				delivery,
-				holderId,
-				eventStream,
-				onOutboxCommitted,
-				onEvict: () => removeActor(id, actor),
-				leaseTtlMs,
-				snapshotEveryEvents,
-				now,
-			});
-			active.set(id, actor);
-			await actor.append([
+			const room = await openActive(delivery);
+			await room.append([
 				...decision.events,
 				{
 					kind: "context.patched",
@@ -279,7 +260,11 @@ export const openRooms = async ({
 			if (sweepTimer !== undefined) clearInterval(sweepTimer);
 			const current = [...active.values()];
 			active.clear();
-			await Promise.all(current.map((room) => room.passivate()));
+			// A turn that never ends costs its room the snapshot, not the shutdown.
+			await settledWithin(
+				Promise.all(current.map((room) => room.passivate())),
+				closeWaitMs,
+			);
 		},
 	};
 };

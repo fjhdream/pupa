@@ -1525,3 +1525,47 @@ test("saturated bulk data transfers never starve control or sync-meta requests, 
 	await downloads;
 	assert.deepEqual(poolResets, []);
 });
+
+test("one lost connection fails its own request and leaves the pull and the transfers alone", async (t) => {
+	const waiting = new Map<string, () => void>();
+	const backend = await listenHttp((req, res) => {
+		if (req.url === "/lost") {
+			req.socket.destroy();
+			return;
+		}
+		waiting.set(req.url ?? "", () => {
+			res.writeHead(200);
+			res.end("ok");
+		});
+	});
+	const poolResets: string[] = [];
+	const transport = createPooledMachineTransport({
+		onPoolReset: (reason) => poolResets.push(reason),
+	});
+	t.after(async () => {
+		await transport.close();
+		await backend.close();
+	});
+
+	const others = Promise.all([
+		transport.fetch(`${backend.url}/pull`, { requestClass: "pull" }),
+		transport.fetch(`${backend.url}/blob`, { requestClass: "blob-transfer" }),
+	]);
+	others.catch(() => {});
+	await eventually(() => waiting.size === 2, "both requests wait");
+	for (const requestClass of ["control-post", "blob-transfer"] as const) {
+		await assert.rejects(
+			() => transport.fetch(`${backend.url}/lost`, { requestClass }),
+			MachineTransportNetworkError,
+		);
+	}
+	for (const answer of waiting.values()) {
+		answer();
+	}
+
+	assert.deepEqual(
+		(await others).map((response) => response.status),
+		[200, 200],
+	);
+	assert.deepEqual(poolResets, []);
+});

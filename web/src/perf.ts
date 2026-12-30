@@ -1,31 +1,34 @@
-export type PhaseName =
-	| "readFeedFrame"
-	| "reduceRoom"
-	| "feedFlush"
-	| "reactCommit"
-	| "timelineLayout";
+const phaseNames = [
+	"readFeedFrame",
+	"reduceRoom",
+	"feedFlush",
+	"reactCommit",
+	"timelineLayout",
+] as const;
 
-export type PhaseSummary = {
+export type PhaseName = (typeof phaseNames)[number];
+
+export interface PhaseSummary {
 	count: number;
 	totalMs: number;
 	maxMs: number;
 	p50Ms: number;
 	p95Ms: number;
-};
+}
 
-export type PerfSnapshot = {
+export interface PerfSnapshot {
 	bootMs: number;
 	marks: Record<string, number>;
 	measures: Record<string, number>;
 	phases: Record<PhaseName, PhaseSummary>;
-};
+}
 
-export type PupaPerfHandle = {
+export interface PupaPerfHandle {
 	snapshot: () => PerfSnapshot;
 	reset: () => void;
 	setDetailed: (detailed: boolean) => void;
 	setDisabled: (disabled: boolean) => void;
-};
+}
 
 declare global {
 	interface Window {
@@ -33,257 +36,178 @@ declare global {
 	}
 }
 
-type PerfGlobal = typeof globalThis & {
-	__pupaPerf?: PupaPerfHandle;
-};
-
-type UserTimingApi = {
-	now?: () => number;
-	mark?: (name: string) => unknown;
-	measure?: (
-		name: string,
-		startOrOptions?: string | { start?: number; duration?: number },
-		endMark?: string,
-	) => unknown;
-	clearMarks?: (name?: string) => void;
-	clearMeasures?: (name?: string) => void;
-};
-
-type PhaseBucket = {
+interface PhaseBucket {
 	count: number;
 	totalMs: number;
 	maxMs: number;
-	samples: Float64Array;
-	cursor: number;
-	filled: number;
-};
+	/** The newest durations, written round and round. */
+	readonly samples: Float64Array;
+}
 
-const PHASE_NAMES: readonly PhaseName[] = [
-	"readFeedFrame",
-	"reduceRoom",
-	"feedFlush",
-	"reactCommit",
-	"timelineLayout",
-];
+const ringCapacity = 256;
+const phaseMeasureThresholdMs = 0.5;
+const phaseMeasureClearEvery = 64;
 
-const RING_CAPACITY = 256;
-const PHASE_MEASURE_THRESHOLD_MS = 0.5;
-const PHASE_MEASURE_CLEAR_EVERY = 64;
-
-const BOOT_MARKS: ReadonlySet<string> = new Set([
+// A room starts over, the page does not.
+const bootNames: ReadonlySet<string> = new Set([
 	"pupa:boot",
 	"pupa:session-ready",
 	"pupa:deliveries-ready",
-]);
-
-const BOOT_MEASURES: ReadonlySet<string> = new Set([
 	"pupa:boot-to-session",
 	"pupa:session-to-deliveries",
 ]);
 
-const perfApi = (): UserTimingApi | undefined => {
-	const value: unknown = Reflect.get(globalThis, "performance");
-	return typeof value === "object" && value !== null
-		? (value as UserTimingApi)
-		: undefined;
-};
-
-const now = (): number => {
-	const perf = perfApi();
-	return typeof perf?.now === "function" ? perf.now() : Date.now();
-};
-
-const makeBucket = (): PhaseBucket => ({
-	count: 0,
-	totalMs: 0,
-	maxMs: 0,
-	samples: new Float64Array(RING_CAPACITY),
-	cursor: 0,
-	filled: 0,
-});
-
-const buckets: Record<PhaseName, PhaseBucket> = {
-	readFeedFrame: makeBucket(),
-	reduceRoom: makeBucket(),
-	feedFlush: makeBucket(),
-	reactCommit: makeBucket(),
-	timelineLayout: makeBucket(),
-};
-
-const initialBootMs = now();
+const initialBootMs = performance.now();
 const marks = new Map<string, number>();
 const measures = new Map<string, number>();
+const buckets = new Map<PhaseName, PhaseBucket>();
 let detailed = false;
 let disabled = false;
 let emittedPhaseMeasures = 0;
 
-const clampDuration = (raw: number): number =>
-	Number.isFinite(raw) && raw > 0 ? raw : 0;
-
-const clearPhaseMeasures = (perf: UserTimingApi | undefined): void => {
-	if (perf === undefined || typeof perf.clearMeasures !== "function") return;
-	for (const name of PHASE_NAMES) {
-		try {
-			perf.clearMeasures(`pupa:phase:${name}`);
-		} catch {}
+/** Also shows a number in the browser's profiler, where there is one. */
+function profile(report: () => void) {
+	try {
+		report();
+	} catch {
+		// The numbers kept here do not depend on it.
 	}
-};
+}
 
-const percentile = (sorted: Float64Array, p: number): number => {
-	const n = sorted.length;
-	if (n === 0) return 0;
-	const index = Math.min(n - 1, Math.max(0, Math.ceil(p * n) - 1));
-	return sorted[index] ?? 0;
-};
+function clampDuration(raw: number) {
+	return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
 
-const summarizeBucket = (bucket: PhaseBucket): PhaseSummary => {
-	if (bucket.filled === 0) {
-		return { count: 0, totalMs: 0, maxMs: 0, p50Ms: 0, p95Ms: 0 };
+function clearPhaseMeasures() {
+	for (const name of phaseNames) {
+		profile(() => performance.clearMeasures(`pupa:phase:${name}`));
 	}
-	const sorted = bucket.samples.slice(0, bucket.filled).sort();
+}
+
+function summarizePhase(name: PhaseName): PhaseSummary {
+	const { count, totalMs, maxMs, samples } = bucketOf(name);
+	const sorted = samples.slice(0, count).sort();
+	const percentile = (p: number) =>
+		sorted[Math.ceil(p * sorted.length) - 1] ?? 0;
 	return {
-		count: bucket.count,
-		totalMs: bucket.totalMs,
-		maxMs: bucket.maxMs,
-		p50Ms: percentile(sorted, 0.5),
-		p95Ms: percentile(sorted, 0.95),
+		count,
+		totalMs,
+		maxMs,
+		p50Ms: percentile(0.5),
+		p95Ms: percentile(0.95),
 	};
-};
+}
 
-export const perfNow = (): number => (disabled ? 0 : now());
+function bucketOf(name: PhaseName) {
+	const bucket = buckets.get(name) ?? {
+		count: 0,
+		totalMs: 0,
+		maxMs: 0,
+		samples: new Float64Array(ringCapacity),
+	};
+	buckets.set(name, bucket);
+	return bucket;
+}
 
-export const setDetailed = (value: boolean): void => {
+export function perfNow() {
+	return disabled ? 0 : performance.now();
+}
+
+export function setDetailed(value: boolean) {
 	detailed = value;
-};
+}
 
-export const setDisabled = (value: boolean): void => {
+export function setDisabled(value: boolean) {
 	disabled = value;
-};
+}
 
-export const mark = (name: string): number => {
+export function mark(name: string) {
 	if (disabled) return 0;
-	const at = now();
+	const at = performance.now();
 	marks.set(name, at);
-	const perf = perfApi();
-	if (perf !== undefined && typeof perf.mark === "function") {
-		try {
-			perf.mark(name);
-		} catch {}
-	}
+	profile(() => performance.mark(name));
 	return at;
-};
+}
 
-export const measure = (
-	name: string,
-	startMark: string,
-	endMark?: string,
-): number | undefined => {
+export function measure(name: string, startMark: string, endMark?: string) {
 	if (disabled) return undefined;
 	const start = marks.get(startMark);
-	if (start === undefined) return undefined;
-	const end = endMark === undefined ? now() : marks.get(endMark);
-	if (end === undefined) return undefined;
+	const end = endMark === undefined ? performance.now() : marks.get(endMark);
+	if (start === undefined || end === undefined) return undefined;
 	const duration = clampDuration(end - start);
 	measures.set(name, duration);
-	const perf = perfApi();
-	if (perf !== undefined && typeof perf.measure === "function") {
-		try {
-			if (endMark === undefined) perf.measure(name, startMark);
-			else perf.measure(name, startMark, endMark);
-		} catch {}
-	}
+	profile(() => performance.measure(name, startMark, endMark));
 	return duration;
-};
+}
 
-export const recordPhase = (
+export function recordPhase(
 	phase: PhaseName,
 	startMs: number,
-	endMs?: number,
-): number => {
+	endMs = performance.now(),
+) {
 	if (disabled) return 0;
-	const dur = clampDuration((endMs ?? now()) - startMs);
-	const bucket = buckets[phase];
+	const duration = clampDuration(endMs - startMs);
+	const bucket = bucketOf(phase);
+	bucket.samples[bucket.count % ringCapacity] = duration;
 	bucket.count += 1;
-	bucket.totalMs += dur;
-	if (dur > bucket.maxMs) bucket.maxMs = dur;
-	bucket.samples[bucket.cursor] = dur;
-	bucket.cursor = (bucket.cursor + 1) % RING_CAPACITY;
-	if (bucket.filled < RING_CAPACITY) bucket.filled += 1;
+	bucket.totalMs += duration;
+	bucket.maxMs = Math.max(bucket.maxMs, duration);
 
-	if (detailed || dur >= PHASE_MEASURE_THRESHOLD_MS) {
-		const perf = perfApi();
-		if (perf !== undefined && typeof perf.measure === "function") {
-			try {
-				perf.measure(`pupa:phase:${phase}`, {
-					start: Math.max(0, startMs),
-					duration: dur,
-				});
-				emittedPhaseMeasures += 1;
-				if (emittedPhaseMeasures % PHASE_MEASURE_CLEAR_EVERY === 0) {
-					clearPhaseMeasures(perf);
-				}
-			} catch {}
-		}
+	if (detailed || duration >= phaseMeasureThresholdMs) {
+		profile(() => {
+			performance.measure(`pupa:phase:${phase}`, {
+				start: Math.max(0, startMs),
+				duration,
+			});
+			emittedPhaseMeasures += 1;
+			if (emittedPhaseMeasures % phaseMeasureClearEvery === 0) {
+				clearPhaseMeasures();
+			}
+		});
 	}
-	return dur;
-};
+	return duration;
+}
 
-export const resetPerfPhases = (): void => {
-	for (const name of PHASE_NAMES) {
-		const bucket = buckets[name];
-		bucket.count = 0;
-		bucket.totalMs = 0;
-		bucket.maxMs = 0;
-		bucket.cursor = 0;
-		bucket.filled = 0;
-	}
+export function resetPerfPhases() {
+	buckets.clear();
 	emittedPhaseMeasures = 0;
-	clearPhaseMeasures(perfApi());
-};
+	clearPhaseMeasures();
+}
 
-export const resetRoomPerf = (): void => {
+export function resetRoomPerf() {
 	resetPerfPhases();
-	const perf = perfApi();
-	for (const name of [...marks.keys()]) {
-		if (BOOT_MARKS.has(name)) continue;
+	for (const name of [...marks.keys(), ...measures.keys()]) {
+		if (bootNames.has(name)) continue;
 		marks.delete(name);
-		if (perf !== undefined && typeof perf.clearMarks === "function") {
-			try {
-				perf.clearMarks(name);
-			} catch {}
-		}
-	}
-	for (const name of [...measures.keys()]) {
-		if (BOOT_MEASURES.has(name)) continue;
 		measures.delete(name);
-		if (perf !== undefined && typeof perf.clearMeasures === "function") {
-			try {
-				perf.clearMeasures(name);
-			} catch {}
-		}
+		profile(() => {
+			performance.clearMarks(name);
+			performance.clearMeasures(name);
+		});
 	}
-};
+}
 
-export const snapshotPerf = (): PerfSnapshot => ({
-	bootMs: marks.get("pupa:boot") ?? initialBootMs,
-	marks: Object.fromEntries(marks),
-	measures: Object.fromEntries(measures),
-	phases: {
-		readFeedFrame: summarizeBucket(buckets.readFeedFrame),
-		reduceRoom: summarizeBucket(buckets.reduceRoom),
-		feedFlush: summarizeBucket(buckets.feedFlush),
-		reactCommit: summarizeBucket(buckets.reactCommit),
-		timelineLayout: summarizeBucket(buckets.timelineLayout),
-	},
-});
+export function snapshotPerf(): PerfSnapshot {
+	return {
+		bootMs: marks.get("pupa:boot") ?? initialBootMs,
+		marks: Object.fromEntries(marks),
+		measures: Object.fromEntries(measures),
+		phases: Object.fromEntries(
+			phaseNames.map((name) => [name, summarizePhase(name)]),
+		) as Record<PhaseName, PhaseSummary>,
+	};
+}
 
-export const installPerfHandle = (): PupaPerfHandle => {
+export function installPerfHandle(): PupaPerfHandle {
 	const handle: PupaPerfHandle = {
 		snapshot: snapshotPerf,
 		reset: resetPerfPhases,
 		setDetailed,
 		setDisabled,
 	};
-	(globalThis as PerfGlobal).__pupaPerf = handle;
+	const page = globalThis as typeof globalThis & {
+		__pupaPerf?: PupaPerfHandle;
+	};
+	page.__pupaPerf = handle;
 	return handle;
-};
+}

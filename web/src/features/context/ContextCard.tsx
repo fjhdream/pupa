@@ -12,7 +12,6 @@ import {
 	useId,
 	useLayoutEffect,
 	useRef,
-	useSyncExternalStore,
 } from "react";
 import {
 	api,
@@ -33,6 +32,7 @@ import {
 	PencilIcon,
 	TargetIcon,
 } from "../../icons.tsx";
+import { keyedStore } from "../../store.ts";
 import { patchesForList, saveListEdit, saveTextEdit } from "./context-edit.ts";
 import { agreementSections, type SectionId } from "./context-view.ts";
 
@@ -63,14 +63,7 @@ const closed: Draft = {
 };
 
 // A save can finish while another delivery is open.
-const drafts = new Map<string, Draft>();
-const listeners = new Set<() => void>();
-function subscribe(notify: () => void) {
-	listeners.add(notify);
-	return () => {
-		listeners.delete(notify);
-	};
-}
+const drafts = keyedStore(closed);
 
 const sectionIcons = {
 	goal: <TargetIcon />,
@@ -101,23 +94,10 @@ export function ContextCard({
 	setOpen: (value: boolean) => void;
 }) {
 	const key = `${userId}:${deliveryId}`;
-	function read() {
-		return drafts.get(key) ?? closed;
-	}
-	const { editor, review, phase, error, savedSeq } = useSyncExternalStore(
-		subscribe,
-		read,
-	);
+	const { editor, review, phase, error, savedSeq } = drafts.useValue(key);
 	function update(changes: Partial<Draft>) {
-		const draft = { ...read(), ...changes };
-		if (draft.editor.kind === "closed") {
-			drafts.delete(key);
-		} else {
-			drafts.set(key, draft);
-		}
-		for (const notify of listeners) {
-			notify();
-		}
+		const draft = { ...drafts.read(key), ...changes };
+		drafts.write(key, draft.editor.kind === "closed" ? closed : draft);
 	}
 	function setEditor(editor: Editor) {
 		return update({ editor });

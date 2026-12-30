@@ -104,6 +104,31 @@ test("a server that stops takes nothing new, so the next one need not wait for i
 	assert.equal((await store.durableRun(second))?.status, "queued");
 });
 
+test("a job that a closing server has marked as sent still goes out", async (t) => {
+	const gateway = await openGateway(t);
+	const { machineId, sessions } = await gateway.stage(idle);
+	const { coordinator } = await gateway.startAnother();
+	const closing = new AbortController();
+	const answer = interrupted(
+		"markMachineRunsDispatched",
+		async () => closing.abort(),
+		() =>
+			coordinator.pullMachineJobs(
+				machineId,
+				machineName,
+				{ connectionId: sessions.first, freeSlots: 1, waitMs: 60_000 },
+				{ serverClosing: closing.signal },
+			),
+	);
+	await gateway.quiet();
+	const runId = await gateway.queueRun(machineId, { isDelivered: false });
+	coordinator.kickOutbox();
+	assert.deepEqual(
+		(await answer)?.jobs.map((job) => job.runId),
+		[runId],
+	);
+});
+
 test("a pull that waits while its server closes gets nothing and loses nothing", async (t) => {
 	const gateway = await openGateway(t);
 	const { store, deliveryId, quiet } = gateway;

@@ -5,3 +5,4 @@ export {
 	DeliveryColophon,
 	emptyColophonDraft,
 } from "./DeliveryColophon.tsx";
+export { failureOf, useEditionSubmission } from "./edition-submission.ts";

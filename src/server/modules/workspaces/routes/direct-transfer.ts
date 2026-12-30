@@ -1,13 +1,5 @@
-import type { Context, Hono } from "hono";
-import type { EventBody } from "../../../../../packages/contract/src/events.ts";
-import {
-	ArtifactId,
-	type DeliveryId,
-	type MemberId,
-	newId,
-	type RunId,
-	type WorkspaceId,
-} from "../../../../../packages/contract/src/ids.ts";
+import type { Hono } from "hono";
+import { ArtifactId, newId } from "../../../../../packages/contract/src/ids.ts";
 import {
 	CompleteWorkspaceArtifactUploadRequest,
 	type CreatedWorkspaceArtifactUpload,
@@ -16,7 +8,6 @@ import {
 	CreateWorkspaceBlobUploadRequest,
 	type JobArtifactInput,
 	machineApi,
-	machineIdempotencyKeyHeader,
 	type PublishedWorkspaceArtifact,
 	type UploadedWorkspaceBlob,
 } from "../../../../../packages/contract/src/machine-api.ts";
@@ -42,23 +33,26 @@ import {
 	parseBody,
 	withBody,
 } from "../../../http.ts";
-import type { MachineRecord } from "../../../store.ts";
 import { type ObjectStore, sha256OfStream } from "../../images/index.ts";
 import type { Rooms, Seat } from "../../rooms/index.ts";
 import {
-	type FileRoomArtifactRowRecord,
-	isFileRoomArtifactRow,
-	type RoomArtifactRowRecord,
-	type WorkspaceRecord,
-} from "../rows.ts";
-import {
-	artifactRowToRoomArtifact,
+	type CommitRoomArtifactInput,
+	commitRoomArtifact,
+	deliveryTransaction,
 	deterministicArtifactId,
-	type RoomTransactionRunner,
-	WorkspaceIdempotencyConflictError,
-} from "../server-workspace.ts";
+	roomTransaction,
+} from "../room-artifacts.ts";
+import type { FileRoomArtifactRowRecord, WorkspaceRecord } from "../rows.ts";
 import type { WorkspacesStore } from "../store.ts";
-import type { createWorkspaceSyncErrorResponder } from "../sync-errors.ts";
+import type { WorkspaceSyncErrorResponder } from "../sync-errors.ts";
+import { WorkspaceIdempotencyConflictError } from "../workspace-errors.ts";
+import { normalizeMediaType } from "./artifact-http.ts";
+import {
+	type OwnedWorkspaceGate,
+	readIdempotencyKey,
+	readRunFence,
+	runGuard,
+} from "./machine-gate.ts";
 
 export function artifactRowToJobInput(
 	row: FileRoomArtifactRowRecord,
@@ -91,259 +85,119 @@ export async function resolveJobArtifactsWithUrls(
 	);
 }
 
-export interface RunFenceResultOk {
-	ok: true;
-	runId: RunId | null;
-	runEpoch: number | undefined;
+interface StagedUpload {
+	readonly name: string;
+	readonly mediaType: string;
+	readonly bytes: number;
+	readonly summary?: string;
 }
 
-export interface RunFenceResultFail {
-	ok: false;
-	response: Response;
-}
-
-export type RunFenceResult = RunFenceResultOk | RunFenceResultFail;
-
-export interface DirectTransferDeps {
-	store: WorkspacesStore;
-	rooms: Rooms;
-	objectStore: ObjectStore;
-	seated: Gate<[Seat]>;
-	ownedWorkspace: (
-		handler: (
-			c: Context,
-			machine: MachineRecord,
-			workspace: WorkspaceRecord,
-		) => Response | Promise<Response>,
-	) => (c: Context) => Promise<Response>;
-	parseRunFenceHeaders: (c: Context) => RunFenceResult;
-	assertMachineRunActive: (
-		machine: MachineRecord,
-		workspace: WorkspaceRecord,
-		runId: RunId,
-		runEpoch: number | undefined,
-	) => Promise<void>;
-	syncErrors: ReturnType<typeof createWorkspaceSyncErrorResponder>;
-}
-
-function normalizeMediaType(raw: string | undefined): string {
-	const value = raw?.split(";")[0]?.trim().toLowerCase();
-	if (value === undefined || value.length === 0 || value.length > 160) {
-		return "application/octet-stream";
-	}
-	return value;
-}
-
-interface CommitStagedArtifactInput {
-	store: WorkspacesStore;
-	objectStore: ObjectStore;
-	inTransaction: RoomTransactionRunner;
-	assertActive?: () => Promise<void>;
-	idempotencyKey?: string;
-	deliveryId: DeliveryId;
-	stagedArtifactId: ArtifactId;
-	name: string;
-	mediaType: string;
-	declaredBytes: number;
-	createdBy: MemberId;
-	runId: RunId | null;
-	workspaceId: WorkspaceId | null;
-	summary?: string;
-	nowIso: string;
+interface CommitStagedArtifactInput
+	extends Pick<
+		CommitRoomArtifactInput,
+		| "assertActive"
+		| "createdBy"
+		| "deliveryId"
+		| "inTransaction"
+		| "runId"
+		| "store"
+		| "workspaceId"
+	> {
+	readonly objectStore: ObjectStore;
+	readonly idempotencyKey?: string;
+	readonly stagedArtifactId: ArtifactId;
+	readonly upload: StagedUpload;
 }
 
 type CommitStagedArtifactOutcome =
 	| { ok: true; artifact: RoomArtifact }
 	| { ok: false; status: 400 | 409 | 413; message: string };
 
+const missingPayload = {
+	ok: false,
+	status: 400,
+	message: "Upload payload was not found in object storage.",
+} as const;
+
+const artifactTooLarge = {
+	ok: false,
+	status: 413,
+	message: "Artifact exceeds the 100 MB size limit.",
+} as const;
+
 async function commitStagedRoomArtifact({
-	store,
 	objectStore,
-	inTransaction,
-	assertActive,
 	idempotencyKey,
-	deliveryId,
 	stagedArtifactId,
-	name,
-	mediaType,
-	declaredBytes,
-	createdBy,
-	runId,
-	workspaceId,
-	summary,
-	nowIso,
+	upload,
+	...commit
 }: CommitStagedArtifactInput): Promise<CommitStagedArtifactOutcome> {
-	await assertActive?.();
-	const cleanName = ArtifactName.parse(cleanArtifactName(name));
-	const resolvedMediaType = normalizeMediaType(mediaType);
+	const { deliveryId, workspaceId } = commit;
+	await commit.assertActive?.();
 	const stagingKey = objectStore.stagingArtifactKey(
 		deliveryId,
 		stagedArtifactId,
 	);
-	const stagingHead = await objectStore.inspectObject(stagingKey, 1);
-	if (stagingHead === undefined) {
-		return {
-			ok: false,
-			status: 400,
-			message: "Upload payload was not found in object storage.",
-		};
-	}
-	if (stagingHead.bytes > artifactLimits.maxBytes) {
+	async function deleteStaged() {
 		await objectStore.deleteObject(stagingKey).catch(() => undefined);
-		return {
-			ok: false,
-			status: 413,
-			message: "Artifact exceeds the 100 MB size limit.",
-		};
+	}
+	const stagingHead = await objectStore.inspectObject(stagingKey, 1);
+	if (stagingHead === undefined) return missingPayload;
+	if (stagingHead.bytes > artifactLimits.maxBytes) {
+		await deleteStaged();
+		return artifactTooLarge;
 	}
 	// Copy to a unique private key BEFORE validating bytes and SHA-256 so an
 	// uploader with the presigned staging URL cannot mutate the object between
 	// verification and commit, and overlapping completion attempts never collide
 	// on or delete another attempt's committed object.
-	const targetKey = objectStore.artifactKey(deliveryId, newId.artifact());
-	const copied = await objectStore.copyObject(stagingKey, targetKey);
-	if (!copied) {
-		return {
-			ok: false,
-			status: 400,
-			message: "Upload payload was not found in object storage.",
-		};
+	const objectKey = objectStore.artifactKey(deliveryId, newId.artifact());
+	if (!(await objectStore.copyObject(stagingKey, objectKey))) {
+		return missingPayload;
 	}
-	let keepTargetKey = false;
+	let isObjectUsed = false;
 	try {
-		const snapshotHead = await objectStore.inspectObject(targetKey, 1);
-		if (snapshotHead === undefined) {
-			return {
-				ok: false,
-				status: 400,
-				message: "Upload payload was not found in object storage.",
-			};
-		}
-		if (snapshotHead.bytes > artifactLimits.maxBytes) {
-			return {
-				ok: false,
-				status: 413,
-				message: "Artifact exceeds the 100 MB size limit.",
-			};
-		}
-		if (snapshotHead.bytes !== declaredBytes) {
+		const head = await objectStore.inspectObject(objectKey, 1);
+		if (head === undefined) return missingPayload;
+		if (head.bytes > artifactLimits.maxBytes) return artifactTooLarge;
+		if (head.bytes !== upload.bytes) {
 			return {
 				ok: false,
 				status: 400,
 				message: "Uploaded byte length does not match the claimed size.",
 			};
 		}
-		const stream = await objectStore.streamObject(targetKey);
-		if (stream === undefined) {
-			return {
-				ok: false,
-				status: 400,
-				message: "Upload payload was not found in object storage.",
-			};
-		}
-		const sha256 = await sha256OfStream(stream.body);
-		const id =
-			idempotencyKey !== undefined
-				? deterministicArtifactId(deliveryId, workspaceId, idempotencyKey)
-				: stagedArtifactId;
-		function matchCommitted(existing: RoomArtifactRowRecord): RoomArtifact {
-			if (
-				!isFileRoomArtifactRow(existing) ||
-				existing.workspaceId !== workspaceId ||
-				existing.name !== cleanName ||
-				existing.sha256 !== sha256
-			) {
-				throw new WorkspaceIdempotencyConflictError();
-			}
-			return artifactRowToRoomArtifact(existing);
-		}
-		const existingBeforeTx = await store.roomArtifact(deliveryId, id);
-		if (existingBeforeTx !== undefined) {
-			await objectStore.deleteObject(stagingKey).catch(() => undefined);
-			if (idempotencyKey !== undefined) {
-				return { ok: true, artifact: matchCommitted(existingBeforeTx) };
-			}
-			if (
-				isFileRoomArtifactRow(existingBeforeTx) &&
-				existingBeforeTx.workspaceId === workspaceId &&
-				existingBeforeTx.name === cleanName &&
-				existingBeforeTx.sha256 === sha256 &&
-				existingBeforeTx.bytes === snapshotHead.bytes
-			) {
-				return {
-					ok: true,
-					artifact: artifactRowToRoomArtifact(existingBeforeTx),
-				};
-			}
-			return {
-				ok: false,
-				status: 409,
-				message:
-					"Artifact upload was already completed with different content.",
-			};
-		}
-		let conflictOutcome: CommitStagedArtifactOutcome | undefined;
-		let reusedExisting = false;
-		const published = await inTransaction(async (txAppend) => {
-			await assertActive?.();
-			const existingInTx = await store.roomArtifact(deliveryId, id);
-			if (existingInTx !== undefined) {
-				reusedExisting = true;
-				if (idempotencyKey !== undefined) {
-					return matchCommitted(existingInTx);
-				}
-				if (
-					isFileRoomArtifactRow(existingInTx) &&
-					existingInTx.workspaceId === workspaceId &&
-					existingInTx.name === cleanName &&
-					existingInTx.sha256 === sha256 &&
-					existingInTx.bytes === snapshotHead.bytes
-				) {
-					return artifactRowToRoomArtifact(existingInTx);
-				}
-				conflictOutcome = {
-					ok: false,
-					status: 409,
-					message:
-						"Artifact upload was already completed with different content.",
-				};
-				return undefined;
-			}
-			const row = await store.insertRoomArtifact({
-				id,
-				deliveryId,
-				lineageKey: cleanName,
-				name: cleanName,
-				mediaType: resolvedMediaType,
-				bytes: snapshotHead.bytes,
-				sha256,
-				objectKey: targetKey,
-				createdBy,
-				runId,
-				workspaceId,
-				...(summary === undefined || summary.trim() === ""
-					? {}
-					: { summary: summary.trim() }),
-				createdAt: nowIso,
-			});
-			const artifact = artifactRowToRoomArtifact(row);
-			await txAppend([{ kind: "artifact.published", artifact }]);
-			return artifact;
+		const stream = await objectStore.streamObject(objectKey);
+		if (stream === undefined) return missingPayload;
+		const { artifact, isNew } = await commitRoomArtifact({
+			...commit,
+			id:
+				idempotencyKey === undefined
+					? stagedArtifactId
+					: deterministicArtifactId(deliveryId, workspaceId, idempotencyKey),
+			name: ArtifactName.parse(cleanArtifactName(upload.name)),
+			mediaType: normalizeMediaType(upload.mediaType),
+			bytes: head.bytes,
+			sha256: await sha256OfStream(stream.body),
+			objectKey,
+			summary: upload.summary,
+			createdAt: new Date().toISOString(),
 		});
-		if (conflictOutcome !== undefined) {
-			return conflictOutcome;
-		}
-		if (published === undefined) {
-			throw new Error("Delivery room not found while publishing artifact.");
-		}
-		if (!reusedExisting) {
-			keepTargetKey = true;
-		}
-		await objectStore.deleteObject(stagingKey).catch(() => undefined);
-		return { ok: true, artifact: published };
+		isObjectUsed = isNew;
+		await deleteStaged();
+		return { ok: true, artifact };
+	} catch (error) {
+		if (!(error instanceof WorkspaceIdempotencyConflictError)) throw error;
+		await deleteStaged();
+		if (idempotencyKey !== undefined) throw error;
+		return {
+			ok: false,
+			status: 409,
+			message: "Artifact upload was already completed with different content.",
+		};
 	} finally {
-		if (!keepTargetKey) {
-			await objectStore.deleteObject(targetKey).catch(() => undefined);
+		if (!isObjectUsed) {
+			await objectStore.deleteObject(objectKey).catch(() => undefined);
 		}
 	}
 }
@@ -375,6 +229,15 @@ export async function presignManifestBlobUrls(
 	return Object.keys(map).length > 0 ? map : undefined;
 }
 
+export interface DirectTransferDeps {
+	readonly store: WorkspacesStore;
+	readonly rooms: Rooms;
+	readonly objectStore: ObjectStore;
+	readonly seated: Gate<[Seat]>;
+	readonly ownedWorkspace: OwnedWorkspaceGate;
+	readonly syncErrors: WorkspaceSyncErrorResponder;
+}
+
 export function mountDirectTransferRoutes(
 	app: Hono,
 	{
@@ -383,8 +246,6 @@ export function mountDirectTransferRoutes(
 		objectStore,
 		seated,
 		ownedWorkspace,
-		parseRunFenceHeaders,
-		assertMachineRunActive,
 		syncErrors,
 	}: DirectTransferDeps,
 ): void {
@@ -423,18 +284,13 @@ export function mountDirectTransferRoutes(
 				const outcome = await commitStagedRoomArtifact({
 					store,
 					objectStore,
-					inTransaction: (work) =>
-						room.transaction(() => work((events) => room.append(events))),
+					inTransaction: roomTransaction(room),
 					deliveryId: room.delivery.id,
 					stagedArtifactId: artifactId.data,
-					name: body.name,
-					mediaType: body.mediaType,
-					declaredBytes: body.bytes,
+					upload: body,
 					createdBy: member.id,
 					runId: null,
 					workspaceId: null,
-					summary: body.summary,
-					nowIso: new Date().toISOString(),
 				});
 				if (!outcome.ok) {
 					return fail(c, outcome.status, "invalid_request", outcome.message);
@@ -633,55 +489,31 @@ export function mountDirectTransferRoutes(
 			if (!artifactId.success) {
 				return notFound(c);
 			}
-			const fence = parseRunFenceHeaders(c);
+			const fence = readRunFence(c);
 			if (!fence.ok) {
 				return fence.response;
 			}
-			const { runId, runEpoch } = fence;
-			const rawIdempotency = c.req.header(machineIdempotencyKeyHeader);
-			let idempotencyKey: string | undefined;
-			if (rawIdempotency !== undefined && rawIdempotency.trim() !== "") {
-				const trimmedKey = rawIdempotency.trim();
-				if (trimmedKey.length > 200) {
-					return fail(
-						c,
-						400,
-						"invalid_request",
-						"Idempotency key header exceeds 200 characters.",
-					);
-				}
-				idempotencyKey = trimmedKey;
+			const key = readIdempotencyKey(c);
+			if (!key.ok) {
+				return key.response;
 			}
 			const body = await parseBody(c, CompleteWorkspaceArtifactUploadRequest);
 			if (!body.ok) {
 				return body.response;
 			}
-			const assertActive =
-				runId === null
-					? undefined
-					: () => assertMachineRunActive(machine, workspace, runId, runEpoch);
 			try {
 				const outcome = await commitStagedRoomArtifact({
+					...key.value,
 					store,
 					objectStore,
-					inTransaction: (work) =>
-						rooms.withRoom(workspace.deliveryId, (room) =>
-							room.transaction(() =>
-								work((events: readonly EventBody[]) => room.append(events)),
-							),
-						),
-					assertActive,
-					idempotencyKey,
+					inTransaction: deliveryTransaction(rooms, workspace.deliveryId),
+					assertActive: runGuard(store, machine, workspace, fence.value),
 					deliveryId: workspace.deliveryId,
 					stagedArtifactId: artifactId.data,
-					name: body.value.name,
-					mediaType: body.value.mediaType,
-					declaredBytes: body.value.bytes,
+					upload: body.value,
 					createdBy: workspace.memberId,
-					runId,
+					runId: fence.value.runId,
 					workspaceId: workspace.id,
-					summary: body.value.summary,
-					nowIso: new Date().toISOString(),
 				});
 				if (!outcome.ok) {
 					return fail(c, outcome.status, "invalid_request", outcome.message);

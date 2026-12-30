@@ -94,9 +94,6 @@ export const normalizeReleaseVersion = (
 	return parsed === undefined ? undefined : formatSemVer(parsed);
 };
 
-export const parseReleaseTag = (tag: string): SemVer | undefined =>
-	tag.startsWith("v") ? parseSemVer(tag.slice(1)) : undefined;
-
 export const compareSemVer = (left: SemVer, right: SemVer): number => {
 	if (left.major !== right.major) return left.major < right.major ? -1 : 1;
 	if (left.minor !== right.minor) return left.minor < right.minor ? -1 : 1;

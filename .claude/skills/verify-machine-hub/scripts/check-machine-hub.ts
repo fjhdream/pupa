@@ -49,8 +49,22 @@ const specFile = join(skillDir, "DurableRunCoordinator.tla");
 
 export const syncCommit = "9b0445ee6be3aa238f79de068570236583b34970";
 export const coveredPaths = [
+	"src/server/modules/runs/boot-adoption.ts",
 	"src/server/modules/runs/durable-runs.ts",
-	"src/server/full-restart.ts",
+	"src/server/modules/runs/holds.ts",
+	"src/server/modules/runs/machine-dispatch.ts",
+	"src/server/modules/runs/machine-heartbeat.ts",
+	"src/server/modules/runs/machine-jobs.ts",
+	"src/server/modules/runs/machine-presence.ts",
+	"src/server/modules/runs/machine-pull.ts",
+	"src/server/modules/runs/machine-reports.ts",
+	"src/server/modules/runs/machine-syncs.ts",
+	"src/server/modules/runs/outbox-drain.ts",
+	"src/server/modules/runs/run-context.ts",
+	"src/server/modules/runs/run-input.ts",
+	"src/server/modules/runs/run-steps.ts",
+	"src/server/modules/runs/run-sweep.ts",
+	"src/server/modules/runs/run-transitions.ts",
 	"src/server/store.ts",
 	"src/server/modules/runs/store.ts",
 	"src/server/modules/runs/rows.ts",
@@ -59,7 +73,11 @@ export const coveredPaths = [
 	"src/server/app.ts",
 	"src/server/machine-auth.ts",
 	"src/server/modules/runs/routes/machines.ts",
+	"src/server/modules/rooms/agent-admissions.ts",
+	"src/server/modules/rooms/recovery.ts",
+	"src/server/modules/rooms/run-end.ts",
 	"src/server/modules/rooms/routes/deliveries.ts",
+	"src/server/modules/rooms/routes/messages.ts",
 ] as const;
 
 const tlcTool =
@@ -189,7 +207,7 @@ type TraceStep = {
 const usage = `Usage: node .claude/skills/verify-machine-hub/scripts/check-machine-hub.ts [--only <Invariant>] [--json] [--help]
 
 Checks Pupa's DurableRunCoordinator remote-machine concurrency invariants
-(src/server/modules/runs/durable-runs.ts + src/server/modules/runs/store.ts):
+(src/server/modules/runs):
   1. Checks git diff from sync commit ${syncCommit.slice(0, 7)} on covered files.
   2. Model-checks DurableRunCoordinator.tla with pinned TLC 1.7.4 across all 6 invariants.
   3. Replays every TLC counterexample and curated regression traces directly against
@@ -603,7 +621,6 @@ const replayTraceOnRealCode = async (
 
 	const makeRoomsAndCoord = async (reconcileStartup: boolean) => {
 		const rawRooms = await openRooms({
-			dataDir: dir,
 			store: rawStore,
 			log: silentLog,
 			eventStream,
@@ -1649,7 +1666,6 @@ const runDirectLiveScenario = async (
 	const eventStream = createLocalEventStream({ store: rawStore });
 	const objectStore = createDirectoryObjectStore({ dataDir: dir });
 	const rawRooms = await openRooms({
-		dataDir: dir,
 		store: rawStore,
 		log: silentLog,
 		eventStream,

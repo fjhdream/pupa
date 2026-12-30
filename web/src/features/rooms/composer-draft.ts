@@ -87,6 +87,19 @@ export const writeComposerDraft = (
 	}
 };
 
+// Accessing sessionStorage itself can throw. Resolve it inside the helpers' try blocks.
+export const draftStorage: DraftRead & DraftWrite = {
+	getItem(key: string) {
+		return sessionStorage.getItem(key);
+	},
+	setItem(key: string, value: string) {
+		sessionStorage.setItem(key, value);
+	},
+	removeItem(key: string) {
+		sessionStorage.removeItem(key);
+	},
+};
+
 const pendingPost = z.object({
 	clientMessageId: ClientMessageId,
 	body: z.string(),

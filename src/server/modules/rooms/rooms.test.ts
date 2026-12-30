@@ -12,8 +12,8 @@ import { createLogger } from "../../../runtime/log.ts";
 import { defaultOrgId, StaleRoomLeaseError } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
-import { finishRun } from "./decisions.ts";
 import { openRooms } from "./rooms.ts";
+import { finishRun } from "./run-end.ts";
 
 const dirs: string[] = [];
 after(() => {
@@ -37,7 +37,7 @@ const person = (name: string, _isAdmin?: boolean): User => ({
 const open = async () => {
 	const dataDir = tempDir();
 	const store = await openPostgresStore(await createTestDatabase());
-	const rooms = await openRooms({ dataDir, store, log: silent });
+	const rooms = await openRooms({ store, log: silent });
 	return { dataDir, store, rooms };
 };
 
@@ -239,12 +239,11 @@ test("a transaction held open in one room does not hold up an append in another 
 });
 
 test("reopening the database fails runs the previous process left unfinished, once", async (t) => {
-	const dataDir = tempDir();
 	const databaseUrl = await createTestDatabase();
 	const lines: string[] = [];
 	const log = createLogger((line) => lines.push(line));
 	const firstStore = await openPostgresStore(databaseUrl);
-	const first = await openRooms({ dataDir, store: firstStore, log });
+	const first = await openRooms({ store: firstStore, log });
 	const created = await first.create(
 		person("ana", true),
 		{
@@ -275,7 +274,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 	lines.length = 0;
 	const secondStore = await openPostgresStore(databaseUrl);
 	try {
-		const second = await openRooms({ dataDir, store: secondStore, log });
+		const second = await openRooms({ store: secondStore, log });
 		const restored = (await second.activate(created.delivery.id))
 			?.state()
 			.runs.get(runId);
@@ -294,7 +293,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 
 	lines.length = 0;
 	const thirdStore = await openPostgresStore(databaseUrl);
-	const third = await openRooms({ dataDir, store: thirdStore, log });
+	const third = await openRooms({ store: thirdStore, log });
 	t.after(async () => {
 		await third.close();
 		await thirdStore.close();
@@ -307,7 +306,6 @@ test("reopening the database fails runs the previous process left unfinished, on
 });
 
 test("a second restart keeps a machine run until the deadline from its last heartbeat", async (t) => {
-	const dataDir = tempDir();
 	const databaseUrl = await createTestDatabase();
 	const ana = person("ana", true);
 	const seen = "2026-11-28T00:00:10.000Z";
@@ -335,7 +333,7 @@ test("a second restart keeps a machine run until the deadline from its last hear
 		"token",
 	);
 	await firstStore.touchMachine(machineId, seen);
-	const first = await openRooms({ dataDir, store: firstStore, log: silent });
+	const first = await openRooms({ store: firstStore, log: silent });
 	const created = await first.create(
 		ana,
 		{
@@ -395,7 +393,6 @@ test("a second restart keeps a machine run until the deadline from its last hear
 
 	const secondStore = await openPostgresStore(databaseUrl);
 	const second = await openRooms({
-		dataDir,
 		store: secondStore,
 		log: silent,
 		graceMs,
@@ -417,7 +414,6 @@ test("a second restart keeps a machine run until the deadline from its last hear
 
 	const thirdStore = await openPostgresStore(databaseUrl);
 	const third = await openRooms({
-		dataDir,
 		store: thirdStore,
 		log: silent,
 		graceMs,
@@ -439,7 +435,6 @@ test("a second restart keeps a machine run until the deadline from its last hear
 
 	const fourthStore = await openPostgresStore(databaseUrl);
 	const fourth = await openRooms({
-		dataDir,
 		store: fourthStore,
 		log: silent,
 		graceMs,
@@ -466,13 +461,11 @@ test("a second restart keeps a machine run until the deadline from its last hear
 });
 
 test("virtual actors boot with zero active rooms, snapshot history, evict when idle, and sync monotonic epochs across nodes", async (t) => {
-	const dataDir = tempDir();
 	const databaseUrl = await createTestDatabase();
 	let clock = 1_000_000;
 	const storeA = await openPostgresStore(databaseUrl);
 	const storeB = await openPostgresStore(databaseUrl);
 	const roomsA = await openRooms({
-		dataDir,
 		store: storeA,
 		log: silent,
 		holderId: "node-a",
@@ -482,7 +475,6 @@ test("virtual actors boot with zero active rooms, snapshot history, evict when i
 		now: () => clock,
 	});
 	const roomsB = await openRooms({
-		dataDir,
 		store: storeB,
 		log: silent,
 		holderId: "node-b",
@@ -536,7 +528,6 @@ test("virtual actors boot with zero active rooms, snapshot history, evict when i
 
 	const storeCold = await openPostgresStore(databaseUrl);
 	const roomsCold = await openRooms({
-		dataDir,
 		store: storeCold,
 		log: silent,
 		holderId: "node-cold",

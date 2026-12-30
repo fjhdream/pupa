@@ -7,21 +7,7 @@ import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { t } from "../../i18n.ts";
 import { failureSentence, inSandbox, retryWarning } from "../../labels.ts";
-
-export function recoverable(run: Run) {
-	if (run.status.kind !== "finished" || run.status.outcome.kind !== "failed") {
-		return null;
-	}
-	const { failure } = run.status.outcome;
-	if (
-		failure.reason === "machine-disconnected" ||
-		failure.reason === "machine-offline" ||
-		failure.reason === "machine-revoked"
-	) {
-		return failure;
-	}
-	return null;
-}
+import { recoverable } from "./recoverable.ts";
 
 export function ReconnectButton({
 	machineId,

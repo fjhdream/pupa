@@ -5,6 +5,7 @@ import {
 	resolveLocale,
 } from "@pupa/contract/language.ts";
 import { useSyncExternalStore } from "react";
+import { announcer } from "./store.ts";
 
 declare global {
 	interface Window {
@@ -22,11 +23,7 @@ declare global {
 const key = "pupa.language";
 let choice: LanguageChoice = "system";
 let current: Locale = "zh-CN";
-const listeners = new Set<() => void>();
-function subscribe(listener: () => void) {
-	listeners.add(listener);
-	return () => listeners.delete(listener);
-}
+const { listen, announce } = announcer();
 
 export function locale() {
 	return current;
@@ -67,10 +64,10 @@ export async function loadCopy() {
 }
 
 export function useLocale() {
-	return useSyncExternalStore(subscribe, locale);
+	return useSyncExternalStore(listen, locale);
 }
 export function useLanguageChoice() {
-	return useSyncExternalStore(subscribe, () => choice);
+	return useSyncExternalStore(listen, () => choice);
 }
 
 export function applyLanguage(
@@ -79,9 +76,7 @@ export function applyLanguage(
 ) {
 	choice = next;
 	current = resolveLocale(choice, languages);
-	for (const listener of listeners) {
-		listener();
-	}
+	announce();
 }
 
 function apply(next: LanguageChoice, resolved?: Locale) {

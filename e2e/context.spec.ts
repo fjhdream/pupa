@@ -93,6 +93,8 @@ test("opening between creation and the first agreement patch does not start a bl
         window.EventSource = class extends EventSource {
             constructor(...args) {
                 super(...args);
+                // Both events arrive live, as in a room opened while it is created.
+                this.addEventListener("history", (event) => event.stopImmediatePropagation());
                 const delay = (event) => {
                     if (JSON.parse(event.data).kind !== "context.patched") return;
                     event.stopImmediatePropagation();

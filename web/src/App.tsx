@@ -32,6 +32,7 @@ import {
 import { currentAccount, switchAccount } from "./features/rooms/index.ts";
 import { t } from "./i18n.ts";
 import { mark, measure } from "./perf.ts";
+import { requestOrder } from "./request-order.ts";
 import { type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
 
@@ -72,23 +73,31 @@ const useSession = () => {
 		state: "loading",
 	});
 	const sessionMarked = useRef(false);
-	const setSession = useCallback((next: SessionState) => {
-		if (switchAccount(accountOf(next))) {
-			resetAccountDiagnostics();
-		}
-		setSessionState(next);
-	}, []);
+	const [ask] = useState(requestOrder);
+	const setSession = useCallback(
+		(next: SessionState) => {
+			// A session request already under way knows less than what is set here.
+			ask();
+			if (switchAccount(accountOf(next))) {
+				resetAccountDiagnostics();
+			}
+			setSessionState(next);
+		},
+		[ask],
+	);
 	const reload = useCallback(async () => {
+		const turn = ask();
 		const result = await api.session();
 		if (!sessionMarked.current) {
 			sessionMarked.current = true;
 			mark("pupa:session-ready");
 			measure("pupa:boot-to-session", "pupa:boot", "pupa:session-ready");
 		}
+		if (!turn.latest()) return;
 		setSession(
 			result.ok ? result.value : { state: "unreachable", error: result.error },
 		);
-	}, [setSession]);
+	}, [ask, setSession]);
 	useEffect(() => {
 		void reload();
 		return onSessionChanged(() => void reload());

@@ -203,7 +203,6 @@ const createHarness = async (
 	};
 
 	const rooms = await openRooms({
-		dataDir: dir,
 		store,
 		log: silentLog,
 		eventStream,

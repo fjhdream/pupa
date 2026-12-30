@@ -15,7 +15,6 @@ import {
 	assertRunnerAttachments,
 	type RunRequest,
 } from "../runner.ts";
-import { RunnerFailedError } from "../runner-failure.ts";
 import {
 	type AcpSpawn,
 	acpContentBlocks,
@@ -26,13 +25,11 @@ import {
 } from "./acp.ts";
 import {
 	type CliRunnerOptions,
-	type CommandResult,
 	clipSummary,
 	finishCli,
-	isMissingCommand,
-	launchOutsideWorkspace,
 	runCommand,
 	taskText,
+	withCli,
 } from "./command.ts";
 
 const ToolInfo = z.object({
@@ -439,6 +436,14 @@ const antigravityRun =
 			"Antigravity CLI",
 			images,
 		);
+		const { signal, workspace } = request;
+		const cli = {
+			program: "Antigravity CLI",
+			command,
+			env,
+			pathBase,
+			workspace,
+		};
 		if (images.length > 0) {
 			const permissions = antigravityPermissionsOf(request.permissions);
 			const desiredEffort =
@@ -447,149 +452,91 @@ const antigravityRun =
 				request.thinking.effort === null
 					? undefined
 					: request.thinking.effort;
-			try {
-				const launch =
-					acpSpawn === undefined
-						? launchOutsideWorkspace(
-								command,
-								request.workspace.rootPath,
-								env ?? process.env,
-								"Antigravity CLI",
-								pathBase,
-								request.workspace.scratchDir,
-							)
-						: undefined;
-				return await runAcpSession({
-					program: "Antigravity CLI",
-					command: launch?.command ?? command,
-					args: [...antigravityAcpArgs(request), ...folderArgs],
-					cwd: request.workspace.rootPath,
-					env: launch?.env ?? env,
-					blocked: launch?.blocked,
-					signal: request.signal,
-					childrenDir,
-					sessionMeta:
-						request.systemPrompt === ""
-							? undefined
-							: {
-									antigravity: {
-										systemPrompt: { append: request.systemPrompt },
+			return await withCli(
+				{ ...cli, injected: acpSpawn !== undefined },
+				(launch) =>
+					runAcpSession({
+						...launch,
+						program: cli.program,
+						args: [...antigravityAcpArgs(request), ...folderArgs],
+						cwd: workspace.rootPath,
+						signal,
+						childrenDir,
+						sessionMeta:
+							request.systemPrompt === ""
+								? undefined
+								: {
+										antigravity: {
+											systemPrompt: { append: request.systemPrompt },
+										},
 									},
-								},
-					prompt: acpContentBlocks(request.prompt, images),
-					allowsPermission:
-						request.ownerTool === undefined
-							? undefined
-							: (params) => OwnerToolCall.safeParse(params).success,
-					emit,
-					configureSession: async ({ configOptions, setConfigOption }) => {
-						const afterModel = await setConfigOption("model", request.model);
-						if (desiredEffort !== undefined) {
-							const offered = configOptionValues(
-								afterModel.length > 0 ? afterModel : configOptions,
-								"thought_level",
-							);
-							const chosen = offered.includes(desiredEffort)
-								? desiredEffort
-								: desiredEffort === "max" && offered.includes("high")
-									? "high"
-									: undefined;
-							if (chosen !== undefined) {
-								await setConfigOption("thought_level", chosen);
+						prompt: acpContentBlocks(request.prompt, images),
+						allowsPermission:
+							request.ownerTool === undefined
+								? undefined
+								: (params) => OwnerToolCall.safeParse(params).success,
+						emit,
+						configureSession: async ({ configOptions, setConfigOption }) => {
+							const afterModel = await setConfigOption("model", request.model);
+							if (desiredEffort !== undefined) {
+								const offered = configOptionValues(
+									afterModel.length > 0 ? afterModel : configOptions,
+									"thought_level",
+								);
+								const chosen = offered.includes(desiredEffort)
+									? desiredEffort
+									: desiredEffort === "max" && offered.includes("high")
+										? "high"
+										: undefined;
+								if (chosen !== undefined) {
+									await setConfigOption("thought_level", chosen);
+								}
 							}
-						}
-						await setConfigOption("mode", permissions.mode);
-					},
-					spawn: acpSpawn,
-				});
-			} catch (error) {
-				if (isMissingCommand(error)) {
-					throw new RunnerFailedError({
-						reason: "agent",
-						detail: `这台电脑上找不到 Antigravity CLI（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
-					});
-				}
-				throw error;
-			}
+							await setConfigOption("mode", permissions.mode);
+						},
+						spawn: acpSpawn,
+					}),
+			);
 		}
 		const transcript = createAntigravityTranscript();
-		let resumeConversationId: string | undefined;
-		let finalTurn: AntigravityTurnOutcome = {
-			kind: "error",
-			error: emptyReply,
-		};
-		let finalOutcome: CommandResult = { code: 0, stderr: "" };
-		try {
-			const launch =
-				run === runCommand
-					? launchOutsideWorkspace(
-							command,
-							request.workspace.rootPath,
-							env ?? process.env,
-							"Antigravity CLI",
-							pathBase,
-							request.workspace.scratchDir,
-						)
-					: undefined;
-			for (
-				let attempt = 0;
-				attempt <= MAX_PERMISSION_FOLLOW_UPS;
-				attempt += 1
-			) {
-				if (attempt > 0) {
-					transcript.beginTurn();
+		const { turn, outcome } = await withCli(
+			{ ...cli, injected: run !== runCommand },
+			async (launch) => {
+				let resumeConversationId: string | undefined;
+				for (let attempt = 0; ; attempt += 1) {
+					if (attempt > 0) transcript.beginTurn();
+					const outcome = await run({
+						...launch,
+						args: [
+							...antigravityArgs(request, resumeConversationId),
+							...folderArgs,
+						],
+						cwd: workspace.rootPath,
+						input:
+							attempt === 0
+								? taskText(request)
+								: permissionDeniedFollowUpPrompt(
+										attempt === MAX_PERMISSION_FOLLOW_UPS,
+									),
+						signal,
+						childrenDir,
+						onLine: (line) => {
+							for (const step of transcript.push(line)) emit(step);
+						},
+					});
+					signal.throwIfAborted();
+					const turn = transcript.finishTurn();
+					if (
+						outcome.code !== 0 ||
+						turn.kind !== "permission-interrupted" ||
+						turn.conversationId === undefined ||
+						attempt === MAX_PERMISSION_FOLLOW_UPS
+					) {
+						return { turn, outcome };
+					}
+					resumeConversationId = turn.conversationId;
 				}
-				finalOutcome = await run({
-					command: launch?.command ?? command,
-					args: [
-						...antigravityArgs(
-							request,
-							attempt === 0 ? undefined : resumeConversationId,
-						),
-						...folderArgs,
-					],
-					cwd: request.workspace.rootPath,
-					input:
-						attempt === 0
-							? taskText(request)
-							: permissionDeniedFollowUpPrompt(
-									attempt === MAX_PERMISSION_FOLLOW_UPS,
-								),
-					signal: request.signal,
-					env: launch?.env,
-					blocked: launch?.blocked,
-					childrenDir,
-					onLine: (line) => {
-						for (const step of transcript.push(line)) emit(step);
-					},
-				});
-				if (request.signal.aborted) {
-					throw request.signal.reason ?? new Error("aborted");
-				}
-				finalTurn = transcript.finishTurn();
-				if (
-					finalOutcome.code === 0 &&
-					finalTurn.kind === "permission-interrupted" &&
-					finalTurn.conversationId !== undefined &&
-					attempt < MAX_PERMISSION_FOLLOW_UPS
-				) {
-					resumeConversationId = finalTurn.conversationId;
-					continue;
-				}
-				break;
-			}
-		} catch (error) {
-			if (isMissingCommand(error)) {
-				throw new RunnerFailedError({
-					reason: "agent",
-					detail: `这台电脑上找不到 Antigravity CLI（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
-				});
-			}
-			throw error;
-		}
-		return finishCli(
-			"Antigravity CLI",
-			turnToCliResult(finalTurn),
-			finalOutcome,
+			},
 		);
+		return finishCli(cli.program, turnToCliResult(turn), outcome);
 	};

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
@@ -9,14 +8,12 @@ import {
 } from "../../../packages/contract/src/images.ts";
 import type { RunImage } from "../runner.ts";
 import {
-	clipSummary,
-	forgetChild,
-	rememberChild,
-	spawnTarget,
-	stopChild,
-} from "./command.ts";
+	type ChildOptions,
+	type ChildOutcome,
+	superviseChild,
+} from "./child-process.ts";
+import { cliFailure, clipSummary } from "./command.ts";
 
-const stderrLimit = 8_000;
 const closeGraceMs = 1_000;
 
 export const MAX_PERMISSION_FOLLOW_UPS = 2;
@@ -50,28 +47,17 @@ export type AcpConfigOption = {
 	options?: readonly unknown[];
 };
 
-export type AcpTransport = {
+// The handlers have to be set in the tick that starts the process, before it
+// can say anything.
+export interface AcpTransport {
 	send: (message: Record<string, unknown>) => void;
 	onMessage: (handler: (message: unknown) => void) => void;
-	onExit: (
-		handler: (outcome: {
-			code: number | null;
-			stderr: string;
-			error?: unknown;
-		}) => void,
-	) => void;
-	close: () => void;
-};
+	onExit: (handler: (outcome: ChildOutcome) => void) => void;
+	// Resolves when the process has ended.
+	close: () => Promise<void> | void;
+}
 
-export type AcpSpawn = (options: {
-	command: string;
-	args: readonly string[];
-	cwd: string;
-	env?: NodeJS.ProcessEnv;
-	blocked?: readonly string[];
-	signal: AbortSignal;
-	childrenDir?: string;
-}) => AcpTransport;
+export type AcpSpawn = (options: ChildOptions) => AcpTransport;
 
 export const fileUriForName = (name: string): string =>
 	`file:///attachments/${encodeURIComponent(cleanImageName(name))}`;
@@ -339,144 +325,51 @@ const rejectPermissionOutcome = (params: unknown) => {
 		: { outcome: "selected", optionId: rejectOption.optionId };
 };
 
-export const spawnAcpProcess: AcpSpawn = ({
-	command,
-	args,
-	cwd,
-	env,
-	blocked = [cwd],
-	signal,
-	childrenDir,
-}) => {
-	const childEnv = env ?? process.env;
-	const target = spawnTarget(command, args, process.platform, {
-		cwd,
-		env: childEnv,
-		blocked,
-	});
-	const child = spawn(target.command, target.args, {
-		cwd,
-		stdio: ["pipe", "pipe", "pipe"],
-		env: childEnv,
-		detached: process.platform !== "win32",
-		windowsVerbatimArguments: target.verbatim,
-	});
-	let stderr = "";
-	let buffer = "";
-	let closed = false;
-	let exited = false;
-	let killTimer: ReturnType<typeof setTimeout> | undefined;
-	let messageHandler: ((message: unknown) => void) | undefined;
-	let exitHandler:
-		| ((outcome: {
-				code: number | null;
-				stderr: string;
-				error?: unknown;
-		  }) => void)
-		| undefined;
-	const pendingMessages: unknown[] = [];
-	let pendingExit:
-		| { code: number | null; stderr: string; error?: unknown }
-		| undefined;
-
-	const emitMessage = (line: string) => {
-		let parsed: unknown;
+export function spawnAcpProcess(options: ChildOptions): AcpTransport {
+	let handle: ((message: unknown) => void) | undefined;
+	let closing: Promise<void> | undefined;
+	const child = superviseChild(options, (line) => {
+		let message: unknown;
 		try {
-			parsed = JSON.parse(line);
+			message = JSON.parse(line);
 		} catch {
+			// Some programs print plain text between their messages.
 			return;
 		}
-		if (messageHandler !== undefined) messageHandler(parsed);
-		else pendingMessages.push(parsed);
-	};
+		handle?.(message);
+	});
 
-	const emitExit = (outcome: {
-		code: number | null;
-		stderr: string;
-		error?: unknown;
-	}) => {
-		if (exited) return;
-		exited = true;
-		if (killTimer !== undefined) {
-			clearTimeout(killTimer);
-			killTimer = undefined;
+	async function close() {
+		let grace: NodeJS.Timeout | undefined;
+		if (options.signal.aborted) {
+			child.stop();
+		} else {
+			child.stdin.end();
+			grace = setTimeout(child.stop, closeGraceMs);
+			grace.unref();
 		}
-		signal.removeEventListener("abort", onAbort);
-		if (exitHandler !== undefined) exitHandler(outcome);
-		else pendingExit = outcome;
-	};
-
-	const killNow = () => stopChild(child, { cwd, env: childEnv, blocked });
-	const onAbort = () => killNow();
-	signal.addEventListener("abort", onAbort, { once: true });
-	if (child.pid !== undefined) rememberChild(child.pid, command, childrenDir);
-
-	child.once("error", (error) => {
-		if (child.pid !== undefined) forgetChild(child.pid, childrenDir);
-		emitExit({ code: null, stderr, error });
-	});
-	child.stdout.setEncoding("utf8");
-	child.stdout.on("data", (chunk: string) => {
-		buffer += chunk;
-		for (
-			let end = buffer.indexOf("\n");
-			end !== -1;
-			end = buffer.indexOf("\n")
-		) {
-			const line = buffer.slice(0, end).replace(/\r$/, "");
-			buffer = buffer.slice(end + 1);
-			if (line.trim() !== "") emitMessage(line);
-		}
-	});
-	child.stderr.setEncoding("utf8");
-	child.stderr.on("data", (chunk: string) => {
-		stderr = (stderr + chunk).slice(-stderrLimit);
-	});
-	child.once("close", (code) => {
-		if (child.pid !== undefined) forgetChild(child.pid, childrenDir);
-		if (buffer.trim() !== "") emitMessage(buffer.replace(/\r$/, ""));
-		buffer = "";
-		emitExit({ code, stderr });
-	});
-	child.stdin.on("error", () => {});
+		await child.ended;
+		clearTimeout(grace);
+	}
 
 	return {
 		send: (message) => {
-			if (closed || exited) return;
-			child.stdin.write(`${JSON.stringify(message)}\n`);
+			if (closing === undefined) {
+				child.stdin.write(`${JSON.stringify(message)}\n`);
+			}
 		},
 		onMessage: (handler) => {
-			messageHandler = handler;
-			while (pendingMessages.length > 0) {
-				const next = pendingMessages.shift();
-				if (next !== undefined) handler(next);
-			}
+			handle = handler;
 		},
 		onExit: (handler) => {
-			exitHandler = handler;
-			if (pendingExit !== undefined) handler(pendingExit);
+			void child.ended.then(handler);
 		},
 		close: () => {
-			if (closed) return;
-			closed = true;
-			signal.removeEventListener("abort", onAbort);
-			if (exited) return;
-			if (signal.aborted) {
-				killNow();
-				return;
-			}
-			try {
-				child.stdin.end();
-			} catch {
-				// stdin may already be destroyed
-			}
-			killTimer = setTimeout(() => {
-				if (!exited) killNow();
-			}, closeGraceMs);
-			killTimer.unref();
+			closing ??= close();
+			return closing;
 		},
 	};
-};
+}
 
 export interface AcpMcpServer {
 	readonly type: "http";
@@ -543,9 +436,7 @@ export const runAcpSession = async ({
 	configureSession,
 	spawn: spawnTransport = spawnAcpProcess,
 }: AcpSessionOptions): Promise<{ reply: string }> => {
-	if (signal.aborted) {
-		throw signal.reason ?? new Error("aborted");
-	}
+	signal.throwIfAborted();
 	const transport = spawnTransport({
 		command,
 		args,
@@ -571,23 +462,15 @@ export const runAcpSession = async ({
 	};
 
 	const onAbort = () => {
-		const reason = signal.reason ?? new Error("aborted");
-		transport.close();
-		rejectAll(reason);
+		void transport.close();
+		rejectAll(signal.reason);
 	};
 	signal.addEventListener("abort", onAbort, { once: true });
 
-	transport.onExit(({ code, stderr, error }) => {
-		if (error !== undefined) {
-			rejectAll(error);
-			return;
-		}
-		const trimmed = stderr.trim();
-		const status = code === 0 || code === null ? "" : `（退出码 ${code}）`;
-		const base = `${program} 退出了，没有完成会话。${status}`;
-		const detail =
-			trimmed === "" ? base : `${base}\n${trimmed.slice(0, 2_000)}`;
-		rejectAll(new Error(detail));
+	transport.onExit((outcome) => {
+		rejectAll(
+			outcome.error ?? cliFailure(outcome, `${program} 退出了，没有完成会话。`),
+		);
 	});
 
 	transport.onMessage((raw) => {
@@ -642,16 +525,12 @@ export const runAcpSession = async ({
 		}
 	});
 
-	const requestRpc = (
+	const requestRpc = async (
 		method: string,
 		params: Record<string, unknown>,
 	): Promise<unknown> => {
-		if (signal.aborted) {
-			return Promise.reject(signal.reason ?? new Error("aborted"));
-		}
-		if (exitedError !== undefined) {
-			return Promise.reject(exitedError);
-		}
+		signal.throwIfAborted();
+		if (exitedError !== undefined) throw exitedError;
 		const id = nextId++;
 		return new Promise((resolve, reject) => {
 			pending.set(id, { resolve, reject });
@@ -711,9 +590,7 @@ export const runAcpSession = async ({
 								},
 							],
 			});
-			if (signal.aborted) {
-				throw signal.reason ?? new Error("aborted");
-			}
+			signal.throwIfAborted();
 			const interruptedByPermission =
 				permissionRejectedAtTextVersion !== -1 &&
 				permissionRejectedAtTextVersion === updates.textVersion();
@@ -728,6 +605,7 @@ export const runAcpSession = async ({
 		return { reply };
 	} finally {
 		signal.removeEventListener("abort", onAbort);
-		transport.close();
+		// The next run may start in the same directory as soon as this one is over.
+		await transport.close();
 	}
 };

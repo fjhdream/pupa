@@ -17,7 +17,8 @@ import type { Thinking } from "../../../../packages/contract/src/thinking.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { agreedChecks, checkRunEvents } from "./check-runs.ts";
 import { decideCheck } from "./checks.ts";
-import { addAgent, foundDelivery, postMessage } from "./decisions.ts";
+import { foundDelivery, postMessage } from "./decisions.ts";
+import { addAgent } from "./placement.ts";
 
 const deliveryId = newId.delivery();
 

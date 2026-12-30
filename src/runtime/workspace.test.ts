@@ -27,6 +27,7 @@ import {
 	scanWorkspaceFiles,
 	scanWorkspaceFilesChecked,
 } from "./workspace.ts";
+import { unfinishedWriteName } from "./workspace-scan.ts";
 
 const dirs: string[] = [];
 after(() => {
@@ -489,6 +490,16 @@ test("the scans leave out every repository and worktree with all its files, and 
 	assert.deepEqual(
 		scanOutboxFiles(ws.outboxPath).map((file) => file.path),
 		["report.md"],
+	);
+});
+
+test("a write that a crash cut short is not a file of the workspace", () => {
+	const rootPath = tempDir();
+	writeFileSync(join(rootPath, unfinishedWriteName()), "hal");
+	writeFileSync(join(rootPath, ".pupa-sync-notes.tmp"), "A person's file");
+	assert.deepEqual(
+		scanWorkspaceFiles(rootPath).map((file) => file.path),
+		[".pupa-sync-notes.tmp"],
 	);
 });
 

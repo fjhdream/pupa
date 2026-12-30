@@ -38,6 +38,7 @@ import { NewDeliveryDialog, RoomView } from "./features/rooms/index.ts";
 import { t } from "./i18n.ts";
 import { MenuIcon, NewDeliveryIcon } from "./icons.tsx";
 import { mark, measure } from "./perf.ts";
+import { requestOrder } from "./request-order.ts";
 import type { Review } from "./review.ts";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
 import {
@@ -181,7 +182,7 @@ const useDeliveries = (orgId: OrgId | null, openId: DeliveryId | null) => {
 	}, []);
 	// A late team response must not override a newer background snapshot or the
 	// open room's live events. Keep the editor mounted on background failures.
-	const request = useRef(0);
+	const [ask] = useState(requestOrder);
 	const applyReviews = useEffectEvent((deliveries: readonly Delivery[]) => {
 		setStatuses((previous) => {
 			const next = new Map(previous);
@@ -192,11 +193,10 @@ const useDeliveries = (orgId: OrgId | null, openId: DeliveryId | null) => {
 		});
 	});
 	const refreshReviews = useCallback(async () => {
-		const ticket = ++request.current;
+		const turn = ask();
 		const result = await api.listDeliveries();
-		if (result.ok && ticket === request.current)
-			applyReviews(result.value.deliveries);
-	}, []);
+		if (result.ok && turn.latest()) applyReviews(result.value.deliveries);
+	}, [ask]);
 	useEffect(() => {
 		let timer: number | undefined;
 		const schedule = () => {
@@ -208,38 +208,40 @@ const useDeliveries = (orgId: OrgId | null, openId: DeliveryId | null) => {
 		window.addEventListener("online", schedule);
 		document.addEventListener("visibilitychange", schedule);
 		return () => {
-			request.current++;
+			ask();
 			window.clearTimeout(timer);
 			window.removeEventListener("focus", schedule);
 			window.removeEventListener("online", schedule);
 			document.removeEventListener("visibilitychange", schedule);
 		};
-	}, [refreshReviews]);
+	}, [ask, refreshReviews]);
 	const [lists, setLists] = useState<ReadonlyMap<OrgId, DeliveryList>>(
 		() => new Map(),
 	);
-	const latestList = useRef(new Map<OrgId, number>());
-	const fetchList = useCallback(async (id: OrgId) => {
-		const generation = (latestList.current.get(id) ?? 0) + 1;
-		latestList.current.set(id, generation);
-		setLists((previous) =>
-			previous.get(id)?.kind === "failed"
-				? new Map(previous).set(id, { kind: "loading" })
-				: previous,
-		);
-		const ticket = ++request.current;
-		const result = await api.orgDeliveries(id);
-		if (generation !== latestList.current.get(id)) return;
-		if (result.ok && ticket === request.current)
-			applyReviews(result.value.deliveries);
-		const list: DeliveryList = result.ok
-			? { kind: "ready", deliveries: newestFirst(result.value.deliveries) }
-			: {
-					kind: "failed",
-					error: result.error,
-				};
-		setLists((previous) => new Map(previous).set(id, list));
-	}, []);
+	// Each team keeps its own newest list request. The review counter above is shared.
+	const newestList = useRef(new Map<OrgId, ReturnType<typeof ask>>());
+	const fetchList = useCallback(
+		async (id: OrgId) => {
+			const turn = ask();
+			newestList.current.set(id, turn);
+			setLists((previous) =>
+				previous.get(id)?.kind === "failed"
+					? new Map(previous).set(id, { kind: "loading" })
+					: previous,
+			);
+			const result = await api.orgDeliveries(id);
+			if (newestList.current.get(id) !== turn) return;
+			if (result.ok && turn.latest()) applyReviews(result.value.deliveries);
+			const list: DeliveryList = result.ok
+				? { kind: "ready", deliveries: newestFirst(result.value.deliveries) }
+				: {
+						kind: "failed",
+						error: result.error,
+					};
+			setLists((previous) => new Map(previous).set(id, list));
+		},
+		[ask],
+	);
 	useEffect(() => {
 		if (orgId !== null) void fetchList(orgId);
 	}, [orgId, fetchList]);

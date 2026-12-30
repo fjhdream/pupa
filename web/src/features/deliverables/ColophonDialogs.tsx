@@ -1,4 +1,3 @@
-import type { ArtifactId } from "@pupa/contract/ids.ts";
 import {
 	type ReactNode,
 	type RefObject,
@@ -9,19 +8,7 @@ import {
 import { Dialog, openModal } from "../../Dialog.tsx";
 import { t } from "../../i18n.ts";
 import { Spinner } from "../../icons.tsx";
-
-export interface ConfirmFinalizeSnapshot {
-	readonly expectedEditionNumber: number;
-	readonly expectedLatestArtifactSeq: number;
-	readonly artifactIds: ArtifactId[];
-	readonly summary: string;
-	readonly previousEditionNumber?: number;
-	readonly replaceArtifact?: {
-		readonly name: string;
-		readonly previousVersion?: number;
-		readonly nextVersion: number;
-	};
-}
+import type { ConfirmFinalizeSnapshot } from "./edition-submission.ts";
 
 export function ProofSheet({
 	modal,
@@ -115,7 +102,8 @@ export function FinalizeEditionDialog({
 	onClose,
 	onConfirm,
 }: FinalizeEditionDialogProps) {
-	const nextEdition = snapshot.expectedEditionNumber + 1;
+	const lastEdition = snapshot.expectedEditionNumber;
+	const nextEdition = lastEdition + 1;
 	const rep = snapshot.replaceArtifact;
 	return (
 		<Dialog
@@ -132,17 +120,14 @@ export function FinalizeEditionDialog({
 						: deliveryTitle}
 				</bdi>
 				{snapshot.summary !== "" && <p>{snapshot.summary}</p>}
-				{snapshot.previousEditionNumber !== undefined && (
+				{lastEdition > 0 && (
 					<p className="proof-change-row">
 						<span>{t("交付印本", "Delivery edition")}</span>
 						<strong>
 							<span className="sr-only">
 								{t("当前版次", "Current edition")}{" "}
 							</span>
-							{t(
-								`第 ${snapshot.previousEditionNumber} 版`,
-								`Edition ${snapshot.previousEditionNumber}`,
-							)}
+							{t(`第 ${lastEdition} 版`, `Edition ${lastEdition}`)}
 						</strong>
 						<span aria-hidden="true">→</span>
 						<strong>
@@ -178,8 +163,7 @@ export function FinalizeEditionDialog({
 								`将锁定 ${snapshot.artifactIds.length} 项交付物。`,
 								`Locks ${snapshot.artifactIds.length} ${snapshot.artifactIds.length === 1 ? "deliverable" : "deliverables"}.`,
 							)}
-					{(snapshot.previousEditionNumber !== undefined ||
-						rep !== undefined) &&
+					{(lastEdition > 0 || rep !== undefined) &&
 						t("旧版仍可回看。", " Past versions stay available.")}
 				</p>
 			</div>

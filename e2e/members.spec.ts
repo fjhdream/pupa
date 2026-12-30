@@ -435,3 +435,45 @@ test("auto-sync stays quiet until a workspace sync error arrives, then surfaces 
 	await expect(membersButton).toHaveAttribute("aria-label", "成员（2）");
 	await expect(membersButton.locator(".member-alert-dot")).toHaveCount(0);
 });
+
+test("a push goes on, and its result is kept, while the member list is closed", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "收起名册");
+	await addAgent(request, delivery.id);
+	const release = Promise.withResolvers<void>();
+	let pushes = 0;
+	await page.route("**/workspaces/*/sync", async (route) => {
+		pushes += 1;
+		await release.promise;
+		await route.abort();
+	});
+	await page.goto(`/d/${delivery.id}`);
+	const members = page.getByRole("button", { name: /^成员（2/ });
+	const panel = page.getByRole("dialog", { name: "成员" });
+	const toggle = panel.getByRole("button", { name: /^工作区与同步/ });
+	const push = panel.getByRole("button", { name: "推送" });
+	await members.click();
+	await toggle.click();
+	await push.click();
+	await expect(panel.getByRole("status")).toHaveText("推送中…");
+
+	await members.click();
+	await expect(panel).toBeHidden();
+	await members.click();
+	await toggle.click();
+	await expect(panel.getByRole("status")).toHaveText("推送中…");
+	await expect(push).toHaveAttribute("aria-disabled", "true");
+	await push.click({ force: true });
+
+	await members.click();
+	await expect(panel).toBeHidden();
+	const failed = page.waitForEvent("requestfailed");
+	release.resolve();
+	await failed;
+	await members.click();
+	await expect(panel.getByRole("alert")).toBeVisible();
+	await expect(push).toHaveAttribute("aria-disabled", "false");
+	expect(pushes).toBe(1);
+});

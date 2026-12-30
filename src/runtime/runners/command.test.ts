@@ -15,22 +15,26 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import {
-	commandNames,
-	confineHookCommand,
 	forgetChild,
+	rememberChild,
+	stopRememberedChildren,
+} from "./child-manifest.ts";
+import { windowsStopArgs } from "./child-process.ts";
+import { runCommand } from "./command.ts";
+import {
+	commandNames,
 	lookupCommand,
 	pathOutside,
-	refreshHookInterpreter,
-	rememberChild,
-	runCommand,
-	selectHookExecutable,
 	spawnTarget,
-	stopRememberedChildren,
 	trustedCommand,
-	windowsStopArgs,
 	withoutNodeStartup,
-} from "./command.ts";
+} from "./command-lookup.ts";
 import { scratchDirFor } from "./confine.ts";
+import {
+	confineHookCommand,
+	refreshHookInterpreter,
+	selectHookExecutable,
+} from "./hook-command.ts";
 
 test("windows command lookup tries PATHEXT and leaves a named extension alone", () => {
 	assert.deepEqual(
@@ -437,7 +441,7 @@ const withTempHome = async (work: (dir: string) => Promise<void> | void) => {
 };
 
 test("a live child of this process is not killed when remembered children are stopped", async () => {
-	await withTempHome((dir) => {
+	await withTempHome(async (dir) => {
 		const child = spawn(
 			process.execPath,
 			["-e", "setTimeout(() => {}, 5000)"],
@@ -448,21 +452,21 @@ test("a live child of this process is not killed when remembered children are st
 		);
 		assert.ok(child.pid);
 		rememberChild(child.pid, process.execPath, dir);
-		stopRememberedChildren(dir);
+		await stopRememberedChildren(dir);
 		assert.equal(child.exitCode, null);
 		child.kill("SIGTERM");
 		assert.equal(statSync(dir).mode & 0o777, 0o700);
 	});
 });
 
-test("an orphaned remembered child is stopped", async () => {
+test("an orphaned remembered child is stopped, also when it ignores SIGTERM", async () => {
 	await withTempHome(async (dir) => {
 		const marker = spawn(
 			process.execPath,
 			[
 				"-e",
 				`const { spawn } = require("node:child_process");
-			const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+			const child = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
 			child.unref();
 			process.stdout.write(String(child.pid));
 			setTimeout(() => process.exit(0), 50);`,
@@ -479,10 +483,10 @@ test("an orphaned remembered child is stopped", async () => {
 		assert.equal(code, 0);
 		const pid = Number(text);
 		assert.ok(pid > 0);
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		// The child needs a moment to stop listening to SIGTERM.
+		await new Promise((resolve) => setTimeout(resolve, 500));
 		rememberChild(pid, process.execPath, dir);
-		stopRememberedChildren(dir);
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await stopRememberedChildren(dir);
 		let alive = true;
 		try {
 			process.kill(pid, 0);

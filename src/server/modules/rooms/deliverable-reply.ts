@@ -3,12 +3,11 @@ import { readCheckProposal } from "../../../../packages/contract/src/checks.ts";
 import type { ContextPatch } from "../../../../packages/contract/src/context.ts";
 import type { EventBody } from "../../../../packages/contract/src/events.ts";
 import { readHandoffFence } from "../../../../packages/contract/src/handoff.ts";
-import {
-	type ArtifactId,
-	newId,
-} from "../../../../packages/contract/src/ids.ts";
+import { newId } from "../../../../packages/contract/src/ids.ts";
 import {
 	effectiveReviewStatus,
+	latestByLineage,
+	type RoomArtifactRecord,
 	type RoomState,
 	type Run,
 } from "../../../../packages/contract/src/room.ts";
@@ -223,28 +222,14 @@ export function buildDeliverableRunEvents(
 	if (directive === null) {
 		return { events: [], publishedCount: 0, requestedReview: false };
 	}
-	const latestByLineage = new Map<
+	const latest = new Map<
 		ArtifactName,
-		{ id: ArtifactId; version: number; seq: number }
-	>();
-	for (const artifact of state.artifacts.values()) {
-		const previous = latestByLineage.get(artifact.lineageKey);
-		if (
-			previous === undefined ||
-			artifact.version > previous.version ||
-			(artifact.version === previous.version && artifact.seq > previous.seq)
-		) {
-			latestByLineage.set(artifact.lineageKey, {
-				id: artifact.id,
-				version: artifact.version,
-				seq: artifact.seq,
-			});
-		}
-	}
+		Pick<RoomArtifactRecord, "id" | "version">
+	>(latestByLineage(state));
 	const events: EventBody[] = [];
 	let publishedCount = 0;
 	for (const item of directive.deliverables) {
-		const previous = latestByLineage.get(item.lineageKey);
+		const previous = latest.get(item.lineageKey);
 		const trimmedSummary = item.summary?.trim();
 		const artifact: RoomArtifact = {
 			id: newId.artifact(),
@@ -260,11 +245,7 @@ export function buildDeliverableRunEvents(
 				? {}
 				: { summary: trimmedSummary }),
 		};
-		latestByLineage.set(item.lineageKey, {
-			id: artifact.id,
-			version: artifact.version,
-			seq: (previous?.seq ?? 0) + 1,
-		});
+		latest.set(item.lineageKey, artifact);
 		events.push({ kind: "artifact.published", artifact });
 		publishedCount += 1;
 	}

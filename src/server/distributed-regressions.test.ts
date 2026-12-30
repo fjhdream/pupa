@@ -355,7 +355,6 @@ test("3. concurrent room.transaction turns keep lastSeq monotonic on rollback an
 	const storeA = await openPostgresStore(databaseUrl);
 	const storeB = await openPostgresStore(databaseUrl);
 	const roomsA = await openRooms({
-		dataDir: tempDir(),
 		store: storeA,
 		log: silent,
 		holderId: "node-a",
@@ -734,7 +733,6 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 	};
 	const objectStoreA = createDirectoryObjectStore({ dataDir: sharedDir });
 	const roomsA = await openRooms({
-		dataDir: sharedDir,
 		store: storeA,
 		log: quietLog,
 		eventStream: delayedStreamA,
@@ -1109,11 +1107,7 @@ test("10. cancelling a run while its outbox row is claimed by another node never
 				},
 			],
 		});
-		await directStore.releaseRoomLease(
-			delivery.id,
-			"stalled-node",
-			lease.epoch,
-		);
+		await directStore.parkRoomLease(delivery.id, "stalled-node", lease.epoch);
 
 		const claimedAt = Date.now();
 		return directStore.claimOutbox(
@@ -1238,11 +1232,7 @@ test("11. headless PUPA_ROLE=worker drains stranded outbox items when control ga
 			},
 		],
 	});
-	await directStore.releaseRoomLease(
-		delivery.id,
-		"crashed-control",
-		lease.epoch,
-	);
+	await directStore.parkRoomLease(delivery.id, "crashed-control", lease.epoch);
 
 	await eventually(() => workerRuns === 1, "worker drains stranded outbox");
 	assert.deepEqual(await directStore.pendingOutboxRunIds(), []);
@@ -1485,7 +1475,6 @@ test("14. per-agent run claiming preserves room event order across out-of-order 
 
 	const directStore = await openPostgresStore(databaseUrl);
 	const writerRooms = await openRooms({
-		dataDir: sharedDir,
 		store: directStore,
 		log: silent,
 		reconcileStartup: false,
@@ -1611,7 +1600,6 @@ test("15. expired image sweep atomically deletes unbound claims before removing 
 		configureLifecycle: false,
 	});
 	const sweeperRooms = await openRooms({
-		dataDir: sharedDir,
 		store: realStore,
 		eventStream: sweeperStream,
 		log: silent,
@@ -1899,7 +1887,6 @@ test("17. reconcileOnce atomically verifies lease expiration so a concurrent wor
 	});
 	const sweeperObjects = createDirectoryObjectStore({ dataDir: sharedDir });
 	const sweeperRooms = await openRooms({
-		dataDir: sharedDir,
 		store: realStore,
 		eventStream: sweeperStream,
 		log: silent,
@@ -2499,7 +2486,7 @@ test("24. restarting during machine grace keeps a started waiting run recoverabl
 		"token",
 	);
 	await firstStore.touchMachine(machineId, seen);
-	const first = await openRooms({ dataDir, store: firstStore, log: silent });
+	const first = await openRooms({ store: firstStore, log: silent });
 	const created = await first.create(
 		ana,
 		{
@@ -2567,7 +2554,6 @@ test("24. restarting during machine grace keeps a started waiting run recoverabl
 	});
 	const objects = createDirectoryObjectStore({ dataDir });
 	const rooms = await openRooms({
-		dataDir,
 		store,
 		eventStream: stream,
 		log: silent,
@@ -2658,7 +2644,6 @@ test("23. an offline sweep does not fail a queued run a reconnecting pull alread
 	});
 	const objects = createDirectoryObjectStore({ dataDir: sharedDir });
 	const rooms = await openRooms({
-		dataDir: sharedDir,
 		store,
 		eventStream: stream,
 		log: silent,
@@ -2926,7 +2911,6 @@ test("25. server worker renews its run lease during room-lease contention in job
 	});
 
 	const writerRooms = await openRooms({
-		dataDir: sharedDir,
 		store: directStore,
 		log: silent,
 		reconcileStartup: false,
@@ -2977,7 +2961,7 @@ test("25. server worker renews its run lease during room-lease contention in job
 	});
 
 	await sleep(1_900);
-	await directStore.releaseRoomLease(
+	await directStore.parkRoomLease(
 		delivery.id,
 		"contending-holder",
 		blockingLease.epoch,
@@ -3150,7 +3134,6 @@ test("27. pullMachineJobs fences run claims against a replacement connection reg
 	});
 	const objectsA = createDirectoryObjectStore({ dataDir: sharedDir });
 	const roomsA = await openRooms({
-		dataDir: sharedDir,
 		store: storeA,
 		eventStream: streamA,
 		log: silent,
@@ -3281,7 +3264,6 @@ test("28. pullMachineJobs refuses to dispatch a job cancelled while buildMachine
 	});
 	const objectsA = createDirectoryObjectStore({ dataDir: sharedDir });
 	const roomsA = await openRooms({
-		dataDir: sharedDir,
 		store: storeA,
 		eventStream: streamA,
 		log: silent,
@@ -3392,7 +3374,6 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 	});
 
 	const roomsB = await openRooms({
-		dataDir: sharedDir,
 		store: racingStoreB,
 		eventStream: streamB,
 		log: silent,
@@ -3533,7 +3514,6 @@ test("31. multi-job pull delayed past holdMs while assembling a second job is no
 	const objectsA = createDirectoryObjectStore({ dataDir: sharedDir });
 	const objectsB = createDirectoryObjectStore({ dataDir: sharedDir });
 	const roomsA = await openRooms({
-		dataDir: sharedDir,
 		store: storeA,
 		eventStream: streamA,
 		log: silent,
@@ -3543,7 +3523,6 @@ test("31. multi-job pull delayed past holdMs while assembling a second job is no
 		now: () => clock,
 	});
 	const roomsB = await openRooms({
-		dataDir: sharedDir,
 		store: storeB,
 		eventStream: streamB,
 		log: silent,
@@ -3625,7 +3604,7 @@ test("31. multi-job pull delayed past holdMs while assembling a second job is no
 	});
 	assert.equal(hbRes?.replaced, false);
 
-	await storeB.releaseRoomLease(
+	await storeB.parkRoomLease(
 		delivery2.id,
 		"contending-holder",
 		blockingLease.epoch,
@@ -3729,7 +3708,6 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 	});
 
 	const roomsA = await openRooms({
-		dataDir: sharedDir,
 		store: racingStoreA,
 		eventStream: streamA,
 		log: silent,
@@ -3875,7 +3853,6 @@ test("33. pullMachineJobs renews earlier claimed job leases throughout batch pre
 	const objectsA = createDirectoryObjectStore({ dataDir: sharedDir });
 	const objectsB = createDirectoryObjectStore({ dataDir: sharedDir });
 	const roomsA = await openRooms({
-		dataDir: sharedDir,
 		store: storeA,
 		eventStream: streamA,
 		log: silent,
@@ -3886,7 +3863,6 @@ test("33. pullMachineJobs renews earlier claimed job leases throughout batch pre
 		now: () => clock,
 	});
 	const roomsB = await openRooms({
-		dataDir: sharedDir,
 		store: storeB,
 		eventStream: streamB,
 		log: silent,
@@ -3972,7 +3948,7 @@ test("33. pullMachineJobs renews earlier claimed job leases throughout batch pre
 	await coordinatorB.reconcileOnce();
 	await coordinatorB.reconcileOnce();
 
-	await storeB.releaseRoomLease(
+	await storeB.parkRoomLease(
 		delivery2.id,
 		"contending-holder",
 		blockingLease.epoch,
@@ -4288,7 +4264,7 @@ test("36. finishMachineRun atomically honors a cancellation committed while wait
 	const cancelRes = await clientB.post(paths.cancelRun(delivery.id, runId), {});
 	assert.equal(cancelRes.status, 202);
 
-	await directStore.releaseRoomLease(
+	await directStore.parkRoomLease(
 		delivery.id,
 		"external_lease_holder",
 		heldLease.epoch,
@@ -4336,7 +4312,6 @@ test("37. reconnecting machine after graceDeadline expiry before sweep settles o
 	});
 	const objectStore = createDirectoryObjectStore({ dataDir: sharedDir });
 	const rooms = await openRooms({
-		dataDir: sharedDir,
 		store,
 		log: silent,
 		eventStream: stream,
@@ -4750,7 +4725,6 @@ test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot
 	});
 	const objA = createDirectoryObjectStore({ dataDir: sharedDir });
 	const roomsA = await openRooms({
-		dataDir: sharedDir,
 		store: storeA,
 		log: silent,
 		eventStream: streamA,
@@ -4778,7 +4752,6 @@ test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot
 	});
 	const objB = createDirectoryObjectStore({ dataDir: sharedDir });
 	const roomsB = await openRooms({
-		dataDir: sharedDir,
 		store: storeB,
 		log: silent,
 		eventStream: streamB,
