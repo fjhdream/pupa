@@ -110,6 +110,11 @@ test("an exact handle beats role, display name and prefix matches", () => {
 	]);
 });
 
+test("an indented line does not open the mention menu at a later @", () => {
+	const text = "    two 看看@Claude请@Claude";
+	assert.equal(mentionQueryAt(text, 11), null);
+});
+
 test("code in the markdown parser is also excluded from autocomplete", () => {
 	for (const source of [
 		"`@edit`",

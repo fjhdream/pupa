@@ -9,7 +9,7 @@ import {
 	RunId,
 	UserId,
 } from "@pupa/contract/ids.ts";
-import { findMentions } from "@pupa/contract/mentions.ts";
+import { blankCode, findMentions } from "@pupa/contract/mentions.ts";
 import { type PbtParameters, pbtOptions } from "@pupa/contract/pbt.ts";
 import { defaultClaudePermissions } from "@pupa/contract/permissions.ts";
 import type { Run, RunStatus, TimelineItem } from "@pupa/contract/room.ts";
@@ -423,11 +423,12 @@ const checkQueryInsert = (
 	handle: string,
 ) => {
 	const q = mentionQueryAt(text, caret);
-	if (q === null)
-		return eq(
-			/(?<![A-Za-z0-9_.+-])@([a-z0-9_-]*)$/i.test(text.slice(0, caret)),
-			false,
+	if (q === null) {
+		const typed = /(?<![A-Za-z0-9_.+-])@([a-z0-9_-]*)$/i.exec(
+			text.slice(0, caret),
 		);
+		return eq(typed !== null && blankCode(text)[typed.index] === "@", false);
+	}
 	ok(q.start >= 0 && q.start < caret && caret <= q.end && q.end <= text.length);
 	eq(text[q.start], "@");
 	eq(q.query, text.slice(q.start + 1, caret).toLowerCase());
@@ -541,6 +542,7 @@ test("PBT (fadc81f): @-menu dismissal, query/insert/suggest, and typed line brea
 		[["@", 1], "claude"],
 		[["@claude 看看", 3], "ops-bot"],
 		[["mail ana@exa", 12], "claude"],
+		[["    two 看看@Claude请@Claude", 11], "0-"],
 	];
 	fc.assert(
 		fc.property(arbTC, arbHandle, checkQueryInsert),

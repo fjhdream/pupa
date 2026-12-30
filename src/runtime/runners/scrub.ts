@@ -1,9 +1,23 @@
 import { realpathSync } from "node:fs";
 
+function collapsesToAncestor(dir: string, real: string): boolean {
+	const parts = dir.split(/[\\/]/);
+	const dot = parts.indexOf("..");
+	if (dot === -1) return false;
+	const prefix =
+		parts[0] === ""
+			? `/${parts.slice(1, dot).join("/")}`
+			: parts.slice(0, dot).join("/");
+	if (prefix === real) return false;
+	if (real === "/") return prefix.startsWith("/");
+	return prefix.startsWith(`${real}/`);
+}
+
 const spellingsOf = (dir: string) => {
 	try {
 		const real = realpathSync.native(dir);
-		return real === dir ? [dir] : [dir, real];
+		if (real === dir || collapsesToAncestor(dir, real)) return [dir];
+		return [dir, real];
 	} catch {
 		return [dir];
 	}

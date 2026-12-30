@@ -65,6 +65,29 @@ test("normalizeHostname strips brackets, zones, trailing DNS dot, and unwraps IP
 	assert.equal(normalizeHostname("box.example.org.."), "box.example.org..");
 });
 
+test("normalizeHostname stays stable after stripping a zone or a trailing dot", () => {
+	for (const raw of [
+		"& %:",
+		"! .",
+		"&.%:",
+		"/.%:",
+		"[::1].",
+		"::ffff:127.0.0.1.",
+		"[localhost].",
+	]) {
+		const once = normalizeHostname(raw);
+		assert.equal(normalizeHostname(once), once);
+		assert.equal(once, once.trim());
+	}
+	assert.equal(normalizeHostname("& %:"), "&");
+	assert.equal(normalizeHostname("! ."), "!");
+	assert.equal(normalizeHostname("&.%:"), "&");
+	assert.equal(normalizeHostname("/.%:"), "/");
+	assert.equal(normalizeHostname("[::1]."), "::1");
+	assert.equal(normalizeHostname("::ffff:127.0.0.1."), "127.0.0.1");
+	assert.equal(normalizeHostname("[localhost]."), "localhost");
+});
+
 test("PBT: normalizeHostname is idempotent", () => {
 	fc.assert(
 		fc.property(fc.string({ maxLength: 80 }), (raw) => {
@@ -72,6 +95,17 @@ test("PBT: normalizeHostname is idempotent", () => {
 			const twice = normalizeHostname(once);
 			assert.equal(twice, once);
 		}),
-		pbtOptions("runtime/loopback/invariants", { runs: 300 }),
+		pbtOptions("runtime/loopback/invariants", {
+			runs: 300,
+			examples: [
+				["& %:"],
+				["! ."],
+				["&.%:"],
+				["/.%:"],
+				["[::1]."],
+				["::ffff:127.0.0.1."],
+				["[localhost]."],
+			],
+		}),
 	);
 });
