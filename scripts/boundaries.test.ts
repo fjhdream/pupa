@@ -125,7 +125,6 @@ const longFiles: Record<string, number> = {
 	"src/server/distributed-regressions.test.ts": 4865,
 	"src/server/distributed.test.ts": 872,
 	"src/server/modules/runs/durable-runs-formal-fixes.test.ts": 894,
-	"src/server/modules/runs/store.ts": 939,
 	"src/server/membership.test.ts": 948,
 	"src/server/org-canary.test.ts": 1051,
 	"src/server/store.test.ts": 2244,

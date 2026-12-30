@@ -181,6 +181,8 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 
 ## 契约版本
 
+Web 5.4 只做加法：`Machine` 多了 `autoApprove`，新增 `POST /api/machines/:id/auto-approve`，内容是 `{ "enabled": true }` 或 `{ "enabled": false }`，只有机器的主人能改，别人和云端沙箱得到 404。开启后服务替主人同意这台电脑的命令请求，`command.decided` 带 `auto: true`。5.3 的页面读不到这个字段，照样显示为主人允许了。
+
 Web 5.3 支持按消息标识查询回执、指定附件顺序、收录和采纳时核对最新版本。保存共享约定后，服务通过 `x-pupa-context-sequence` 返回对应的事件序号。先升级服务，再更新页面和桌面端。Web 5.0 至 5.2 页面仍可使用。
 
 Web 5.0 移除了机器网络身份绑定接口和相应的响应字段。升级服务后，3.x 和 4.x 页面需要刷新，旧桌面应用需要更新。Machine 2.5 只做加法：运行结果可以带 `syncError`，表示回复有效但工作区没有同步；上传 blob 的应答可以带 `stored`，表示服务已有这份内容，机器不用再传。2.4 的机器程序照常能用。

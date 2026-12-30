@@ -102,6 +102,7 @@ test("every route that needs a session answers 401 without a valid one", async (
 		machines: {},
 		createMachine: {},
 		revokeMachine: { id: machine.id },
+		setMachineAutoApprove: { id: machine.id },
 		orgs: {},
 		createOrg: {},
 		orgDeliveries: { orgId: ana.orgId },

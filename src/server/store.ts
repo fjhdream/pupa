@@ -78,9 +78,11 @@ import type {
 	DurableRunExpiryGuard,
 	DurableRunInsert,
 	DurableRunRecord,
+	MachineRecord,
+	MachineStateRecord,
 	RenewDurableRunLeaseInput,
 } from "./modules/runs/rows.ts";
-import { runsStoreOver } from "./modules/runs/store.ts";
+import { machinesStoreOver, runsStoreOver } from "./modules/runs/store.ts";
 import {
 	type SandboxStore,
 	sandboxesStoreOver,
@@ -95,6 +97,11 @@ import {
 	workspacesStoreOver,
 } from "./modules/workspaces/store.ts";
 import { parseJson } from "./sql-values.ts";
+
+export type {
+	MachineRecord,
+	MachineStateRecord,
+} from "./modules/runs/rows.ts";
 
 export type Invite = {
 	tokenHash: string;
@@ -132,24 +139,6 @@ export type OrgInvite = {
 	createdAt: string;
 	expiresAt: string;
 	acceptedAt: string | null;
-};
-
-export type MachineRecord = {
-	id: MachineId;
-	ownerId: UserId;
-	name: string;
-	createdAt: string;
-	sandbox?: true;
-};
-
-export type MachineStateRecord = MachineRecord & {
-	lastSeenAt: string | null;
-	connectionId: MachineConnectionId | null;
-	contractVersion: string | null;
-	programs: MachineProgramsReport["programs"] | null;
-	mounts: readonly MachineMount[];
-	graceUntil: string | null;
-	hurry: boolean;
 };
 
 export type WorkspaceSyncRecord = {
@@ -534,6 +523,15 @@ type CoreStore = MaintenanceStore & {
 	machineState(id: MachineId): Promise<MachineStateRecord | undefined>;
 	machineByToken(tokenHash: string): Promise<MachineRecord | undefined>;
 	revokeMachine(id: MachineId, ownerId: UserId, at: string): Promise<boolean>;
+	// False when the machine is gone or not this owner's.
+	setMachineAutoApprove(
+		id: MachineId,
+		ownerId: UserId,
+		enabled: boolean,
+	): Promise<boolean>;
+	// Read in the transaction that answers a request, so a switch-off that was
+	// saved first always wins.
+	machineAutoApprove(id: MachineId): Promise<boolean>;
 	disconnectMachineSession(input: {
 		id: MachineId;
 		connectionId: MachineConnectionId;
@@ -920,6 +918,7 @@ export const storeOver = (database: Database): Store => {
 			return ids;
 		},
 		...runsStoreOver(sql),
+		...machinesStoreOver(sql),
 		...maintenanceStoreOver(sql),
 		...sandboxesStoreOver(sql),
 		...orgsStoreOver(sql),

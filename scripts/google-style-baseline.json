@@ -546,7 +546,7 @@
 		"src/server/org-canary.test.ts": 7,
 		"src/server/org-migration.test.ts": 3,
 		"src/server/start.ts": 1,
-		"src/server/store.ts": 11,
+		"src/server/store.ts": 10,
 		"src/server/test-s3.ts": 1,
 		"src/server/testing.ts": 4,
 		"src/server/timing.test.ts": 1,

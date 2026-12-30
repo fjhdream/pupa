@@ -181,6 +181,10 @@ export const api = {
 		call(webApi.createMachine, { body }),
 	revokeMachine: (id: MachineId) =>
 		call(webApi.revokeMachine, { params: { id } }),
+	setMachineAutoApprove: (
+		id: MachineId,
+		body: BodyOf<typeof webApi.setMachineAutoApprove>,
+	) => call(webApi.setMachineAutoApprove, { params: { id }, body }),
 	agentReadiness: (id: DeliveryId) =>
 		call(webApi.agentReadiness, { params: { id } }),
 };

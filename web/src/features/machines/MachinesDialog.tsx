@@ -133,14 +133,130 @@ const revokeErrorText = (error: ClientError) =>
 			)
 		: errorText(error);
 
+// Lets the server allow every command this computer's agents ask its owner
+// to run. Turning it on is confirmed first; turning it off is not.
+function AutoApprove({
+	label,
+	machine,
+	onChanged,
+}: {
+	label: string;
+	machine: Machine;
+	onChanged: () => void;
+}) {
+	const [confirming, setConfirming] = useState(false);
+	const [saving, setSaving] = useState(false);
+	// What the server just saved, shown until the list catches up with it.
+	const [saved, setSaved] = useState<boolean | null>(null);
+	const [listed, setListed] = useState(machine.autoApprove);
+	if (listed !== machine.autoApprove) {
+		setListed(machine.autoApprove);
+		setSaved(null);
+	}
+	const [error, setError] = useState<ClientError | null>(null);
+	const enabled = saved ?? machine.autoApprove;
+	async function save(next: boolean) {
+		if (saving) return;
+		setSaving(true);
+		setError(null);
+		const result = await api.setMachineAutoApprove(machine.id, {
+			enabled: next,
+		});
+		setSaving(false);
+		if (!result.ok) {
+			setError(result.error);
+			return;
+		}
+		setSaved(next);
+		setConfirming(false);
+		onChanged();
+	}
+	return (
+		<div className="machine-auto">
+			<label className="consent-check">
+				<input
+					type="checkbox"
+					checked={enabled || confirming}
+					disabled={saving}
+					onChange={(event) => {
+						if (saving) return;
+						if (event.target.checked) {
+							setConfirming(true);
+						} else if (confirming) {
+							setConfirming(false);
+						} else {
+							void save(false);
+						}
+					}}
+				/>
+				<span>
+					{t(
+						`自动允许「${label}」上的命令请求`,
+						`Allow command requests on “${label}” automatically`,
+					)}
+				</span>
+			</label>
+			{enabled && !confirming && (
+				<p className="field-hint" data-copy="permission">
+					{t(
+						"Agent 请你代跑的命令会直接用你的文件和登录运行，不再等你点允许。房间里仍会记录每一条。",
+						"Commands agents ask you to run now run with your files and logins without waiting for you. The room still records each one.",
+					)}
+				</p>
+			)}
+			{confirming && (
+				<div className="machine-confirm">
+					<p data-copy="permission">
+						{t(
+							"开启后，能 @ 这台机器上 Agent 的每个人都能让它用你的文件和登录运行任意命令，例如推送代码、删除文件或花你的额度，不再经过你确认。正在等你回答的请求也会被允许。随时可以关掉。",
+							"Once on, anyone who can mention an agent on this machine can have it run any command with your files and logins, such as pushing code, deleting files or spending your quota, without asking you. Requests waiting for you now are allowed too. You can turn it off at any time.",
+						)}
+					</p>
+					<div className="machine-confirm-actions">
+						<button
+							type="button"
+							className="button button-small"
+							// The request cannot be taken back once it is sent.
+							disabled={saving}
+							onClick={() => {
+								setConfirming(false);
+								setError(null);
+							}}
+						>
+							{t("取消", "Cancel")}
+						</button>
+						<button
+							type="button"
+							className="button button-small button-danger"
+							disabled={saving}
+							onClick={() => void save(true)}
+						>
+							{saving
+								? t("正在开启…", "Turning on…")
+								: t("确认开启", "Turn on")}
+						</button>
+					</div>
+				</div>
+			)}
+			{error !== null && (
+				<p className="form-error" role="alert">
+					{revokeErrorText(error)}
+				</p>
+			)}
+		</div>
+	);
+}
+
 const MachineRow = ({
 	label,
 	machine,
 	onRevoked,
+	onChanged,
 }: {
 	machine: Machine;
 	label: string;
 	onRevoked: (id: MachineId) => void;
+	onChanged: () => void;
 }) => {
 	const [confirming, setConfirming] = useState(false);
 	const [revoking, setRevoking] = useState(false);
@@ -181,6 +297,7 @@ const MachineRow = ({
 				)}
 			</div>
 			<ProgramStatusList machine={machine} />
+			<AutoApprove label={label} machine={machine} onChanged={onChanged} />
 			{machine.mounts.length > 0 && (
 				<div className="machine-mounts">
 					<span className="machine-mounts-label">
@@ -276,9 +393,11 @@ export function MachinesStatus({ state }: { state: MachinesState }) {
 const MachineList = ({
 	state,
 	onRevoked,
+	onChanged,
 }: {
 	state: MachinesState;
 	onRevoked: (id: MachineId) => void;
+	onChanged: () => void;
 }) => {
 	if (state.kind !== "ready") return null;
 	return state.machines.length === 0 ? (
@@ -291,6 +410,7 @@ const MachineList = ({
 					key={machine.id}
 					machine={machine}
 					onRevoked={onRevoked}
+					onChanged={onChanged}
 				/>
 			))}
 		</ul>
@@ -445,6 +565,7 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 						if (created?.machine.id === id) setCreated(null);
 						void refresh();
 					}}
+					onChanged={() => void refresh()}
 				/>
 				{created === null ? (
 					<AddMachineForm

@@ -476,6 +476,9 @@ export const EventBody = z.discriminatedUnion("kind", [
 		commandId: OwnerCommandId,
 		by: MemberId,
 		allowed: z.boolean(),
+		// Since contract 5.4.0. The owner turned on auto-approve for the
+		// computer, so the server allowed it for them without a click.
+		auto: z.literal(true).optional(),
 	}),
 	z.object({
 		// Since contract 5.2.0. This run used the yes. `claimId` is the request

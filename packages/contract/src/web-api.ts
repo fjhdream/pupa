@@ -655,8 +655,16 @@ export const Machine = z.object({
 	programs: MachinePrograms,
 	mounts: z.array(MachineMount).default([]),
 	createdAt: z.iso.datetime(),
+	// Since contract 5.4.0. The server allows every command its agents ask
+	// the owner to run, without waiting for a click.
+	autoApprove: z.boolean().default(false),
 });
 export type Machine = z.infer<typeof Machine>;
+
+export const MachineAutoApproveRequest = z.object({ enabled: z.boolean() });
+export type MachineAutoApproveRequest = z.infer<
+	typeof MachineAutoApproveRequest
+>;
 
 export const MachineList = z.object({ machines: z.array(Machine) });
 
@@ -995,6 +1003,14 @@ export const webApi = {
 		access: "session",
 		params: z.object({ id: MachineId }),
 	}),
+	// Since contract 5.4.0. Only the owner of the computer may change it.
+	setMachineAutoApprove: route({
+		method: "POST",
+		pattern: "/api/machines/:id/auto-approve",
+		access: "session",
+		params: z.object({ id: MachineId }),
+		body: MachineAutoApproveRequest,
+	}),
 	orgs: route({
 		method: "GET",
 		pattern: "/api/orgs",
@@ -1127,6 +1143,8 @@ export const paths = {
 		pathOf(webApi.signupWithInvite, { token }),
 	machines: pathOf(webApi.machines),
 	machine: (id: MachineId) => pathOf(webApi.revokeMachine, { id }),
+	machineAutoApprove: (id: MachineId) =>
+		pathOf(webApi.setMachineAutoApprove, { id }),
 	agentReadiness: (id: DeliveryId) => pathOf(webApi.agentReadiness, { id }),
 	orgs: pathOf(webApi.orgs),
 	orgDeliveries: (orgId: OrgId) => pathOf(webApi.orgDeliveries, { orgId }),

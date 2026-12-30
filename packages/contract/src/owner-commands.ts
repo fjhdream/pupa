@@ -39,6 +39,8 @@ export type OwnerCommandStatus =
 			at: string;
 			// The run went on or ended without the answer, so a yes owes a new run.
 			late: boolean;
+			// The owner's auto-approve answered, not a click.
+			auto?: true;
 	  };
 
 export type RoomCommand = OwnerCommand & {

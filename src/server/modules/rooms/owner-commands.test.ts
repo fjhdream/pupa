@@ -248,3 +248,68 @@ test("only a member's own computer with a new enough program gets the tool", () 
 	};
 	assert.equal(mayAskOwner(onServer, version("2.6.0")), false);
 });
+
+test("with auto-approve on, a new request is allowed for the owner and used at once", () => {
+	const command = push();
+	const decision = askOwner(running, runId, command, ana.id, {
+		...hold,
+		autoApprove: true,
+	});
+	assert.equal(decision.answer, "allowed");
+	const state = after(running, decision.events);
+	const stored = state.commands.get(command.id);
+	assert.deepEqual(stored?.status, {
+		kind: "decided",
+		allowed: true,
+		by: ana.id,
+		at: new Date(askedAt).toISOString(),
+		late: false,
+		auto: true,
+	});
+	assert.deepEqual(stored?.claim, { runId, claimId: command.id });
+	// Asking again with the same id reads the yes and does not claim twice.
+	assert.deepEqual(askOwner(state, runId, command, ana.id, hold), {
+		answer: "allowed",
+		events: [],
+	});
+	assert.deepEqual(continuingRun(state, command.id), []);
+});
+
+test("auto-approve turned on while a run waits allows that request, not a parked one", () => {
+	const waiting = push();
+	const waited = asked(running, waiting);
+	const decision = askOwner(waited, runId, waiting, ana.id, {
+		...hold,
+		autoApprove: true,
+	});
+	assert.equal(decision.answer, "allowed");
+	assert.partialDeepStrictEqual(
+		after(waited, decision.events).commands.get(waiting.id),
+		{ status: { kind: "decided", allowed: true, auto: true } },
+	);
+
+	const parked = push();
+	const state = after(asked(running, parked), [
+		{ kind: "command.parked", commandId: parked.id },
+	]);
+	assert.deepEqual(
+		askOwner(state, runId, parked, ana.id, { ...hold, autoApprove: true }),
+		{ answer: "parked", events: [] },
+	);
+});
+
+test("auto-approve does not lift the per-run limit or stand in for a missing owner", () => {
+	const on = { ...hold, autoApprove: true };
+	assert.deepEqual(askOwner(running, runId, push(), undefined, on), {
+		answer: "refused",
+		events: [],
+	});
+	let state = running;
+	for (let index = 0; index < ownerCommandLimits.perRun; index += 1) {
+		state = after(state, askOwner(state, runId, push(), ana.id, on).events);
+	}
+	assert.deepEqual(askOwner(state, runId, push(), ana.id, on), {
+		answer: "refused",
+		events: [],
+	});
+});

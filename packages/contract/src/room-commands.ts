@@ -118,6 +118,7 @@ export function reduceCommands(
 								by: event.by,
 								at: event.at,
 								late: command.status.kind === "parked",
+								...(event.auto === true ? { auto: true as const } : {}),
 							},
 						}
 					: command,
