@@ -185,7 +185,7 @@ test("archived steps share a page and retry without losing the failure summary",
 	await expect(toggle).toHaveAttribute("aria-expanded", "false");
 	expect(reads).toBe(0);
 	await toggle.click();
-	const retry = run.getByRole("button", { name: "步骤加载失败，重试" });
+	const retry = run.getByRole("button", { name: "载入失败，重试" });
 	await expect(retry).toHaveCount(2);
 	expect(reads).toBe(1);
 	await retry.first().click();
@@ -247,7 +247,7 @@ test("the room reconnects after the stream drops and folds without duplicates", 
 	const top = (await entry.boundingBox())?.y;
 	expect((await request.post(e2e.dropStreamsPath)).status()).toBe(204);
 	const banner = page.getByRole("status");
-	await expect(banner).toHaveText("连接已断开，正在重新连接…");
+	await expect(banner).toHaveText("已断开，重连中…");
 	expect((await entry.boundingBox())?.y).toBe(top);
 
 	const posted = await request.post(paths.messages(delivery.id), {
@@ -280,13 +280,13 @@ test("dialogs explain what went wrong next to the field", async ({
 		"aria-invalid",
 		"true",
 	);
-	await expect(addAgent).toContainText("@claude 已经被这个交付的成员占用了");
+	await expect(addAgent).toContainText("@claude 已被占用，请换一个。");
 	await addAgent.getByLabel("提及名").fill("BAD HANDLE");
 	await expect(addAgent.getByLabel("提及名")).toHaveAttribute(
 		"aria-invalid",
 		"true",
 	);
-	await expect(addAgent).toContainText("提及名以小写字母或数字开头");
+	await expect(addAgent).toContainText("以小写字母或数字开头");
 	await addAgent.getByLabel("提及名").fill("claude-2");
 	await expect(addAgent.getByLabel("提及名")).toHaveAttribute(
 		"aria-invalid",
@@ -346,7 +346,7 @@ test("creating a delivery takes only title and optional brief, with no working d
 		page.getByRole("heading", { level: 1, name: "无需目录的交付" }),
 	).toBeVisible();
 	await expect(page.locator(".room-header .path")).toHaveCount(0);
-	await expect(page.getByRole("region", { name: "房间产物" })).toBeVisible();
+	await expect(page.getByRole("region", { name: "交付文件" })).toBeVisible();
 });
 
 test("an unsent draft comes back after a reload and leaves after it is sent", async ({
@@ -377,11 +377,9 @@ test("the room says the network is down, then drops that when it returns", async
 	try {
 		await page.context().setOffline(true);
 		await page.evaluate(`window.dispatchEvent(new Event("offline"))`);
-		await expect(page.locator(".banner")).toHaveText(
-			"网络已断开，发送会失败。",
-		);
+		await expect(page.locator(".banner")).toHaveText("已离线，无法发送。");
 		await page.context().setOffline(false);
-		await expect(page.getByText("网络已断开，发送会失败。")).toHaveCount(0);
+		await expect(page.getByText("已离线，无法发送。")).toHaveCount(0);
 	} finally {
 		await page.context().setOffline(false);
 	}
@@ -601,7 +599,7 @@ test("old messages share one page, retry together and stay readable across jumps
 	await expect(latest).toBeInViewport();
 	expect(reads).toBe(0);
 	await log.press("Home");
-	await log.getByRole("button", { name: "消息加载失败，重试" }).first().click();
+	await log.getByRole("button", { name: "载入失败，重试" }).first().click();
 	await expect(log.getByText("历史消息 0", { exact: true })).toBeInViewport();
 	await expect(log.getByText("历史消息 1", { exact: true })).toBeVisible();
 	expect(reads).toBe(2);
@@ -700,7 +698,7 @@ test("a late agent reply links to its original group outside the virtual window"
 	expect(box.height).toBeGreaterThanOrEqual(44);
 	expect(box.y).toBeGreaterThanOrEqual(logBox.y + logBox.height);
 	await page.evaluate("window.finishRun()");
-	const jump = page.getByRole("button", { name: "查看运行结果" });
+	const jump = page.getByRole("button", { name: "查看结果" });
 	await expect(jump).toBeVisible();
 	await expect(composer(page)).toBeFocused();
 	await jump.press("Enter");

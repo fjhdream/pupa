@@ -87,6 +87,19 @@ export const writeComposerDraft = (
 	}
 };
 
+// Accessing sessionStorage itself can throw. Resolve it inside the helpers' try blocks.
+export const draftStorage: DraftRead & DraftWrite = {
+	getItem(key: string) {
+		return sessionStorage.getItem(key);
+	},
+	setItem(key: string, value: string) {
+		sessionStorage.setItem(key, value);
+	},
+	removeItem(key: string) {
+		sessionStorage.removeItem(key);
+	},
+};
+
 const pendingPost = z.object({
 	clientMessageId: ClientMessageId,
 	body: z.string(),
@@ -226,12 +239,12 @@ export function draftStatus({
 	if (rejected) {
 		return rejected.status === 409
 			? t(
-					`「${rejected.name}」已发送，请移除后再次引用。`,
-					`“${rejected.name}” was sent. Remove it and reuse it from the message.`,
+					`「${rejected.name}」已发送，请移除后再引用。`,
+					`“${rejected.name}” was sent. Remove it, then reuse it.`,
 				)
 			: t(
-					`「${rejected.name}」已失效，请移除后重新添加。`,
-					`“${rejected.name}” is unavailable. Remove and reattach it.`,
+					`「${rejected.name}」已失效，请移除后重加。`,
+					`“${rejected.name}” expired. Remove it and reattach.`,
 				);
 	}
 	if (error === null && !uncertain) {
@@ -241,27 +254,24 @@ export function draftStatus({
 		return (
 			problem ??
 			t(
-				"上次可能已发送，确认后修改内容将作为新消息发送。",
-				"Your last message may have been sent. Confirm to send your edits as a new message.",
+				"上次可能已发送，确认后将另发一条。",
+				"The last one may have been sent. Confirm to send this as new.",
 			)
 		);
 	}
 	if (error === null || (error.kind === "api" && uncertain)) {
-		return t(
-			"发送结果未确认，可原样重试。",
-			"Send unconfirmed. Retry unchanged.",
-		);
+		return t("发送未确认，可原样重试。", "Send unconfirmed. Retry unchanged.");
 	}
 	if (error.kind === "network") {
 		return t(
-			"连接中断，发送结果未确认。恢复连接后可原样重试。",
-			"Connection lost. The send is unconfirmed. Reconnect to retry unchanged.",
+			"已断线，发送未确认，重连后可原样重试。",
+			"Disconnected, send unconfirmed. Reconnect to retry unchanged.",
 		);
 	}
 	return error.kind === "api"
-		? t(`没有发出去：${errorText(error)}`, `Not sent. ${errorText(error)}`)
+		? t(`未发送：${errorText(error)}`, `Not sent. ${errorText(error)}`)
 		: t(
-				`发送结果未确认：${errorText(error)}`,
+				`发送未确认：${errorText(error)}`,
 				`Send unconfirmed. ${errorText(error)}`,
 			);
 }

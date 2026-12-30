@@ -1,6 +1,7 @@
 import type { Machine } from "@pupa/contract/web-api.ts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, type ClientError } from "../../api.ts";
+import { requestOrder } from "../../request-order.ts";
 import { pollWhileVisible } from "../../visibility.ts";
 
 export type MachinesState =
@@ -13,34 +14,39 @@ export type MachinesState =
 	  }
 	| { kind: "failed"; error: ClientError };
 
-export const useMachines = () => {
+/** The person's machines, read again every two seconds while `watching`. */
+export const useMachines = (watching = true) => {
 	const [machines, setMachines] = useState<MachinesState>({ kind: "loading" });
-	const asked = useRef(0);
-	const answered = useRef(0);
+	const [ask] = useState(requestOrder);
 
 	const refresh = useCallback(async () => {
-		asked.current += 1;
-		const ask = asked.current;
+		const turn = ask();
 		const result = await api.machines();
-		if (ask < answered.current) return;
-		answered.current = ask;
+		if (!turn.settle()) return;
 		setMachines((current) => {
 			if (result.ok) {
-				return {
+				const next: MachinesState = {
 					kind: "ready",
 					machines: result.value.machines,
 					recovered:
 						current.kind === "failed" ||
 						(current.kind === "ready" && !!current.refreshError),
 				};
+				// An unchanged list keeps its identity, so a poll does not redraw the timeline.
+				return JSON.stringify(current) === JSON.stringify(next)
+					? current
+					: next;
 			}
 			return current.kind === "ready"
 				? { ...current, refreshError: result.error, recovered: false }
 				: { kind: "failed", error: result.error };
 		});
-	}, []);
+	}, [ask]);
 
-	useEffect(() => pollWhileVisible(refresh), [refresh]);
+	useEffect(
+		() => (watching ? pollWhileVisible(refresh) : undefined),
+		[watching, refresh],
+	);
 
 	return { machines, refresh };
 };

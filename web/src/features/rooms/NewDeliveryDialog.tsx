@@ -72,7 +72,7 @@ export const NewDeliveryDialog = ({
 						rows={3}
 						value={brief}
 						maxLength={4000}
-						placeholder={t("Agent 每次运行前都会读到", "Agents read this")}
+						placeholder={t("Agent 运行前会读", "Agents read this")}
 						onChange={(event) => setBrief(event.target.value)}
 					/>
 				</label>
@@ -104,7 +104,7 @@ export const NewDeliveryDialog = ({
 						disabled={titleBlank || pending}
 					>
 						{pending
-							? t("正在创建…", "Creating…")
+							? t("创建中…", "Creating…")
 							: t("创建交付", "Create delivery")}
 					</button>
 				</div>

@@ -15,23 +15,22 @@ import fc from "fast-check";
 import { pbtOptions } from "../../../packages/contract/src/pbt.ts";
 import { unsandboxedStartupVariables } from "../../../packages/contract/src/permissions.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
+import { launchOutsideWorkspace } from "./command.ts";
 import {
 	commandNames,
-	confineHookCommand,
 	envWithSafePath,
-	launchOutsideWorkspace,
 	lookupCommand,
 	pathOutside,
-	selectHookExecutable,
 	spawnTarget,
 	trustedCommand,
 	withoutNodeStartup,
-} from "./command.ts";
+} from "./command-lookup.ts";
 import {
 	blockedLaunchRoots,
 	confineRuntimeDir,
 	scratchDirFor,
 } from "./confine.ts";
+import { confineHookCommand, selectHookExecutable } from "./hook-command.ts";
 
 const strictWithin = (root: string, candidate: string): boolean => {
 	const prefix = root.endsWith(sep) ? root : `${root}${sep}`;

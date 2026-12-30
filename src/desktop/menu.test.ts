@@ -4,7 +4,6 @@ import type { MenuItemConstructorOptions } from "electron";
 import {
 	applicationMenuTemplate,
 	changeServerMenuId,
-	copyDiagnosticsMenuId,
 	reconnectMenuId,
 	updateMenuId,
 	updateMenuItem,
@@ -53,7 +52,7 @@ test("renders update menu item across idle, checking, downloading, ready, and er
 		state: { kind: "downloading", version: "0.2.0", percent: 42 },
 		...callbacks,
 	});
-	assert.equal(downloading.label, "正在下载更新 v0.2.0（42%）");
+	assert.equal(downloading.label, "正在下载 v0.2.0（42%）");
 	assert.equal(downloading.enabled, false);
 
 	const ready = updateMenuItem({
@@ -100,7 +99,7 @@ test("places update item under Pupa submenu while preserving data menu items", (
 	const pupaMenu = findSubmenu(template, "Pupa");
 	assert.equal(pupaMenu[0]?.label, "关于 Pupa");
 	assert.equal(pupaMenu[1]?.id, updateMenuId);
-	assert.equal(pupaMenu[1]?.label, "正在下载更新 v0.3.1（0%）");
+	assert.equal(pupaMenu[1]?.label, "正在下载 v0.3.1（0%）");
 	assert.equal(pupaMenu[1]?.enabled, false);
 	assert.equal(pupaMenu.at(-1)?.label, "退出 Pupa");
 
@@ -111,33 +110,4 @@ test("places update item under Pupa submenu while preserving data menu items", (
 	);
 	(dataMenu[0]?.click as (() => void) | undefined)?.();
 	assert.equal(requested, 1);
-});
-
-test("places copy diagnostics item under Pupa submenu after update and invokes callback", () => {
-	let copied = 0;
-	const template = applicationMenuTemplate({
-		reconnectNeeded: false,
-		changeServer: () => {},
-		reconnect: () => {},
-		update: {
-			state: { kind: "idle" },
-			checkForUpdates: () => {},
-			installUpdate: () => {},
-		},
-		copyDiagnostics: () => {
-			copied += 1;
-		},
-	});
-
-	const pupaMenu = findSubmenu(template, "Pupa");
-	assert.equal(pupaMenu[0]?.label, "关于 Pupa");
-	assert.equal(pupaMenu[1]?.id, updateMenuId);
-	assert.equal(pupaMenu[2]?.id, copyDiagnosticsMenuId);
-	assert.equal(pupaMenu[2]?.label, "复制诊断信息");
-	assert.equal(pupaMenu.at(-1)?.label, "退出 Pupa");
-
-	const click = pupaMenu[2]?.click;
-	assert.equal(typeof click, "function");
-	(click as (() => void) | undefined)?.();
-	assert.equal(copied, 1);
 });

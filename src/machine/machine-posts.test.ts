@@ -2,22 +2,32 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
-import type { RunStep } from "../../packages/contract/src/events.ts";
+import type {
+	RunStep,
+	TimelineEvent,
+} from "../../packages/contract/src/events.ts";
+import type { DeliveryId } from "../../packages/contract/src/ids.ts";
+import { imageNameHeader } from "../../packages/contract/src/images.ts";
 import {
 	MachineResultRequest,
 	machinePaths,
 } from "../../packages/contract/src/machine-api.ts";
+import { versionHeaders } from "../../packages/contract/src/version.ts";
+import { paths, UploadedImage } from "../../packages/contract/src/web-api.ts";
 import { createOrigin } from "../runtime/git-test-helpers.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import {
+	cancel,
 	eventually,
 	finishedRuns,
+	json,
 	listen,
 	outcomeOf,
 	queuedRunIds,
 	readEvents,
 	say,
+	startedRuns,
 } from "../server/testing.ts";
 import { readHeartbeat, setUp } from "./machine-test-helpers.ts";
 
@@ -509,4 +519,222 @@ test("a one-off held failure is retried before the exited run can be sent again"
 	assert.equal(calls, 1);
 	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
 	await online(true);
+});
+
+const png = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+	"base64",
+);
+
+async function sayWithImage(
+	{ ana, server }: Awaited<ReturnType<typeof setUp>>,
+	deliveryId: DeliveryId,
+	body: string,
+) {
+	const uploaded = await fetch(
+		new URL(paths.uploadImage(deliveryId), server.url),
+		{
+			method: "POST",
+			headers: {
+				...versionHeaders("web"),
+				cookie: ana.client.cookie ?? "",
+				"content-type": "image/png",
+				[imageNameHeader]: "dot.png",
+			},
+			body: png,
+		},
+	);
+	const { image } = UploadedImage.parse(await json(uploaded));
+	const posted = await ana.client.post(paths.messages(deliveryId), {
+		body,
+		images: [image.id],
+	});
+	assert.equal(posted.status, 201);
+}
+
+function isImageDownload(request: Request) {
+	const { pathname } = new URL(request.url);
+	return (
+		request.method === "GET" &&
+		/^\/api\/machine\/jobs\/[^/]+\/images\//.test(pathname)
+	);
+}
+
+test("a run whose attachments cannot be written fails, and the program goes on", {
+	timeout: 20_000,
+}, async (t) => {
+	const { TMPDIR } = process.env;
+	function restoreTempDir() {
+		delete process.env.TMPDIR;
+		if (TMPDIR !== undefined) process.env.TMPDIR = TMPDIR;
+	}
+	t.after(restoreTempDir);
+	const setup = await setUp(t, (request) => {
+		if (isImageDownload(request)) process.env.TMPDIR = "/nowhere/at/all";
+		return undefined;
+	});
+	const { ana, delivery, connect, online, machineAgent } = setup;
+	connect(createScriptedRunner({ reply: "Still here." }));
+	await online(true);
+	await machineAgent();
+
+	await sayWithImage(setup, delivery.id, "@claude look");
+	const failed = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	restoreTempDir();
+	const outcome = outcomeOf(failed, queuedRunIds(failed)[0]);
+	assert.ok(outcome?.kind === "failed" && outcome.failure.reason === "agent");
+	assert.match(outcome.failure.detail, /ENOENT/);
+
+	await say(ana.client, delivery.id, "@claude still there?");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(2));
+	assert.equal(outcomeOf(events, queuedRunIds(events)[1])?.kind, "succeeded");
+});
+
+test("a run cancelled while its attachment downloads posts no result", {
+	timeout: 20_000,
+}, async (t) => {
+	let results = 0;
+	let downloading = false;
+	let gaveUp = false;
+	const setup = await setUp(t, (request) => {
+		if (resultPath.test(new URL(request.url).pathname)) results += 1;
+		// The next run downloads the same image, and gets it.
+		if (downloading || !isImageDownload(request)) return undefined;
+		downloading = true;
+		return new Promise((resolve) => {
+			request.signal.addEventListener("abort", () => {
+				gaveUp = true;
+				resolve(new Response(null, { status: 503 }));
+			});
+		});
+	});
+	const { ana, delivery, connect, online, machineAgent } = setup;
+	connect(createScriptedRunner({ reply: "The next run." }));
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, startedRuns(1));
+	await sayWithImage(setup, delivery.id, "@claude look");
+	const [runId] = queuedRunIds(await reading);
+	assert.ok(runId);
+	await eventually(() => downloading, "the attachment is on its way");
+
+	await cancel(ana.client, delivery.id, runId);
+	await eventually(() => gaveUp, "the machine stops the download");
+	await say(ana.client, delivery.id, "@claude go on");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(2));
+
+	assert.deepEqual(outcomeOf(events, runId), { kind: "cancelled" });
+	assert.equal(outcomeOf(events, queuedRunIds(events)[1])?.kind, "succeeded");
+	assert.equal(results, 1);
+});
+
+function progressOf(events: readonly TimelineEvent[]) {
+	return events.flatMap((event) =>
+		event.kind === "run.progress" ? [event.step] : [],
+	);
+}
+
+test("a reply finished during an outage longer than the local grace arrives with its last step", {
+	timeout: 20_000,
+}, async (t) => {
+	const finish = Promise.withResolvers<void>();
+	let down = false;
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(t, () =>
+			down ? new Response(null, { status: 503 }) : undefined,
+		);
+	const lines: string[] = [];
+	const first: RunStep = { kind: "note", text: "Halfway." };
+	const last: RunStep = { kind: "note", text: "Said while offline." };
+	connect(
+		async (_request, emit) => {
+			emit(first);
+			await finish.promise;
+			emit(last);
+			return { reply: "Finished while offline." };
+		},
+		{ graceMs: 400, log: createLogger((line) => lines.push(line)) },
+	);
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(
+		ana.client,
+		delivery.id,
+		(events) => progressOf(events).length > 0,
+	);
+	await say(ana.client, delivery.id, "@claude try");
+	await reading;
+
+	down = true;
+	dropConnections();
+	finish.resolve();
+	await eventually(
+		() => lines.some((line) => line.includes("machine.grace_elapsed")),
+		"the local grace ends",
+	);
+	down = false;
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	assert.deepEqual(progressOf(events), [first, last]);
+});
+
+test("a step the server keeps failing on does not hold back the result", {
+	timeout: 20_000,
+}, async (t) => {
+	const flaky = failing(/\/steps$/, Number.POSITIVE_INFINITY);
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		flaky.intercept,
+	);
+	connect(
+		createScriptedRunner({
+			steps: [{ kind: "note", text: "Never recorded." }],
+			reply: "Here is the answer.",
+		}),
+		{ graceMs: 400 },
+	);
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude try");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	assert.deepEqual(progressOf(events), []);
+});
+
+test("a step post that loses its connection keeps the session", {
+	timeout: 20_000,
+}, async (t) => {
+	let lost = 0;
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		(request, _app, env) => {
+			if (lost > 0 || !new URL(request.url).pathname.endsWith("/steps")) {
+				return undefined;
+			}
+			lost += 1;
+			env.incoming.socket?.destroy();
+			return new Response(null, { status: 503 });
+		},
+	);
+	const steps: RunStep[] = [{ kind: "note", text: "Sent twice." }];
+	const lines: string[] = [];
+	connect(createScriptedRunner({ steps, reply: "Done." }), {
+		log: createLogger((line) => lines.push(line)),
+	});
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude try");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	assert.deepEqual(progressOf(events), steps);
+	assert.equal(lost, 1);
+	assert.deepEqual(
+		lines.filter((line) => line.includes("machine.disconnected")),
+		[],
+	);
 });

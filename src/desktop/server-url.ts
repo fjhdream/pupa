@@ -1,8 +1,8 @@
 import { isLoopbackHostname } from "../runtime/loopback.ts";
 
 export const unencryptedWarning = [
-	"明文 HTTP 会暴露密码、登录 Cookie 和机器令牌。",
-	"Plain HTTP exposes your password, session cookie and machine token.",
+	"明文 HTTP 会泄露密码、Cookie 和令牌。",
+	"Plain HTTP exposes passwords, cookies and tokens.",
 ] as const;
 
 export interface ServerOrigin {
@@ -21,15 +21,15 @@ function invalid(...messages: [string, string]): ServerAddress {
 
 function invalidProtocol() {
 	return invalid(
-		"地址要以 http:// 或 https:// 开头。",
-		"Start the address with http:// or https://.",
+		"地址须以 http(s):// 开头。",
+		"Address must start with http(s)://.",
 	);
 }
 
 export const parseServerUrl = (input: string): ServerAddress => {
 	const trimmed = input.trim();
 	if (trimmed === "") {
-		return invalid("填写 Pupa 的地址。", "Enter the Pupa server address.");
+		return invalid("请填写服务地址。", "Enter the server address.");
 	}
 	let url: URL;
 	try {
@@ -42,8 +42,8 @@ export const parseServerUrl = (input: string): ServerAddress => {
 	}
 	if (url.username !== "" || url.password !== "") {
 		return invalid(
-			"地址里不要写账号或密码。",
-			"Remove the username and password from the address.",
+			"地址不能含账号或密码。",
+			"Remove credentials from the address.",
 		);
 	}
 	if (url.hostname === "") {

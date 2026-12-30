@@ -278,7 +278,7 @@ test("existing previews, forms and edition counts follow language changes", asyn
 	assert.ok("message" in preview);
 	assert.equal(preview.message, "文件为空。");
 	applyLanguage("en", []);
-	assert.equal(preview.message, "This file is empty.");
+	assert.equal(preview.message, "Empty file.");
 	assert.equal(deliverableFormLabel("code-ref"), "PR or commit");
 	assert.equal(editionCaption(1, true, 1), "Edition 1 draft · 1 deliverable");
 	assert.equal(editionCaption(2, false, 2), "Edition 2 · 2 deliverables");

@@ -18,12 +18,9 @@ import {
 	deserializeRoomState,
 	serializeRoomState,
 } from "../../room-snapshot.ts";
-import {
-	addAgent,
-	finishRun,
-	foundDelivery,
-	postMessage,
-} from "./decisions.ts";
+import { foundDelivery, postMessage } from "./decisions.ts";
+import { addAgent } from "./placement.ts";
+import { finishRun } from "./run-end.ts";
 
 const deliveryId = newId.delivery();
 

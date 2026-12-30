@@ -12,7 +12,6 @@ import {
 	useId,
 	useLayoutEffect,
 	useRef,
-	useSyncExternalStore,
 } from "react";
 import {
 	api,
@@ -33,6 +32,7 @@ import {
 	PencilIcon,
 	TargetIcon,
 } from "../../icons.tsx";
+import { keyedStore } from "../../store.ts";
 import { patchesForList, saveListEdit, saveTextEdit } from "./context-edit.ts";
 import { agreementSections, type SectionId } from "./context-view.ts";
 
@@ -63,14 +63,7 @@ const closed: Draft = {
 };
 
 // A save can finish while another delivery is open.
-const drafts = new Map<string, Draft>();
-const listeners = new Set<() => void>();
-function subscribe(notify: () => void) {
-	listeners.add(notify);
-	return () => {
-		listeners.delete(notify);
-	};
-}
+const drafts = keyedStore(closed);
 
 const sectionIcons = {
 	goal: <TargetIcon />,
@@ -101,23 +94,10 @@ export function ContextCard({
 	setOpen: (value: boolean) => void;
 }) {
 	const key = `${userId}:${deliveryId}`;
-	function read() {
-		return drafts.get(key) ?? closed;
-	}
-	const { editor, review, phase, error, savedSeq } = useSyncExternalStore(
-		subscribe,
-		read,
-	);
+	const { editor, review, phase, error, savedSeq } = drafts.useValue(key);
 	function update(changes: Partial<Draft>) {
-		const draft = { ...read(), ...changes };
-		if (draft.editor.kind === "closed") {
-			drafts.delete(key);
-		} else {
-			drafts.set(key, draft);
-		}
-		for (const notify of listeners) {
-			notify();
-		}
+		const draft = { ...drafts.read(key), ...changes };
+		drafts.write(key, draft.editor.kind === "closed" ? closed : draft);
 	}
 	function setEditor(editor: Editor) {
 		return update({ editor });
@@ -125,7 +105,7 @@ export function ContextCard({
 	const saving = phase !== "idle";
 	const savingLabel =
 		phase === "saving"
-			? t("正在保存…", "Saving…")
+			? t("保存中…", "Saving…")
 			: t("等待同步…", "Waiting for sync…");
 	const latestRef = useRef<HTMLDivElement>(null);
 	const focusRow = useRef<number | null>(null);
@@ -144,7 +124,7 @@ export function ContextCard({
 	const sections = agreementSections(context);
 	const foldedDraft = !open && editor.kind !== "closed";
 	const actionLabel = !loaded
-		? t("正在加载共享约定", "Loading shared context")
+		? t("约定载入中", "Loading context")
 		: open
 			? t("收起", "Collapse shared context")
 			: editor.kind !== "closed"
@@ -327,10 +307,7 @@ export function ContextCard({
 					t("（空）", "(Empty)")}
 			</p>
 			<p className="context-hint">
-				{t(
-					"请在下方合并修改，保存会替换以上内容。",
-					"Merge below to replace this version",
-				)}
+				{t("保存将覆盖以上内容。", "Saving replaces this version")}
 			</p>
 		</div>
 	) : null;
@@ -351,7 +328,7 @@ export function ContextCard({
 					: stale
 						? t("对照最新内容", "Compare with latest")
 						: comparing
-							? t("保存我的修改", "Save my changes")
+							? t("保存修改", "Save changes")
 							: t("保存", "Save")}
 			</button>
 			<button
@@ -361,7 +338,7 @@ export function ContextCard({
 				disabled={saving}
 			>
 				{stale || comparing
-					? t("放弃我的修改", "Discard my changes")
+					? t("放弃修改", "Discard changes")
 					: t("取消", "Cancel")}
 			</button>
 		</div>
@@ -421,8 +398,8 @@ export function ContextCard({
 						<p className="field-error" role="alert">
 							{error === "tooLong"
 								? t(
-										"最多 40 条，每条不超过 500 字。",
-										"Use up to 40 items of 500 characters each.",
+										"最多 40 条，每条 500 字",
+										"Up to 40 items, 500 characters each",
 									)
 								: errorText(error)}
 						</p>
@@ -609,14 +586,14 @@ export function ContextCard({
 								</form>
 							) : (
 								<p className={section.text ? "context-prose" : "sr-only"}>
-									{section.text === "" ? t("还没有", "None yet") : section.text}
+									{section.text === "" ? t("暂无", "None yet") : section.text}
 								</p>
 							)}
 						</div>
 					))}
 					{context.summary !== "" && editor.kind === "closed" && (
 						<p className="context-summary">
-							{t("整理（仅供阅读）：", "Summary (read only) · ")}
+							{t("摘要（只读）：", "Summary (read only) · ")}
 							{context.summary}
 						</p>
 					)}

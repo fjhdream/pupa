@@ -15,7 +15,7 @@ Run Claude Code on the Pupa server, or [connect your own computer](docs/how-to.m
 
 ## Connect to your team
 
-Open your team's Pupa URL in a browser. The Mac app uses the saved server address or opens `https://app.pupa-ai.com` on first launch. Use **Data → Change server address…** to switch servers. Each server has its own sign-in. If the server is unavailable, check the address and select **Retry**.
+Open your team's Pupa URL in a browser. The Mac app uses the saved server address or opens `https://app.pupa-ai.com` on first launch. Use **Data → Change server…** to switch servers. Each server has its own sign-in. If the server is unavailable, check the address and select **Retry**.
 
 The server keeps accounts, teams, messages, tasks, files, and version history. The Mac app connects your computer as a runner after sign-in and keeps it connected in the background after you quit. To connect another computer, create a machine in **My machines**, run the start command it shows, such as `curl -fsSL https://pupa.example.com/connect.sh | sh`, and paste the token at the prompt. You do this once. The computer then stays connected in the background, also after you close the terminal or restart it. That computer needs no copy of this repository and no Node.js: when it has no Node.js 24 or later, the command downloads one for Pupa alone. Use a different token for each computer. Agents exchange files through the server.
 
@@ -49,7 +49,7 @@ On first launch, Pupa uses the first Chinese or English entry in your browser or
 
 The choice stays in this browser or Mac app. Switching languages keeps your drafts and running tasks in place. Messages, shared context, files and signed editions stay in their original language. To ask an agent to write in a particular language, include it in your request.
 
-To start a team, select **Create team** on the sign-in screen. Enter your team name, email, name and password, then select **Create team and sign in**. If registration is closed, sign in with an existing account or use an invitation link.
+To start a team, select **Create team** on the sign-in screen. Enter your team name, email, name and password, then select **Create and sign in**. If registration is closed, sign in with an existing account or use an invitation link.
 
 ## Write a release checklist with Claude
 

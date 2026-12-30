@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +30,6 @@ test("a failed outbox read is logged, and the next wakeup reads the outbox again
 		sweepIntervalMs: 0,
 	});
 	const rooms = await openRooms({
-		dataDir,
 		store,
 		log,
 		eventStream,

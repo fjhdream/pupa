@@ -94,9 +94,6 @@ export const normalizeReleaseVersion = (
 	return parsed === undefined ? undefined : formatSemVer(parsed);
 };
 
-export const parseReleaseTag = (tag: string): SemVer | undefined =>
-	tag.startsWith("v") ? parseSemVer(tag.slice(1)) : undefined;
-
 export const compareSemVer = (left: SemVer, right: SemVer): number => {
 	if (left.major !== right.major) return left.major < right.major ? -1 : 1;
 	if (left.minor !== right.minor) return left.minor < right.minor ? -1 : 1;
@@ -201,8 +198,8 @@ function invalidUpdateProtocol(): ParsedUpdateUrl {
 	return {
 		ok: false,
 		message: t(
-			"更新地址要以 http:// 或 https:// 开头。",
-			"Start the update URL with http:// or https://.",
+			"更新地址须以 http(s):// 开头。",
+			"Update URL must start with http(s)://.",
 		),
 	};
 }
@@ -223,8 +220,8 @@ export const parseUpdateUrl = (raw: string | undefined): ParsedUpdateUrl => {
 		return {
 			ok: false,
 			message: t(
-				"更新地址里不要写账号或密码。",
-				"Remove the username and password from the update URL.",
+				"更新地址不能含账号或密码。",
+				"Remove credentials from the update URL.",
 			),
 		};
 	}

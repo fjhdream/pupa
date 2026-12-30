@@ -177,7 +177,7 @@ const buildScenarios = (): readonly FaultScenario[] => {
 				route: f1Route,
 				httpStatus: 500,
 				code: "internal",
-				uiMessageShown: "Pupa 服务出错了，请稍后重试。",
+				uiMessageShown: "服务出错，请稍后重试。",
 				surfaceMessage: `POST ${f1Route} failed with HTTP 500 internal after 403 origin_forbidden`,
 				primarySlice: "http",
 				error: new Error(

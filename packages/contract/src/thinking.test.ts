@@ -164,10 +164,10 @@ test("an unset effort follows the new model's official default", () => {
 	if (next.thinking.runner !== "codex") return;
 	assert.equal(next.thinking.modelReasoningEffort, null);
 	assert.equal(shownEffort("gpt-6.2-sol", next.thinking), null);
-	assert.equal(thinkingNotice("xhigh", null), "这个模型没有xhigh。");
+	assert.equal(thinkingNotice("xhigh", null), "此模型不支持xhigh。");
 	assert.equal(
 		thinkingNotice("xhigh", "medium"),
-		"这个模型没有xhigh，已回到medium。",
+		"此模型不支持xhigh，已改用medium。",
 	);
 });
 
@@ -270,7 +270,7 @@ test("antigravity keeps an unset effort and does not borrow Claude's medium", ()
 		"gemini-4-hydrogen",
 		"gemini-4-carbon",
 	);
-	assert.equal(retargeted.notice, "这个模型没有xhigh。");
+	assert.equal(retargeted.notice, "此模型不支持xhigh。");
 	assert.deepEqual(retargeted.thinking, {
 		runner: "antigravity",
 		effort: null,
@@ -280,7 +280,7 @@ test("antigravity keeps an unset effort and does not borrow Claude's medium", ()
 		"gemini-4-hydrogen",
 		"gemini-pro-orchestrator",
 	);
-	assert.equal(orchestrator.notice, "这个模型没有high。");
+	assert.equal(orchestrator.notice, "此模型不支持high。");
 	assert.deepEqual(orchestrator.thinking, {
 		runner: "antigravity",
 		effort: null,

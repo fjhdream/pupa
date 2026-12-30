@@ -50,9 +50,9 @@ test("invite a second person who runs an agent on their own machine", async ({
 	).toBeVisible();
 
 	await page.getByRole("button", { name: "邀请成员" }).click();
-	const invite = page.getByRole("dialog", { name: "邀请成员" });
+	const invite = page.getByRole("dialog", { name: "邀请加入" });
 	await invite.getByLabel("邮箱").fill(benEmail);
-	await invite.getByRole("button", { name: "生成邀请链接" }).click();
+	await invite.getByRole("button", { name: "生成链接" }).click();
 	const link = await invite
 		.getByRole("textbox", { name: "邀请链接" })
 		.inputValue();
@@ -67,7 +67,7 @@ test("invite a second person who runs an agent on their own machine", async ({
 	).toBeVisible();
 	await ben.getByLabel("名字", { exact: true }).fill("Ben");
 	await ben.getByLabel("密码", { exact: true }).fill("ben-password");
-	await ben.getByRole("button", { name: "创建账号并加入" }).click();
+	await ben.getByRole("button", { name: "注册并加入" }).click();
 	await expect(
 		ben.getByRole("heading", { level: 1, name: title }),
 	).toBeVisible();
@@ -112,7 +112,7 @@ test("invite a second person who runs an agent on their own machine", async ({
 	await addAgent.getByRole("radio", { name: "Ben 的笔记本" }).check();
 	await addAgent
 		.getByRole("checkbox", {
-			name: "我同意交付里的所有人让它在「Ben 的笔记本」上运行命令",
+			name: "同意现有及后续成员在「Ben 的笔记本」上运行命令",
 		})
 		.check();
 	await addAgent.getByRole("button", { name: "添加 Agent" }).click();

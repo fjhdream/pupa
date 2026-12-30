@@ -21,7 +21,6 @@ test("a wrong password is refused, the right one signs in, and signing out retur
 	await page.goto("/");
 	const card = signInCard(page);
 	await expect(card).toBeVisible();
-	await expect(card).toContainText("有邀请链接可直接加入");
 	await expect(card.getByRole("button", { name: "创建团队" })).toBeVisible();
 	await shot(page, "auth-03-sign-in");
 
@@ -74,13 +73,11 @@ test("wrong passwords in a row make the next sign-in wait, the form says it is c
 
 	await page.getByLabel("密码").fill(e2e.password);
 	await page.getByRole("button", { name: "登录", exact: true }).click();
-	await expect(card.getByRole("button", { name: "正在登录…" })).toBeDisabled();
+	await expect(card.getByRole("button", { name: "登录中…" })).toBeDisabled();
 	await expect(card.getByLabel("邮箱")).not.toBeEditable();
 	await expect(card.getByLabel("密码")).not.toBeEditable();
 	await expect(card.getByRole("button", { name: "创建团队" })).toBeDisabled();
-	await expect(card.getByRole("status")).toHaveText(
-		"正在核对密码，连续输错后最多需等 8 秒。",
-	);
+	await expect(card.getByRole("status")).toHaveText("核对密码中，最多 8 秒。");
 	await shot(page, "auth-06-checking");
 	await expect(
 		(await openAccountMenu(page)).getByText(wen.email),
@@ -98,7 +95,7 @@ test("when org sign-up is closed, sign-in hides 创建团队 and explains that i
 	const card = signInCard(page);
 	await expect(card).toBeVisible();
 	await expect(card.getByRole("button", { name: "创建团队" })).toHaveCount(0);
-	await expect(card).toContainText("注册仅限邀请，请联系交付所有者或管理员。");
+	await expect(card).toContainText("注册须受邀，请联系管理员。");
 });
 
 test("a session that ends elsewhere sends the next action back to sign-in", async ({
@@ -127,4 +124,38 @@ test("a session that ends elsewhere sends the next action back to sign-in", asyn
 	await expect(page).toHaveURL(`/d/${delivery.id}`);
 	await signIn(page, e2e.ana.email, e2e.password);
 	await expect(roomTitle(page, delivery.title)).toBeVisible();
+});
+
+test("a session reply from before signing in does not undo it", async ({
+	page,
+}) => {
+	await page.goto("/");
+	await expect(signInCard(page)).toBeVisible();
+	const asked = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	await page.route(
+		paths.session,
+		async (route) => {
+			const response = await route.fetch();
+			asked.resolve();
+			await release.promise;
+			await route.fulfill({ response });
+		},
+		{ times: 1 },
+	);
+	// Another tab says the session changed. The answer is still "anonymous".
+	await page.evaluate(
+		`new BroadcastChannel("pupa-session").postMessage("changed")`,
+	);
+	await asked.promise;
+	const late = page.waitForResponse(`**${paths.session}`);
+	await signIn(page, e2e.ana.email, e2e.password);
+	const account = page.getByRole("region", { name: "当前账号" });
+	await expect(account).toBeVisible();
+	release.resolve();
+	await (await late).finished();
+	await expect(
+		(await openAccountMenu(page)).getByText(e2e.ana.email),
+	).toBeVisible();
+	await expect(signInCard(page)).toHaveCount(0);
 });

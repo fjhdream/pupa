@@ -15,7 +15,6 @@ export type DataMenu = {
 	changeServer(): void;
 	reconnect(): void;
 	update?: UpdateMenu;
-	copyDiagnostics?: () => void;
 };
 
 export const changeServerMenuId = "data-server-change";
@@ -23,8 +22,6 @@ export const changeServerMenuId = "data-server-change";
 export const reconnectMenuId = "data-server-reconnect";
 
 export const updateMenuId = "app-update";
-
-export const copyDiagnosticsMenuId = "app-copy-diagnostics";
 
 export type UpdateMenuEntry = {
 	readonly id: string;
@@ -57,8 +54,8 @@ export const updateMenuItem = ({
 			return {
 				id: updateMenuId,
 				label: t(
-					`正在下载更新 v${state.version}（${state.percent}%）`,
-					`Downloading update v${state.version} (${state.percent}%)`,
+					`正在下载 v${state.version}（${state.percent}%）`,
+					`Downloading v${state.version} (${state.percent}%)`,
 				),
 				enabled: false,
 			};
@@ -83,7 +80,7 @@ function languageMenu(
 	language: Pick<DesktopLanguage, "choice" | "set">,
 ): MenuItemConstructorOptions {
 	const labels = [
-		["system", t("跟随系统", "Follow system")],
+		["system", t("跟随系统", "System")],
 		["zh-CN", "简体中文"],
 		["en", "English"],
 	] as const;
@@ -105,22 +102,12 @@ export const applicationMenuTemplate = ({
 	changeServer,
 	reconnect,
 	update,
-	copyDiagnostics,
 }: DataMenu): MenuItemConstructorOptions[] => [
 	{
 		label: "Pupa",
 		submenu: [
 			{ role: "about", label: t("关于 Pupa", "About Pupa") },
 			...(update === undefined ? [] : [updateMenuItem(update)]),
-			...(copyDiagnostics === undefined
-				? []
-				: [
-						{
-							id: copyDiagnosticsMenuId,
-							label: t("复制诊断信息", "Copy diagnostics"),
-							click: () => copyDiagnostics(),
-						},
-					]),
 			...(language === undefined ? [] : [languageMenu(language)]),
 			{ type: "separator" },
 			{ role: "hide", label: t("隐藏 Pupa", "Hide Pupa") },
@@ -133,14 +120,14 @@ export const applicationMenuTemplate = ({
 		submenu: [
 			{
 				id: changeServerMenuId,
-				label: t("更改服务地址", "Change server address…"),
+				label: t("更改服务地址…", "Change server…"),
 				click: () => changeServer(),
 			},
 			...(reconnectNeeded
 				? [
 						{
 							id: reconnectMenuId,
-							label: t("重新连接这台电脑", "Reconnect this computer"),
+							label: t("重连此电脑", "Reconnect this computer"),
 							click: () => reconnect(),
 						},
 					]

@@ -1,17 +1,12 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-	type CausalContext,
 	createDiagnosticHub,
 	type DiagnosticEventInput,
-	type DiagnosticEventRecord,
 	type DiagnosticFault,
 	type DiagnosticHub,
 	encodeClipboardMarkdownKv16KB,
-	parseEdgeRequestId,
-	parseOtelTraceId,
 	type RedactionPolicy,
-	RequestId,
 	redactValue,
 } from "../../packages/contract/src/diagnostics/index.ts";
 import { contractVersion } from "../../packages/contract/src/version.ts";
@@ -257,119 +252,6 @@ const isSevereAlertEvent = (input: DiagnosticEventInput): boolean => {
 	return typeof httpStatus === "number" && httpStatus >= 500;
 };
 
-const BOOT_FAILURE_CODES: ReadonlySet<BootFailureCode> = new Set([
-	"shell_env_failed",
-	"database_in_use",
-	"render_process_gone",
-	"did_fail_load",
-	"clipboard_denied",
-	"boot_failed",
-]);
-
-const toBootFailureCode = (raw: unknown): BootFailureCode =>
-	typeof raw === "string" && BOOT_FAILURE_CODES.has(raw as BootFailureCode)
-		? (raw as BootFailureCode)
-		: "boot_failed";
-
-const MACHINE_LEASE_CODES = new Set([
-	"steps_fenced",
-	"heartbeat_expired",
-	"grace_elapsed",
-	"machine_replaced",
-	"program_not_ready",
-] as const);
-
-type MachineLeaseCode =
-	| "steps_fenced"
-	| "heartbeat_expired"
-	| "grace_elapsed"
-	| "machine_replaced"
-	| "program_not_ready";
-
-const toMachineLeaseCode = (raw: unknown): MachineLeaseCode =>
-	typeof raw === "string" && MACHINE_LEASE_CODES.has(raw as MachineLeaseCode)
-		? (raw as MachineLeaseCode)
-		: "heartbeat_expired";
-
-const faultFromAlert = (
-	alert: DiagnosticEventRecord,
-): { fault: DiagnosticFault; causal?: Partial<CausalContext> } => {
-	const parsedReq =
-		typeof alert.fields.requestId === "string"
-			? RequestId.safeParse(alert.fields.requestId)
-			: undefined;
-	const requestId = parsedReq?.success ? parsedReq.data : undefined;
-	const includeEdgeIds = requestId === undefined;
-	const otelTraceId =
-		includeEdgeIds && typeof alert.fields.otelTraceId === "string"
-			? parseOtelTraceId(alert.fields.otelTraceId)
-			: undefined;
-	const edgeRequestId =
-		includeEdgeIds && typeof alert.fields.edgeRequestId === "string"
-			? parseEdgeRequestId(alert.fields.edgeRequestId)
-			: undefined;
-	const causal =
-		alert.traceId !== undefined ||
-		requestId !== undefined ||
-		otelTraceId !== undefined ||
-		edgeRequestId !== undefined
-			? {
-					...(alert.traceId !== undefined ? { traceId: alert.traceId } : {}),
-					...(requestId !== undefined ? { requestId } : {}),
-					...(otelTraceId !== undefined ? { otelTraceId } : {}),
-					...(edgeRequestId !== undefined ? { edgeRequestId } : {}),
-				}
-			: undefined;
-	if (
-		alert.domain === "desktop" ||
-		alert.domain === "desktop_boot_sandbox" ||
-		alert.fields.faultKind === "desktop_boot_sandbox"
-	) {
-		const rawCode = alert.fields.code ?? alert.event.replace(/^desktop\./, "");
-		return {
-			fault: {
-				kind: "desktop_boot_sandbox",
-				visibility: "silent",
-				faultClass: "system",
-				code: toBootFailureCode(rawCode),
-				surfaceMessage: `${alert.domain}:${alert.event}`,
-				primarySlice: "desktop",
-			},
-			causal,
-		};
-	}
-	if (
-		alert.domain === "machine_runs" ||
-		alert.domain === "machine_lease" ||
-		alert.fields.faultKind === "machine_lease"
-	) {
-		const rawCode = alert.fields.code ?? alert.event.replace(/^machine\./, "");
-		return {
-			fault: {
-				kind: "machine_lease",
-				visibility: "silent",
-				faultClass: "system",
-				code: toMachineLeaseCode(rawCode),
-				surfaceMessage: `${alert.domain}:${alert.event}`,
-				primarySlice: "machine_runs",
-			},
-			causal,
-		};
-	}
-	return {
-		fault: {
-			kind: "domain",
-			domain: alert.domain,
-			visibility: "silent",
-			faultClass: "system",
-			code: alert.event,
-			surfaceMessage: `${alert.domain}:${alert.event}`,
-			primarySlice: "desktop",
-		},
-		causal,
-	};
-};
-
 const senderUrlOf = (event: DiagIpcEventLike): string => {
 	const frameUrl = event.senderFrame?.url;
 	if (typeof frameUrl === "string" && frameUrl !== "") return frameUrl;
@@ -403,8 +285,8 @@ export const createDesktopDiagnostics = (
 	let machineLogPath: string | undefined;
 	let shellEnvMode: DesktopShellEnvMode = options.shellEnvMode ?? "unknown";
 	let pathEntriesCount: number | null = options.pathEntries ?? null;
-	let startupPerf = options.startupPerf;
-	let isPackaged = options.isPackaged ?? false;
+	const startupPerf = options.startupPerf;
+	const isPackaged = options.isPackaged ?? false;
 
 	let lastSevereAlertMonoMs: number | null = null;
 
@@ -521,40 +403,9 @@ export const createDesktopDiagnostics = (
 			: {};
 	};
 
-	const captureDesktopReportText = (
-		fault: DiagnosticFault,
-		causal?: Partial<CausalContext>,
-	): string => {
-		const { redacted } = hub.captureSync({ fault, causal });
+	const captureDesktopReportText = (fault: DiagnosticFault): string => {
+		const { redacted } = hub.captureSync({ fault });
 		return encodeClipboardMarkdownKv16KB(redacted);
-	};
-
-	const copyDiagnosticsNow = (
-		clipboard: DiagClipboardLike,
-	): { ok: boolean; bytes: number; report: string } => {
-		const recentAlert = hub.latestSilentAlert(severeAlertWindowMs);
-		const target =
-			recentAlert !== undefined
-				? faultFromAlert(recentAlert)
-				: {
-						fault: {
-							kind: "domain" as const,
-							domain: "desktop",
-							visibility: "manual-capture" as const,
-							faultClass: "system" as const,
-							code: "manual_snapshot",
-							surfaceMessage: "Desktop manual diagnostic snapshot",
-							primarySlice: "desktop",
-						},
-					};
-		const report = captureDesktopReportText(target.fault, target.causal);
-		const bytes = Buffer.byteLength(report, "utf8");
-		try {
-			clipboard.writeText(report);
-			return { ok: true, bytes, report };
-		} catch {
-			return { ok: false, bytes, report };
-		}
 	};
 
 	const registerDesktopDiagIpc = (
@@ -661,7 +512,7 @@ export const createDesktopDiagnostics = (
 					type: "error",
 					message: title,
 					detail,
-					buttons: [t("复制诊断信息", "Copy diagnostics"), t("关闭", "Close")],
+					buttons: [t("复制诊断", "Copy diagnostics"), t("关闭", "Close")],
 					defaultId: 0,
 					cancelId: 1,
 				});
@@ -689,18 +540,15 @@ export const createDesktopDiagnostics = (
 		const suffix =
 			copied && crashFilePath !== undefined
 				? t(
-						"\n\n脱敏诊断报告已写入剪贴板与 logs/last-boot-crash.txt。",
-						"\n\nThe redacted diagnostic report was copied to the clipboard and saved to logs/last-boot-crash.txt.",
+						"\n\n脱敏诊断已复制，并存至 logs/last-boot-crash.txt。",
+						"\n\nRedacted diagnostics copied and saved to logs/last-boot-crash.txt.",
 					)
 				: copied
-					? t(
-							"\n\n脱敏诊断报告已写入剪贴板。",
-							"\n\nThe redacted diagnostic report was copied to the clipboard.",
-						)
+					? t("\n\n脱敏诊断已复制。", "\n\nRedacted diagnostics copied.")
 					: crashFilePath !== undefined
 						? t(
-								"\n\n脱敏诊断报告已写入 logs/last-boot-crash.txt。",
-								"\n\nThe redacted diagnostic report was saved to logs/last-boot-crash.txt.",
+								"\n\n脱敏诊断已存至 logs/last-boot-crash.txt。",
+								"\n\nRedacted diagnostics saved to logs/last-boot-crash.txt.",
 							)
 						: "";
 		try {
@@ -775,13 +623,6 @@ export const createDesktopDiagnostics = (
 		setPathEntries(count: number) {
 			pathEntriesCount = Math.max(0, Math.floor(count));
 		},
-		setStartupPerf(perf: StartupPerf) {
-			startupPerf = perf;
-		},
-		setIsPackaged(packaged: boolean) {
-			isPackaged = packaged;
-		},
-		recordEvent: (input: DiagnosticEventInput) => hub.recordEvent(input),
 		recordAlert(
 			event: string,
 			code: BootFailureCode,
@@ -796,7 +637,6 @@ export const createDesktopDiagnostics = (
 		},
 		getDesktopSnapshot,
 		captureDesktopReportText,
-		copyDiagnosticsNow,
 		registerDesktopDiagIpc,
 		reportBootFailure,
 		recordUncaughtException,

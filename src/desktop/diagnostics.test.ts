@@ -457,7 +457,7 @@ test("reportBootFailure writes redacted last-boot-crash.txt and handles ready vs
 		assert.equal(readyCopy.copied, true);
 		assert.equal(clipboardWrites.length, 1);
 		assert.equal(messageBoxes.length, 1);
-		assert.deepEqual(messageBoxes[0]?.buttons, ["复制诊断信息", "关闭"]);
+		assert.deepEqual(messageBoxes[0]?.buttons, ["复制诊断", "关闭"]);
 		assert.equal(messageBoxes[0]?.defaultId, 0);
 		assert.equal(messageBoxes[0]?.cancelId, 1);
 		assert.equal(errorBoxes.length, 0);
@@ -499,7 +499,7 @@ test("reportBootFailure writes redacted last-boot-crash.txt and handles ready vs
 		assert.equal(errorBoxes[0]?.title, "Pupa 无法启动");
 		assert.match(
 			errorBoxes[0]?.content ?? "",
-			/脱敏诊断报告已写入剪贴板与 logs\/last-boot-crash\.txt。/,
+			/脱敏诊断已复制，并存至 logs\/last-boot-crash\.txt。/,
 		);
 	});
 });
@@ -537,7 +537,7 @@ test("reportBootFailure pre-ready showErrorBox text reflects clipboard and crash
 		assert.ok(both.crashFilePath !== undefined);
 		assert.equal(
 			errorBoxes.at(-1)?.content,
-			"详情 A\n\n脱敏诊断报告已写入剪贴板与 logs/last-boot-crash.txt。",
+			"详情 A\n\n脱敏诊断已复制，并存至 logs/last-boot-crash.txt。",
 		);
 
 		const clipboardOnly = await diag.reportBootFailure({
@@ -550,10 +550,7 @@ test("reportBootFailure pre-ready showErrorBox text reflects clipboard and crash
 		});
 		assert.equal(clipboardOnly.copied, true);
 		assert.equal(clipboardOnly.crashFilePath, undefined);
-		assert.equal(
-			errorBoxes.at(-1)?.content,
-			"详情 B\n\n脱敏诊断报告已写入剪贴板。",
-		);
+		assert.equal(errorBoxes.at(-1)?.content, "详情 B\n\n脱敏诊断已复制。");
 
 		const fileOnly = await diag.reportBootFailure({
 			title: "启动失败",
@@ -567,7 +564,7 @@ test("reportBootFailure pre-ready showErrorBox text reflects clipboard and crash
 		assert.ok(fileOnly.crashFilePath !== undefined);
 		assert.equal(
 			errorBoxes.at(-1)?.content,
-			"详情 C\n\n脱敏诊断报告已写入 logs/last-boot-crash.txt。",
+			"详情 C\n\n脱敏诊断已存至 logs/last-boot-crash.txt。",
 		);
 
 		const neither = await diag.reportBootFailure({

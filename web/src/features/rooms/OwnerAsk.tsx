@@ -120,11 +120,10 @@ export function OwnerAsk({
 						</code>
 						{command.cwd !== undefined && (
 							<p className="ask-where">
-								{t("在", "Runs in the")}{" "}
+								{t("目录", "In")}{" "}
 								<code className="ask-folder">
 									{visibleCommand(command.cwd)}
-								</code>{" "}
-								{t("目录运行", "folder")}
+								</code>
 							</p>
 						)}
 					</div>
@@ -170,12 +169,12 @@ export function OwnerAsk({
 						<dd data-copy="permission">
 							{mine
 								? t(
-										"能用你这台电脑上的文件和登录，只限这一次。",
-										"It can use the files and logins on your computer, this one time.",
+										"可使用你电脑的文件和登录，仅此一次。",
+										"Can use your computer’s files and logins, this once.",
 									)
 								: t(
-										"能用主人这台电脑上的文件和登录，只限这一次。",
-										"It can use the files and logins on the owner’s computer, this one time.",
+										"可使用机主电脑的文件和登录，仅此一次。",
+										"Can use the owner’s files and logins, this once.",
 									)}
 						</dd>
 						{computer !== undefined && (

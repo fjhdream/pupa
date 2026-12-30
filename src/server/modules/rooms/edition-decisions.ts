@@ -12,8 +12,8 @@ import {
 	effectiveReviewStatus,
 	latestArtifactSeq,
 	latestArtifacts,
+	latestByLineage,
 	latestEdition,
-	type RoomArtifactRecord,
 	type RoomState,
 } from "../../../../packages/contract/src/room.ts";
 import type {
@@ -30,7 +30,7 @@ import {
 	defaultAcceptancePolicy,
 	type RoomArtifact,
 } from "../../../../packages/contract/src/workspaces.ts";
-import type { Decision, Rejected } from "./decisions.ts";
+import type { Decision, Rejected } from "./rejections.ts";
 
 export interface DeliverableRegistered {
 	readonly ok: true;
@@ -101,9 +101,8 @@ export function acceptArtifact(
 		(expectedAcceptedArtifactId !== undefined &&
 			expectedAcceptedArtifactId !== current) ||
 		(expectedLatestArtifactId !== undefined &&
-			latestArtifacts(state).find(
-				(item) => item.lineageKey === artifact.lineageKey,
-			)?.id !== expectedLatestArtifactId)
+			latestByLineage(state).get(artifact.lineageKey)?.id !==
+				expectedLatestArtifactId)
 	) {
 		return { ok: false, rejection: { kind: "stale_acceptance" } };
 	}
@@ -132,19 +131,7 @@ export function registerDeliverable(
 	input: CreateDeliverableRequest,
 ): DeliverableRegistered {
 	const lineageKey = input.lineageKey ?? input.name;
-	let previous: RoomArtifactRecord | undefined;
-	for (const candidate of state.artifacts.values()) {
-		if (candidate.lineageKey !== lineageKey) {
-			continue;
-		}
-		if (
-			previous === undefined ||
-			candidate.version > previous.version ||
-			(candidate.version === previous.version && candidate.seq > previous.seq)
-		) {
-			previous = candidate;
-		}
-	}
+	const previous = latestByLineage(state).get(lineageKey);
 	const trimmedSummary = input.summary?.trim();
 	const artifact: RoomArtifact = {
 		id: newId.artifact(),

@@ -15,6 +15,7 @@ import { RequestId, type TraceId } from "@pupa/contract/ids.ts";
 import { contractVersion } from "@pupa/contract/version.ts";
 import { useSyncExternalStore } from "react";
 import { t } from "../i18n.ts";
+import { announcer } from "../store.ts";
 import {
 	captureCopyParent,
 	createWebClipboardSink,
@@ -25,15 +26,34 @@ import {
 
 export const SILENT_ALERT_WINDOW_MS = 300_000;
 
-export type LastHttpCorrelation = Readonly<{
+interface CorrelationIds {
 	traceId?: TraceId;
 	requestId?: RequestId;
 	otelTraceId?: string;
 	edgeRequestId?: string;
-	method: string;
-	route: string;
-	status: number;
-}>;
+}
+
+export interface LastHttpCorrelation extends Readonly<CorrelationIds> {
+	readonly method: string;
+	readonly route: string;
+	readonly status: number;
+}
+
+/** The ids to look a failure up by, if it has any. A request id makes the edge ids redundant. */
+export function lookupIds({
+	traceId,
+	requestId,
+	otelTraceId,
+	edgeRequestId,
+}: CorrelationIds): Partial<CausalContext> | undefined {
+	const ids = {
+		...(traceId ? { traceId } : {}),
+		...(requestId ? { requestId } : {}),
+		...(otelTraceId && !requestId ? { otelTraceId } : {}),
+		...(edgeRequestId && !requestId ? { edgeRequestId } : {}),
+	};
+	return Object.keys(ids).length > 0 ? ids : undefined;
+}
 
 let accountEpoch = 0;
 let acknowledgedMonoMs = -1;
@@ -42,7 +62,7 @@ let lastHttp: LastHttpCorrelation | undefined;
 let silentExpiryTimer: ReturnType<typeof setTimeout> | undefined;
 
 const silentListeners = new Set<() => void>();
-const manualListeners = new Set<() => void>();
+const manual = announcer();
 
 const nowMono = () =>
 	typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -63,16 +83,8 @@ export function recordHttpCorrelation(
 	epoch?: number,
 ): void {
 	if (epoch !== undefined && epoch !== accountEpoch) return;
-	const includeEdgeIds = entry.requestId === undefined;
 	lastHttp = {
-		...(entry.traceId ? { traceId: entry.traceId } : {}),
-		...(entry.requestId ? { requestId: entry.requestId } : {}),
-		...(includeEdgeIds && entry.otelTraceId
-			? { otelTraceId: entry.otelTraceId }
-			: {}),
-		...(includeEdgeIds && entry.edgeRequestId
-			? { edgeRequestId: entry.edgeRequestId }
-			: {}),
+		...lookupIds(entry),
 		method: entry.method,
 		route: scrubRoutePath(entry.route),
 		status: entry.status,
@@ -222,13 +234,13 @@ export const webDiagnostics: DiagnosticHub = {
 
 export const openManualCopy = (text: string): void => {
 	manualCopyText = text;
-	notify(manualListeners);
+	manual.announce();
 };
 
 export const closeManualCopy = (): void => {
 	if (manualCopyText === null) return;
 	manualCopyText = null;
-	notify(manualListeners);
+	manual.announce();
 };
 
 export const getManualCopyText = (): string | null => manualCopyText;
@@ -244,20 +256,15 @@ export const resetAccountDiagnostics = (): void => {
 
 export const useManualCopyText = (): string | null =>
 	useSyncExternalStore(
-		(fn) => {
-			manualListeners.add(fn);
-			return () => {
-				manualListeners.delete(fn);
-			};
-		},
+		manual.listen,
 		() => manualCopyText,
 		() => null,
 	);
 
 export const shouldShowCopyDiagnostics = (
 	fault: DiagnosticFault,
-	variant: "inline" | "banner" | "menu" = "inline",
-): boolean => variant === "menu" || fault.faultClass !== "expected-validation";
+	_variant: "inline" | "banner" | "menu" = "inline",
+): boolean => fault.faultClass !== "expected-validation";
 
 export const deriveRenderCrashFault = (
 	error: unknown,
@@ -268,7 +275,7 @@ export const deriveRenderCrashFault = (
 	faultClass: "system",
 	code: "react_error_boundary",
 	...(componentStack ? { componentStack } : {}),
-	uiMessageShown: t("页面出现异常", "Something went wrong"),
+	uiMessageShown: t("页面出错", "Something went wrong"),
 	surfaceMessage:
 		error instanceof Error ? `${error.name}: ${error.message}` : String(error),
 	primarySlice: "ui_render",
@@ -296,23 +303,7 @@ export const buildManualDiagnosticFault = (): {
 } => {
 	const a = webDiagnostics.latestSilentAlert(SILENT_ALERT_WINDOW_MS);
 	if (!a) {
-		const fallbackCausal: Partial<CausalContext> | undefined =
-			lastHttp &&
-			(lastHttp.traceId ||
-				lastHttp.requestId ||
-				lastHttp.otelTraceId ||
-				lastHttp.edgeRequestId)
-				? {
-						...(lastHttp.traceId ? { traceId: lastHttp.traceId } : {}),
-						...(lastHttp.requestId ? { requestId: lastHttp.requestId } : {}),
-						...(lastHttp.otelTraceId
-							? { otelTraceId: lastHttp.otelTraceId }
-							: {}),
-						...(lastHttp.edgeRequestId
-							? { edgeRequestId: lastHttp.edgeRequestId }
-							: {}),
-					}
-				: undefined;
+		const causal = lookupIds(lastHttp ?? {});
 		return {
 			fault: {
 				kind: "domain",
@@ -323,7 +314,7 @@ export const buildManualDiagnosticFault = (): {
 				surfaceMessage: "Manual diagnostic snapshot",
 				primarySlice: "ui_runtime",
 			},
-			...(fallbackCausal ? { causal: fallbackCausal } : {}),
+			...(causal ? { causal } : {}),
 		};
 	}
 	const base = {
@@ -335,25 +326,19 @@ export const buildManualDiagnosticFault = (): {
 		typeof a.fields.requestId === "string"
 			? RequestId.safeParse(a.fields.requestId)
 			: undefined;
-	const reqId = parsedReq?.success ? parsedReq.data : undefined;
-	const includeEdgeIds = reqId === undefined;
-	const otelTraceId =
-		includeEdgeIds && typeof a.fields.otelTraceId === "string"
-			? parseOtelTraceId(a.fields.otelTraceId)
-			: undefined;
-	const edgeRequestId =
-		includeEdgeIds && typeof a.fields.edgeRequestId === "string"
-			? parseEdgeRequestId(a.fields.edgeRequestId)
-			: undefined;
-	const causal =
-		a.traceId || reqId || otelTraceId || edgeRequestId
-			? {
-					...(a.traceId ? { traceId: a.traceId } : {}),
-					...(reqId ? { requestId: reqId } : {}),
-					...(otelTraceId ? { otelTraceId } : {}),
-					...(edgeRequestId ? { edgeRequestId } : {}),
-				}
-			: undefined;
+	const { otelTraceId, edgeRequestId } = a.fields;
+	const causal = lookupIds({
+		traceId: a.traceId,
+		requestId: parsedReq?.success ? parsedReq.data : undefined,
+		otelTraceId:
+			typeof otelTraceId === "string"
+				? parseOtelTraceId(otelTraceId)
+				: undefined,
+		edgeRequestId:
+			typeof edgeRequestId === "string"
+				? parseEdgeRequestId(edgeRequestId)
+				: undefined,
+	});
 	if (a.domain === "sse") {
 		const { lastSeq, seq } = a.fields;
 		return {

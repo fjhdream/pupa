@@ -34,7 +34,6 @@ import { MachineList, paths } from "../packages/contract/src/web-api.ts";
 import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 import {
 	changeServerMenuId,
-	copyDiagnosticsMenuId,
 	updateMenuId,
 } from "../src/desktop/menu-template.ts";
 import {
@@ -418,7 +417,7 @@ test("at a narrow width the nav toggle and the drawer clear the window controls"
 		await window.goto(`${origin}${path}`);
 		await expect(toggle).toBeVisible();
 		// The loading page has a button of its own, which the room replaces.
-		await expect(window.getByText("正在载入交付…")).toBeHidden();
+		await expect(window.getByRole("heading", { name: "载入中…" })).toBeHidden();
 		const bar = await readTitleBar(window);
 		expect((await toggle.boundingBox())?.x).toBeGreaterThanOrEqual(bar.x);
 		expect(bar.covered).toEqual([]);
@@ -684,7 +683,9 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 		await expect(dialog.locator("#error")).not.toBeEmpty();
 		expect(new URL(page.url()).origin).toBe(home);
 		await dialog.getByRole("combobox", { name: "语言" }).selectOption("en");
-		await expect(dialog.getByRole("alert")).toContainText("Start the address");
+		await expect(dialog.getByRole("alert")).toContainText(
+			"Address must start with",
+		);
 		await expect(signInForm(page)).toHaveCount(0);
 		await expect(page.getByRole("region", { name: "Sign in" })).toBeVisible();
 		const englishAddress = dialog.getByLabel("Server address");
@@ -701,7 +702,7 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 		await expect(dialog.locator("#warn")).toBeHidden();
 
 		await address.fill(server.url);
-		await expect(dialog.locator("#leave")).toContainText("未发送的消息");
+		await expect(dialog.locator("#leave")).toContainText("请先保存草稿");
 		await dialog.getByRole("button", { name: "连接" }).click();
 		const serviceOrigin = new URL(server.url).origin;
 		const second = await pageAt(started.app, serviceOrigin);
@@ -833,18 +834,16 @@ test("the bundled UI retries a disconnected server, reloads deep links, keeps pe
 		outdated = true;
 		await service.reload();
 		await expect(
-			service.getByRole("heading", { name: "需要更新 Pupa 桌面版" }),
+			service.getByRole("heading", { name: "请更新 Pupa" }),
 		).toBeVisible();
 		await expect(service.getByText(/检查更新/)).toBeVisible();
 		await choose(started, "language-en");
 		await expect(
-			service.getByRole("heading", { name: "Update Pupa for Mac" }),
+			service.getByRole("heading", { name: "Update Pupa" }),
 		).toBeVisible();
 		await expect(service.getByText(/Check for updates/)).toBeVisible();
 		await choose(started, "language-zh-CN");
-		await expect(service.getByRole("button", { name: "刷新页面" })).toHaveCount(
-			0,
-		);
+		await expect(service.getByRole("button", { name: "刷新" })).toHaveCount(0);
 		expect(outsideApi).toEqual([]);
 	} finally {
 		if (started !== undefined) await close(started);
@@ -1181,7 +1180,7 @@ test("a saved service address opens that service, attaches this computer, and ru
 		await add.getByRole("radio", { name: "Codex", exact: true }).check();
 		await add.getByRole("radio", { name: computerName }).check();
 		const consent = add.getByRole("checkbox", {
-			name: /我同意交付里的所有人让它在/,
+			name: /同意现有及后续成员在/,
 		});
 		await expect(consent).not.toBeChecked();
 		await consent.check();
@@ -1368,7 +1367,7 @@ test("an update downloaded through the system proxy is staged, and Pupa -> 重�
 			Menu.getApplicationMenu()?.getMenuItemById(id)?.click();
 			return prompt.promise;
 		}, updateMenuId);
-		expect(warning.detail).toContain("unsent messages");
+		expect(warning.detail).toContain("Save your drafts");
 		expect(warning.defaultId).toBe(warning.cancelId);
 		await app.evaluate(({ dialog }) => {
 			dialog.showMessageBox = async () => ({
@@ -1405,7 +1404,7 @@ test("an update downloaded through the system proxy is staged, and Pupa -> 重�
 	}
 });
 
-test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rejects oversized payloads, and copies redacted diagnostics from Account and Pupa menus", async () => {
+test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rejects oversized payloads, and hides routine diagnostics actions", async () => {
 	await window.goto(origin);
 	await expect(readyButton(window)).toBeVisible();
 
@@ -1522,38 +1521,11 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	await machinesDialog.getByRole("button", { name: "完成" }).click();
 	await expect(machinesDialog).toBeHidden();
 
-	await clearClipboard();
 	await openAccountMenu(window);
-	const copyBtn = accountMenu(window).locator('button[data-diag-copy="menu"]');
-	await expect(copyBtn).toBeVisible();
-	await copyBtn.click();
-	await expect(copyBtn).toHaveText("已复制");
+	await expect(
+		accountMenu(window).locator('button[data-diag-copy="menu"]'),
+	).toHaveCount(0);
 	await window.keyboard.press("Escape");
-
-	const accountReport = await readClipboard();
-	expect(accountReport).toContain("=== PUPA DIAGNOSTIC REPORT v1 ===");
-	expect(Buffer.byteLength(accountReport, "utf8")).toBeLessThanOrEqual(16_384);
-	expect(findLeakedSecrets(accountReport)).toEqual([]);
-	expect(accountReport).toContain("[slice:desktop]");
-	expect(accountReport).toContain("shellEnvMode:");
-	expect(accountReport).toContain("pathEntries:");
-
-	await clearClipboard();
-	expect(await menuItem(desktop, copyDiagnosticsMenuId)).toEqual({
-		checked: false,
-		enabled: true,
-	});
-	await choose(desktop, copyDiagnosticsMenuId);
-	await expect
-		.poll(readClipboard)
-		.toContain("=== PUPA DIAGNOSTIC REPORT v1 ===");
-	const menuReport = await readClipboard();
-	expect(Buffer.byteLength(menuReport, "utf8")).toBeLessThanOrEqual(16_384);
-	expect(findLeakedSecrets(menuReport)).toEqual([]);
-	expect(menuReport).toContain("surface: desktop");
-	expect(menuReport).toContain("[slice:desktop PRIMARY]");
-	expect(menuReport).toContain("shellEnvMode:");
-	expect(menuReport).toContain("pathEntries:");
 
 	const snapshotPair = z
 		.object({

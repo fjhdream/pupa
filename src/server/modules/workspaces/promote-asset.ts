@@ -24,7 +24,7 @@ import {
 	sha256OfStream,
 } from "../images/index.ts";
 import type { Seat } from "../rooms/index.ts";
-import { artifactRowToRoomArtifact } from "./server-workspace.ts";
+import { artifactRowToRoomArtifact } from "./room-artifacts.ts";
 import type { WorkspacesStore } from "./store.ts";
 
 export const promoteImageToArtifact = async ({

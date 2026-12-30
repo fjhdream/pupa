@@ -52,7 +52,6 @@ test("the account footer is one row, and its menu opens upward", async ({
 	await expect(menu.getByText(e2e.ana.email)).toBeVisible();
 	await expect(menu.getByRole("button")).toHaveText([
 		"我的机器",
-		"复制诊断信息",
 		"修改密码",
 		"退出登录",
 	]);
@@ -188,7 +187,7 @@ test("a user changes their password, other sessions are signed out, and the old 
 	await expect(benAccount.getByText(ben.email)).toBeVisible();
 	await benAccount.getByRole("button", { name: "修改密码" }).click();
 	const change = ben.page.getByRole("dialog", { name: "修改密码" });
-	await expect(change).toContainText("修改后，其他设备和浏览器将退出登录");
+	await expect(change).toContainText("其他设备将退出登录");
 	await change.getByLabel("当前密码").fill(e2e.password);
 	await change.getByLabel("新密码").fill("a password Ben chose");
 	const gate = Promise.withResolvers<void>();
@@ -207,7 +206,7 @@ test("a user changes their password, other sessions are signed out, and the old 
 		gate.resolve();
 	}
 	await expect(change.getByRole("status")).toContainText(
-		"密码已修改，其他设备和浏览器均已退出登录",
+		"密码已修改，其他设备已退出",
 	);
 	await expect(change.getByRole("button", { name: "完成" })).toBeFocused();
 	await shot(ben.page, "users-02-password-changed");

@@ -47,6 +47,7 @@ import {
 	waitUntil,
 } from "./machine-test-helpers.ts";
 import { runMachine } from "./run-machine.ts";
+import { createFetchMachineTransport } from "./transport.ts";
 import {
 	executeSyncTask,
 	pushRemoteDesk,
@@ -483,7 +484,7 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 				workspaceId,
 				executionWs,
 				traceId: sentConflictTrace,
-				fetch: async (input, init) => {
+				transport: createFetchMachineTransport(async (input, init) => {
 					const headers = new Headers(init?.headers);
 					seenSyncHeaders.push(headers.get(traceIdHeader));
 					const url = new URL(String(input));
@@ -526,7 +527,7 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 						);
 					}
 					return new Response(null, { status: 404 });
-				},
+				}),
 			}),
 		(error: unknown) => {
 			assert.ok(error instanceof WorkspaceSyncHttpError);
@@ -563,7 +564,7 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 			mounts: [],
 			traceId,
 			diagnostics,
-			fetch: mockFetch,
+			transport: createFetchMachineTransport(mockFetch),
 		});
 
 	const sync409 = newId.workspaceSync();

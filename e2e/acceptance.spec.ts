@@ -26,7 +26,7 @@ test("the operator assigns work to an agent and watches it finish", async ({
 }) => {
 	await page.goto("/");
 	await expect(
-		page.getByRole("heading", { name: /^(还没有交付|选择一个交付)$/ }),
+		page.getByRole("heading", { name: /^(暂无交付|选择交付)$/ }),
 	).toBeVisible();
 	await capture(page, "01-home");
 

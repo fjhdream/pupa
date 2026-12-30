@@ -83,7 +83,7 @@ function OnceControl({
 			onChange={onChange}
 			onReset={reset}
 			heading={t(
-				`这一次 · ${member.displayName} @${member.handle}`,
+				`本次 · ${member.displayName} @${member.handle}`,
 				`This run · ${member.displayName} @${member.handle}`,
 			)}
 		/>
@@ -141,7 +141,7 @@ export function MentionSettings({
 		<details className="mention-settings">
 			<summary>
 				{t(
-					`本次设置 · ${adjustable.length} 位 Agent`,
+					`本次 · ${adjustable.length} 位 Agent`,
 					`This run · ${adjustable.length} agents`,
 				)}
 				{changedThinking.length > 0 &&
@@ -223,7 +223,7 @@ export function MentionMenu({
 				{closed.length > 0 && (
 					<ul
 						className="mention-blocked"
-						aria-label={t("还不能提及", "Unavailable members")}
+						aria-label={t("暂不可提及", "Unavailable")}
 					>
 						{closed.map((member) => (
 							<li key={member.id} className="mention-blocked-item">

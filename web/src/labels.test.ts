@@ -34,7 +34,7 @@ test("switching languages preserves machine names and fallback hints while trans
 	assert.equal(blockedText(block), "旧版提示");
 	assert.equal(
 		blockedText({ ...block, problem: "logged-out" }),
-		"Grok CLI isn’t ready on “服务器”. You’re signed out of Grok CLI. Run grok login on this machine, then reconnect.",
+		"Grok CLI isn’t ready on “服务器”. Signed out of Grok CLI. Run grok login there, then reconnect.",
 	);
 	assert.match(
 		programProblemText("cursor", {
@@ -42,20 +42,20 @@ test("switching languages preserves machine names and fallback hints while trans
 			installed: true,
 			hint: "检查 Grok CLI 超时了。grok models 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
 		}),
-		/Run grok models directly/,
+		/Run grok models there/,
 	);
-	assert.equal(retryWarning(), "Retrying may repeat past changes.");
+	assert.equal(retryWarning(), "May repeat past changes.");
 	applyLanguage("zh-CN", []);
 	assert.equal(orgRoleLabels.owner, "所有者");
-	assert.equal(agentBlockLabels["not-ready"], "还不能用");
-	assert.equal(retryWarning(), "重新发起可能重复上次的修改。");
+	assert.equal(agentBlockLabels["not-ready"], "未就绪");
+	assert.equal(retryWarning(), "可能重复之前的修改。");
 });
 
 test("the page words a blocked agent from the facts the server sends", () => {
 	const laptop = { machineName: "笔记本", runner: "codex" } as const;
 	assert.equal(
 		blockedText({ state: "offline", ...laptop, hint: "old wording" }),
-		"「笔记本」还没连上。请先在那台电脑上启动机器程序，连上后再试。",
+		"「笔记本」未连接，请先启动那台电脑的 Pupa。",
 	);
 	assert.equal(
 		blockedText({
@@ -64,7 +64,7 @@ test("the page words a blocked agent from the facts the server sends", () => {
 			problem: "logged-out",
 			hint: "old wording",
 		}),
-		"「笔记本」上的 Codex 还不能用。Codex 还没登录。请在这台电脑上运行 codex login，然后再重新连接。",
+		"「笔记本」上的 Codex 未就绪。Codex 未登录。请在那台电脑运行 codex login 后重连。",
 	);
 });
 
@@ -112,11 +112,11 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 		modelLabel("antigravity", "gemini-pro-orchestrator-neon"),
 		"Orchestrator (Neon)",
 	);
-	assert.match(problemText("antigravity", "logged-out"), /还没登录/);
+	assert.match(problemText("antigravity", "logged-out"), /未登录/);
 	assert.match(problemText("antigravity", "logged-out"), /Pupa 不收集/);
 	assert.equal(
 		problemText("cursor", "logged-out"),
-		"Grok CLI 还没登录。请在这台电脑上运行 grok login，然后再重新连接。",
+		"Grok CLI 未登录。请在那台电脑运行 grok login 后重连。",
 	);
 	assert.equal(
 		programProblemText("cursor", {
@@ -124,7 +124,7 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 			installed: true,
 			hint: "Cursor 还没登录。请在这台电脑上运行 cursor-agent login，然后再重新连接。",
 		}),
-		"Grok CLI 还没登录。请在这台电脑上运行 grok login，然后再重新连接。",
+		"Grok CLI 未登录。请在那台电脑运行 grok login 后重连。",
 	);
 	assert.equal(
 		blockedText({
@@ -134,11 +134,11 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 			problem: "logged-out",
 			hint: "old wording",
 		}),
-		"「笔记本」上的 Grok CLI 还不能用。Grok CLI 还没登录。请在这台电脑上运行 grok login，然后再重新连接。",
+		"「笔记本」上的 Grok CLI 未就绪。Grok CLI 未登录。请在那台电脑运行 grok login 后重连。",
 	);
 	assert.equal(
 		problemText("cursor", "timeout"),
-		"检查 Grok CLI 超时了。请确认命令 grok 能直接运行。",
+		"Grok CLI 检查超时，请确认 grok 能运行。",
 	);
 	assert.equal(
 		programProblemText("cursor", {
@@ -146,7 +146,7 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 			installed: true,
 			hint: "检查 Grok CLI 超时了。请确认命令 grok 能直接运行，然后重新连接。",
 		}),
-		"检查 Grok CLI 超时了。grok models 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+		"Grok CLI 检查超时，请在那台电脑运行 grok models，确认它会退出。",
 	);
 	assert.equal(
 		programProblemText("cursor", {
@@ -166,7 +166,7 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 	);
 	assert.equal(
 		problemText("cursor", "machine-outdated"),
-		"这台机器上的 Pupa 机器程序版本过旧，还不支持 Grok CLI。请先更新那台电脑上的 Pupa，然后再重新连接。",
+		"该机器的 Pupa 不支持 Grok CLI，请更新后重连。",
 	);
 	assert.equal(
 		programFactMarks({
@@ -186,7 +186,7 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 			problem: "machine-outdated",
 			hint: "old wording",
 		}),
-		"「笔记本」上的 Grok CLI 还不能用。这台机器上的 Pupa 机器程序版本过旧，还不支持 Grok CLI。请先更新那台电脑上的 Pupa，然后再重新连接。",
+		"「笔记本」上的 Grok CLI 未就绪。该机器的 Pupa 不支持 Grok CLI，请更新后重连。",
 	);
 });
 
@@ -200,7 +200,7 @@ test("a run that failed on a machine is worded from its facts when it has them",
 	assert.equal(failureSentence(failure), "stored wording");
 	assert.equal(
 		failureSentence({ ...failure, state: "checking" }),
-		"正在检查「笔记本」上的 Claude Code，请稍等几秒再试。",
+		"正在检查「笔记本」上的 Claude Code，请稍候。",
 	);
 });
 
@@ -211,7 +211,7 @@ test("labels workspace backings clearly", () => {
 			kind: "host-mount",
 			mountName: MountName.parse("docs"),
 		}),
-		"本机挂载:docs",
+		"挂载 · docs",
 	);
 });
 
@@ -254,15 +254,15 @@ test("a cloud sandbox that does not wake, drops or is retired says what to do ne
 	applyLanguage("zh-CN", []);
 	assert.equal(
 		failureSentence(offline, cloud),
-		"云端沙箱没能启动，这次没有运行。再 @ 一次可重试。",
+		"云端沙箱未启动，请重新 @ 它。",
 	);
 	assert.equal(
 		failureSentence(dropped, cloud),
-		"云端沙箱在运行中断开，再 @ 一次可重试。",
+		"云端沙箱中途断开，请重新 @ 它。",
 	);
 	assert.equal(
 		failureSentence(retired, cloud),
-		"这个云端沙箱已停用，请重新添加 Agent。",
+		"云端沙箱已停用，请重新添加 Agent。",
 	);
 	const laptop = {
 		kind: "machine",
@@ -274,19 +274,19 @@ test("a cloud sandbox that does not wake, drops or is retired says what to do ne
 			{ reason: "machine-offline", machineName: "笔记本" },
 			laptop,
 		),
-		"「笔记本」离线，请机主启动 Pupa 机器程序后重试。",
+		"「笔记本」离线，请机主启动 Pupa。",
 	);
 	applyLanguage("en", []);
 	assert.equal(
 		failureSentence(offline, cloud),
-		"The cloud sandbox didn’t start, so the agent didn’t run. @mention the agent again to retry.",
+		"The cloud sandbox didn’t start. @mention it again.",
 	);
 	assert.equal(
 		failureSentence(dropped, cloud),
-		"The cloud sandbox disconnected during the run. @mention the agent again to retry.",
+		"The cloud sandbox disconnected. @mention it again.",
 	);
 	assert.equal(
 		failureSentence(retired, cloud),
-		"This cloud sandbox was retired. Add the agent again.",
+		"Cloud sandbox retired. Add the agent again.",
 	);
 });

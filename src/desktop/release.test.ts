@@ -8,7 +8,6 @@ import {
 	isNewerVersion,
 	normalizeReleaseVersion,
 	parseGitHubSha256Digest,
-	parseReleaseTag,
 	parseSemVer,
 	ReleaseManifest,
 	releaseArchiveName,
@@ -63,8 +62,6 @@ test("strips one leading v from git tags and validates release tags", () => {
 	assert.equal(normalizeReleaseVersion("v0.2.0"), "0.2.0");
 	assert.equal(normalizeReleaseVersion("0.2.0-beta.1"), "0.2.0-beta.1");
 	assert.equal(normalizeReleaseVersion("vv0.2.0"), undefined);
-	assert.equal(parseReleaseTag("v0.2.0")?.minor, 2);
-	assert.equal(parseReleaseTag("0.2.0"), undefined);
 });
 
 test("orders SemVer core versions and prereleases according to SemVer 2.0.0", () => {

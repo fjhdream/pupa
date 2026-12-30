@@ -11,7 +11,7 @@ import type { DurableRunCoordinator } from "../../runs/index.ts";
 import { continuingRun, decideCommand } from "../owner-commands.ts";
 import type { Rooms } from "../rooms.ts";
 import type { RoomsStore } from "../store.ts";
-import { seatedIn } from "./deliveries.ts";
+import { seatedIn } from "./gates.ts";
 
 export function commandRoutes(
 	app: Hono,
@@ -82,8 +82,7 @@ export function commandRoutes(
 						});
 					}
 					if (decision.started) {
-						await coordinator.drainOutboxOnce();
-						coordinator.kickOutbox();
+						await coordinator.waitForQueuedRuns();
 					}
 					return c.body(null, 204);
 				}

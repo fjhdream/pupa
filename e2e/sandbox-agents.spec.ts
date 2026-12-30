@@ -46,8 +46,8 @@ const headers = { [contractHeader]: contractVersion.web };
 const quiet = createLogger(() => {});
 const web = { root: fileURLToPath(new URL("../dist/web", import.meta.url)) };
 const sandboxReply = "云端沙箱里的 Claude 看过了，没有要改的。";
-const wakeFailed = "云端沙箱没能启动，这次没有运行。再 @ 一次可重试。";
-const sandboxUnavailable = "服务器暂时无法启动云端沙箱，请联系服务器管理员。";
+const wakeFailed = "云端沙箱未启动，请重新 @ 它。";
+const sandboxUnavailable = "云端沙箱不可用，请联系服务器管理员。";
 
 type Storage = Awaited<ReturnType<APIRequestContext["storageState"]>>;
 
@@ -300,7 +300,7 @@ test.describe("agents in a cloud sandbox", () => {
 		await expect(row).toContainText("云端沙箱");
 		await expect(row.getByText("准备中", { exact: true })).toHaveAttribute(
 			"title",
-			"云端沙箱正在准备，@ 它会排队等待。",
+			"云端沙箱准备中，@ 将排队。",
 			{ timeout: 20_000 },
 		);
 		const english = await pageAs(browser, ownerState, { locale: "en-US" });
@@ -313,7 +313,7 @@ test.describe("agents in a cloud sandbox", () => {
 		held.release();
 		await expect(row.getByText("休眠中", { exact: true })).toHaveAttribute(
 			"title",
-			"云端沙箱休眠中，@ 它会自动唤醒。",
+			"云端沙箱休眠中，@ 可唤醒。",
 			{ timeout: 20_000 },
 		);
 		await expect(englishRow.getByText("Asleep", { exact: true })).toBeVisible({
@@ -337,7 +337,7 @@ test.describe("agents in a cloud sandbox", () => {
 
 		await send(page, "@claude 看一下");
 
-		await expect(runCard(page)).toContainText("正在唤醒");
+		await expect(runCard(page)).toContainText("唤醒中");
 		const english = await pageAs(browser, ownerState, { locale: "en-US" });
 		await expect(
 			english.getByRole("region", { name: "Claude run · Waking" }),
@@ -418,7 +418,7 @@ test.describe("agents in a cloud sandbox", () => {
 		});
 		await expect(room.getByRole("button", { name: /^重新发起/ })).toBeVisible();
 		await expect(room.getByRole("button", { name: "重连机器" })).toHaveCount(0);
-		await expect(room).not.toContainText("只有这台电脑的主人能重试连接。");
+		await expect(room).not.toContainText("仅机主可重连。");
 		await page.context().close();
 	});
 

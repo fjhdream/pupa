@@ -18,7 +18,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { api, type ClientError, errorText } from "../../api.ts";
+import { errorText } from "../../api.ts";
 import { fullTimestamp, proofDate } from "../../format.ts";
 import { t } from "../../i18n.ts";
 import {
@@ -34,7 +34,6 @@ import {
 import { memberDisplayName } from "../../labels.ts";
 import { reviewLabels, reviewOf } from "../../review.ts";
 import {
-	type ConfirmFinalizeSnapshot,
 	FinalizeEditionDialog,
 	ProofSheet,
 	ReopenDeliveryDialog,
@@ -45,6 +44,8 @@ import {
 	draftSummary,
 	editionCaption,
 } from "./deliverables.ts";
+import { type EditionSubmission, failureOf } from "./edition-submission.ts";
+import { signOffSnapshot, useSignOff } from "./sign-off.ts";
 import "./artifact-proof.css";
 
 export interface ColophonDraft {
@@ -66,8 +67,7 @@ interface DeliveryColophonProps {
 	readonly draft: ColophonDraft;
 	readonly justFinalized: boolean;
 	readonly onFinalized: (id: EditionId) => void;
-	readonly saving: boolean;
-	readonly onSavingChange: (pending: boolean) => void;
+	readonly submission: EditionSubmission;
 	readonly onDraftChange: Dispatch<SetStateAction<ColophonDraft>>;
 	readonly onSelectEdition: (editionId?: EditionId) => void;
 	readonly onOpenArtifact: (artifact: RoomArtifactRecord) => void;
@@ -89,8 +89,7 @@ export function DeliveryColophon({
 	draft,
 	justFinalized,
 	onFinalized,
-	saving,
-	onSavingChange,
+	submission,
 	onDraftChange,
 	onSelectEdition,
 	onOpenArtifact,
@@ -139,54 +138,35 @@ export function DeliveryColophon({
 		const timeout = window.setTimeout(() => setPlayed(editionId), 300);
 		return () => window.clearTimeout(timeout);
 	}, [animate, editionId]);
-	const [busyAction, setBusyAction] = useState<
-		"finalize" | "review" | "reopen" | null
-	>(null);
-	const [error, setError] = useState<ClientError | "limit" | "changed" | null>(
-		null,
-	);
-	const [confirmFinalize, setConfirmFinalize] =
-		useState<ConfirmFinalizeSnapshot | null>(null);
-	const [reopenOpen, setReopenOpen] = useState(false);
-	useLayoutEffect(() => {
-		if (
-			confirmFinalize !== null &&
-			(confirmFinalize.expectedLatestArtifactSeq !== latestSeq ||
-				confirmFinalize.expectedEditionNumber !== nextEditionNumber - 1 ||
-				confirmFinalize.summary !== defaultEditionSummary(effectiveSummary) ||
-				!canAccept ||
-				selectedEdition !== undefined)
-		) {
-			setConfirmFinalize(null);
-			setError("changed");
-		}
-		if (
-			reopenOpen &&
-			busyAction === null &&
-			(!canAccept ||
-				review !== "final" ||
-				selectedEdition?.id !== currentLatestEdition?.id)
-		) {
-			setReopenOpen(false);
-			setError("changed");
-		}
-	}, [
-		confirmFinalize,
-		latestSeq,
-		nextEditionNumber,
-		effectiveSummary,
-		canAccept,
-		selectedEdition,
-		reopenOpen,
-		busyAction,
-		review,
-		currentLatestEdition?.id,
-	]);
+	const focusOutcomeNext = useRef(false);
+	const summary = defaultEditionSummary(effectiveSummary);
+	const { step, setStep, start, submit, leave } = useSignOff({
+		state,
+		summary,
+		allowed: canAccept && selectedEdition === undefined,
+		submission,
+		onFinalized: (id) => {
+			focusOutcomeNext.current =
+				document.activeElement === document.body ||
+				!!document.activeElement?.closest(".artifact-proof");
+			onFinalized(id);
+		},
+	});
+	const action = submission.pending?.kind;
+	const busy = action !== undefined;
+	const failure = failureOf(submission.state, "edition");
+	if (
+		step.kind === "reopen" &&
+		!busy &&
+		(!canAccept ||
+			review !== "final" ||
+			selectedEdition?.id !== currentLatestEdition?.id)
+	) {
+		setStep({ kind: "changed" });
+	}
 	const [reopenReason, setReopenReason] = useState("");
-	const [reopenError, setReopenError] = useState<ClientError | null>(null);
 	const editionLabel = t("交付印本", "Delivery edition");
 	const draftLabel = `${editionLabel} · ${delivery.title}`;
-	const focusOutcomeNext = useRef(false);
 
 	useLayoutEffect(() => {
 		if (waiting) {
@@ -237,7 +217,7 @@ export function DeliveryColophon({
 					<div className="proof-page">
 						<p role="status" className="proof-notice">
 							{t(
-								"已定稿，正在同步印本，可先关闭。",
+								"已定稿，同步中，可先关闭。",
 								"Signed off · Safe to close during sync",
 							)}
 						</p>
@@ -278,7 +258,7 @@ export function DeliveryColophon({
 			: undefined;
 
 	function selectView(next?: EditionId) {
-		setError(null);
+		setStep({ kind: "idle" });
 		onSelectEdition(next);
 	}
 
@@ -292,88 +272,40 @@ export function DeliveryColophon({
 		});
 	}
 
-	async function submitFinalize(snapshot: ConfirmFinalizeSnapshot) {
-		if (busyAction !== null) return;
-		setError(null);
-		setBusyAction("finalize");
-		onSavingChange(true);
-		const result = await api.finalizeEdition(delivery.id, {
-			summary: snapshot.summary,
-			artifactIds: snapshot.artifactIds,
-			expectedEditionNumber: snapshot.expectedEditionNumber,
-			expectedLatestArtifactSeq: snapshot.expectedLatestArtifactSeq,
-		});
-		onSavingChange(false);
-		setBusyAction(null);
-		if (!result.ok) {
-			setError(result.error);
-			return;
-		}
-		focusOutcomeNext.current =
-			document.activeElement === document.body ||
-			!!document.activeElement?.closest(".artifact-proof");
-		onFinalized(result.value.edition.id);
-	}
-
 	function startFinalize() {
-		setError(null);
 		if (selectedDraftArtifacts.length > 64) {
-			setError("limit");
+			submission.clear();
+			setStep({ kind: "limit" });
 			return;
 		}
-		const snapshot: ConfirmFinalizeSnapshot = {
-			expectedEditionNumber: currentLatestEdition?.number ?? 0,
-			expectedLatestArtifactSeq: latestArtifactSeq(state),
-			artifactIds: selectedDraftArtifacts.map((item) => item.id),
-			summary: defaultEditionSummary(effectiveSummary),
-			...(currentLatestEdition === undefined
-				? {}
-				: { previousEditionNumber: currentLatestEdition.number }),
-		};
-		if (
-			changed ||
-			snapshot.artifactIds.length === 0 ||
-			currentLatestEdition !== undefined
-		) {
-			setConfirmFinalize(snapshot);
-		} else {
-			void submitFinalize(snapshot);
-		}
+		const ids = selectedDraftArtifacts.map((item) => item.id);
+		start(signOffSnapshot(state, ids, summary), changed || ids.length === 0);
 	}
 
-	async function submitReviewRequest() {
-		if (busyAction !== null) return;
-		setError(null);
-		setBusyAction("review");
-		onSavingChange(true);
-		const trimmed = defaultEditionSummary(effectiveSummary);
-		const result = await api.requestReview(delivery.id, { summary: trimmed });
-		onSavingChange(false);
-		setBusyAction(null);
-		if (!result.ok) setError(result.error);
+	function submitReviewRequest() {
+		setStep({ kind: "idle" });
+		void submission.requestReview(summary);
 	}
 
-	async function submitReopen() {
-		if (busyAction !== null || selectedEdition === undefined) return;
-		setError(null);
-		setReopenError(null);
-		setBusyAction("reopen");
-		const trimmed = reopenReason.trim();
-		const result = await api.reopenDelivery(delivery.id, {
-			fromEditionId: selectedEdition.id,
-			...(trimmed === "" ? {} : { reason: trimmed }),
-		});
-		setBusyAction(null);
-		if (!result.ok) {
-			setReopenError(result.error);
-			return;
-		}
-		setReopenOpen(false);
+	async function submitReopen(from: EditionId) {
+		const result = await submission.reopen(from, reopenReason.trim());
+		if (!result?.ok) return;
+		leave("reopen");
 		setReopenReason("");
-		setReopenError(null);
 		onSelectEdition(undefined);
 	}
 
+	const notice =
+		step.kind === "changed"
+			? t("内容已变更，请重新核对。", "Edition changed. Review it again.")
+			: step.kind === "limit"
+				? t(
+						"每版最多 64 项，请减少勾选。",
+						"Up to 64 per edition. Deselect some.",
+					)
+				: failure !== null && step.kind !== "reopen"
+					? errorText(failure.error)
+					: null;
 	const latestLink = currentLatestEdition && (
 		<button
 			type="button"
@@ -388,9 +320,7 @@ export function DeliveryColophon({
 	);
 	const totalViews = editions.length + (showDraftOption ? 1 : 0);
 	const currentVersionShort = viewingDraft
-		? editions.length === 0
-			? t("草稿", "Draft")
-			: t("当前草稿", "Current draft")
+		? t("草稿", "Draft")
 		: t(`第 ${selectedEdition.number} 版`, `Edition ${selectedEdition.number}`);
 	const panelLabel = viewingDraft
 		? draftLabel
@@ -429,8 +359,8 @@ export function DeliveryColophon({
 							{showDraftOption && (
 								<option value="">
 									{t(
-										`当前草稿（第 ${nextEditionNumber} 版）`,
-										`Current draft (Edition ${nextEditionNumber})`,
+										`草稿（第 ${nextEditionNumber} 版）`,
+										`Draft (Edition ${nextEditionNumber})`,
 									)}
 								</option>
 							)}
@@ -515,12 +445,12 @@ export function DeliveryColophon({
 										className="input"
 										maxLength={400}
 										value={effectiveSummary}
-										disabled={busyAction !== null || saving}
-										placeholder={t("一句交付摘要（可选）", "Optional summary")}
+										disabled={busy}
+										placeholder={t("可选", "Optional")}
 										aria-label={summaryLabel}
 										onChange={(event) => {
-											const summary = event.target.value;
-											onDraftChange((prev) => ({ ...prev, summary }));
+											const typed = event.target.value;
+											onDraftChange((prev) => ({ ...prev, summary: typed }));
 										}}
 									/>
 								</label>
@@ -548,10 +478,7 @@ export function DeliveryColophon({
 						</div>
 						{viewingDraft && changed && (
 							<span role="status">
-								{t(
-									"清单已更新，请核对新版和排除项。",
-									"Review changes and exclusions.",
-								)}
+								{t("清单有变，请核对。", "Review changes and exclusions.")}
 							</span>
 						)}
 						{displayedArtifacts.length === 0 ? (
@@ -569,7 +496,7 @@ export function DeliveryColophon({
 										artifact={artifact}
 										memberById={memberById}
 										selectable={viewingDraft && canAccept}
-										disabled={busyAction !== null || saving}
+										disabled={busy}
 										included={!excluded.has(artifact.lineageKey)}
 										onToggle={toggleIncluded}
 										onOpen={onOpenArtifact}
@@ -652,16 +579,9 @@ export function DeliveryColophon({
 			</section>
 
 			<div className="proof-actions">
-				{error !== null && (
+				{notice !== null && (
 					<span className="form-error" role="alert">
-						{error === "changed"
-							? t("内容已变更，请重新核对印本。", "Review the updated edition.")
-							: error === "limit"
-								? t(
-										"单版最多纳入 64 项交付物，请取消部分勾选。",
-										"An edition can include up to 64 deliverables. Deselect some items.",
-									)
-								: errorText(error)}
+						{notice}
 					</span>
 				)}
 				{selectedEdition !== undefined ? (
@@ -672,7 +592,7 @@ export function DeliveryColophon({
 								className="link-button proof-current"
 								onClick={() => selectView(undefined)}
 							>
-								{t("查看当前草稿", "View current draft")}
+								{t("查看草稿", "View draft")}
 							</button>
 						)}
 						{!hasLiveDraft &&
@@ -696,14 +616,14 @@ export function DeliveryColophon({
 								<button
 									type="button"
 									className="button"
-									disabled={busyAction !== null || saving}
+									disabled={busy}
 									onClick={() => {
-										setError(null);
-										setReopenOpen(true);
+										submission.clear();
+										setStep({ kind: "reopen" });
 									}}
 								>
 									<PencilIcon />
-									{t("发起修订", "Start a revision")}
+									{t("发起修订", "Start revision")}
 								</button>
 							)}
 					</>
@@ -715,11 +635,11 @@ export function DeliveryColophon({
 							<button
 								type="button"
 								className="button"
-								disabled={busyAction !== null || saving}
-								onClick={() => void submitReviewRequest()}
+								disabled={busy}
+								onClick={submitReviewRequest}
 							>
-								{busyAction === "review" ? <Spinner /> : <ProofreadIcon />}
-								{busyAction === "review"
+								{action === "review" ? <Spinner /> : <ProofreadIcon />}
+								{action === "review"
 									? t("提交中…", "Submitting…")
 									: t("提交确认", "Submit for review")}
 							</button>
@@ -727,50 +647,45 @@ export function DeliveryColophon({
 						<button
 							type="button"
 							className="button button-primary"
-							disabled={busyAction !== null || saving}
+							disabled={busy}
 							onClick={startFinalize}
 						>
-							{busyAction === "finalize" ? <Spinner /> : <ApproveIcon />}
-							{busyAction === "finalize"
+							{action === "finalize" ? <Spinner /> : <ApproveIcon />}
+							{action === "finalize"
 								? t("定稿中…", "Signing off…")
 								: t("定稿盖章", "Sign off")}
 						</button>
 					</>
 				) : (
 					<span role="status">
-						{t("仅房间成员可定稿", "Only members can sign off")}
+						{t("仅成员可定稿", "Only members can sign off")}
 					</span>
 				)}
 			</div>
 
-			{confirmFinalize !== null && canAccept && (
+			{step.kind === "confirm" && (
 				<FinalizeEditionDialog
 					deliveryTitle={delivery.title}
-					snapshot={confirmFinalize}
-					busy={busyAction !== null}
-					onClose={() => setConfirmFinalize(null)}
-					onConfirm={(snapshot) => {
-						setConfirmFinalize(null);
-						void submitFinalize(snapshot);
-					}}
+					snapshot={step.snapshot}
+					busy={busy}
+					onClose={() => leave("confirm")}
+					onConfirm={(snapshot) => void submit(snapshot)}
 				/>
 			)}
 
-			{reopenOpen && selectedEdition !== undefined && (
+			{step.kind === "reopen" && selectedEdition !== undefined && (
 				<ReopenDeliveryDialog
 					editionNumber={selectedEdition.number}
 					reason={reopenReason}
-					error={reopenError === null ? null : errorText(reopenError)}
-					busy={busyAction !== null}
-					reopening={busyAction === "reopen"}
+					error={failure === null ? null : errorText(failure.error)}
+					busy={busy}
+					reopening={action === "reopen"}
 					onReasonChange={setReopenReason}
 					onClose={() => {
-						setReopenOpen(false);
-						setReopenError(null);
+						submission.clear();
+						leave("reopen");
 					}}
-					onConfirm={() => {
-						void submitReopen();
-					}}
+					onConfirm={() => void submitReopen(selectedEdition.id)}
 				/>
 			)}
 		</ProofSheet>

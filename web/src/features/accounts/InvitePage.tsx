@@ -12,7 +12,6 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
-	useRef,
 	useState,
 } from "react";
 import {
@@ -24,6 +23,7 @@ import {
 } from "../../api.ts";
 import { locale, t } from "../../i18n.ts";
 import { orgRoleLabels } from "../../labels.ts";
+import { requestOrder } from "../../request-order.ts";
 import { deliveryHref, type InviteRoute } from "../../route.ts";
 import { AccountForm, AuthPage, SignInForm } from "./AuthScreens.tsx";
 import { useInviteRefresh } from "./InviteFlow.tsx";
@@ -41,7 +41,7 @@ type InviteKind<Open extends OpenView> = {
 	name: (invite: Open) => string;
 	invitation: (invite: Open) => ReactNode;
 	joinLabel: () => string;
-	usedHint: () => string;
+
 	missingHint: () => string;
 };
 
@@ -69,26 +69,15 @@ const deliveryInvites: InviteKind<OpenDeliveryInvite> = {
 			{t(" 邀请你加入交付。", " invited you to this delivery.")}
 			{!invite.hasAccount && deliveryInviteSignupJoinsOrg
 				? t(
-						"注册后还会成为所属团队的成员，其他交付仅限参与者查看。",
-						" Your new account also joins the delivery’s team as a member. Other deliveries stay private to their participants.",
+						"注册后还会成为所属团队成员。其他交付仅参与者可见。",
+						" You’ll also join its team as a member. Other deliveries stay private.",
 					)
-				: t(
-						"仅加入本交付，团队角色不变。",
-						" You join only this delivery. Your team role stays the same.",
-					)}
+				: t("团队角色不变。", " Your team role stays the same.")}
 		</>
 	),
 	joinLabel: () => t("加入交付", "Join delivery"),
-	usedHint: () =>
-		t(
-			"如已加入，登录后查看交付列表。",
-			"Already joined? Sign in to see your deliveries.",
-		),
 	missingHint: () =>
-		t(
-			"请向交付的所有者要一个新的邀请链接。",
-			"Ask the delivery owner for a new invitation link.",
-		),
+		t("请向所有者索取新链接。", "Ask the owner for a new link."),
 };
 
 const orgInvites: InviteKind<OpenOrgInvite> = {
@@ -104,37 +93,22 @@ const orgInvites: InviteKind<OpenOrgInvite> = {
 	invitation: (invite) => (
 		<>
 			<strong>{invite.inviterName}</strong>
-			{invite.role === "member"
-				? t(
-						" 邀请你加入团队，担任成员。",
-						" invited you to join this team as a member.",
-					)
-				: t(
-						` 邀请你加入团队，担任${orgRoleLabels[invite.role]}。`,
-						` invited you to join this team as an ${orgRoleLabels[invite.role].toLowerCase()}.`,
-					)}
+			{t(" 邀请你加入团队。", " invited you to this team.")}
 			{t(
-				"仅可查看自己参与的交付。",
-				" Only deliveries you participate in will be visible.",
+				`角色为${orgRoleLabels[invite.role]}。`,
+				` Role: ${orgRoleLabels[invite.role].toLowerCase()}.`,
 			)}
+			{t("仅可见所参与的交付。", " You’ll see only deliveries you join.")}
 			{invite.role !== "member" &&
 				t(
-					"若团队已开通服务器 Agent，你还可在参与的交付中添加服务器 Agent。",
-					" If this team has server agents enabled, you can also add them to deliveries you participate in.",
+					"若已开通，还可添加服务器 Agent。",
+					" You can also add server agents if enabled.",
 				)}
 		</>
 	),
 	joinLabel: () => t("加入团队", "Join team"),
-	usedHint: () =>
-		t(
-			"如已加入，登录后查看团队菜单。",
-			"Already joined? Sign in to see your teams.",
-		),
 	missingHint: () =>
-		t(
-			"请向团队的所有者或管理员要一个新的邀请链接。",
-			"Ask a team owner or admin for a new invitation link.",
-		),
+		t("请向团队管理员索取新链接。", "Ask a team admin for a new link."),
 };
 
 type InviteLoad<Open extends OpenView> =
@@ -159,13 +133,13 @@ const HomeLink = ({ goHome }: { goHome: () => void }) => (
 			goHome();
 		}}
 	>
-		{t("回到首页", "Back to home")}
+		{t("回首页", "Home")}
 	</a>
 );
 
 const Missing = ({ hint, goHome }: { hint: string; goHome: () => void }) => (
 	<AuthPage
-		title={t("找不到这个邀请", "Invitation not found")}
+		title={t("找不到邀请", "Invite not found")}
 		lead={<p data-copy="recovery">{hint}</p>}
 	>
 		<HomeLink goHome={goHome} />
@@ -208,7 +182,7 @@ const JoinButton = ({
 				disabled={pending}
 				onClick={click}
 			>
-				{pending ? t("正在加入…", "Joining…") : label}
+				{pending ? t("加入中…", "Joining…") : label}
 			</button>
 		</div>
 	);
@@ -241,8 +215,8 @@ const SignOutButton = ({
 				onClick={signOut}
 			>
 				{pending
-					? t("正在退出…", "Signing out…")
-					: t("退出登录并切换账号", "Sign out and switch accounts")}
+					? t("退出中…", "Signing out…")
+					: t("退出并切换账号", "Sign out and switch")}
 			</button>
 		</>
 	);
@@ -264,18 +238,18 @@ const InviteScreen = <Open extends OpenView>({
 	const [load, setLoad] = useState<InviteLoad<Open>>({ kind: "loading" });
 
 	const [joinError, setJoinError] = useState<ClientError | null>(null);
-	const request = useRef(0);
+	const [ask] = useState(requestOrder);
 	const fetchInvite = useCallback(
 		async (background = false) => {
-			const ticket = ++request.current;
+			const turn = ask();
 			const result = await kind.fetch(token);
-			if (ticket !== request.current) return;
+			if (!turn.latest()) return;
 			if (result.ok) setLoad({ kind: "ready", invite: result.value });
 			else if (isApiError(result.error, "not_found"))
 				setLoad({ kind: "missing" });
 			else if (!background) setLoad({ kind: "failed", error: result.error });
 		},
-		[kind, token],
+		[ask, kind, token],
 	);
 
 	useEffect(() => {
@@ -290,7 +264,7 @@ const InviteScreen = <Open extends OpenView>({
 		case "loading":
 			return (
 				<main className="notice" aria-live="polite">
-					{t("正在载入邀请…", "Loading invitation…")}
+					{t("载入中…", "Loading…")}
 				</main>
 			);
 		case "missing":
@@ -298,7 +272,7 @@ const InviteScreen = <Open extends OpenView>({
 		case "failed":
 			return (
 				<AuthPage
-					title={t("载入邀请失败", "Couldn’t load invitation")}
+					title={t("邀请载入失败", "Couldn’t load invite")}
 					lead={<p>{errorText(load.error)}</p>}
 				>
 					<button
@@ -334,8 +308,8 @@ const InviteScreen = <Open extends OpenView>({
 				>
 					<AccountForm
 						fixedEmail={step.invite.email}
-						submitLabel={t("创建账号并加入", "Create account and join")}
-						pendingLabel={t("正在创建…", "Creating…")}
+						submitLabel={t("注册并加入", "Sign up and join")}
+						pendingLabel={t("注册中…", "Signing up…")}
 						onSubmit={async ({ displayName, password }) => {
 							const result = await kind.signUp(token, {
 								displayName,
@@ -363,7 +337,7 @@ const InviteScreen = <Open extends OpenView>({
 					<SignInForm
 						fixedEmail={step.invite.email}
 						submitLabel={t("登录并加入", "Sign in and join")}
-						pendingLabel={t("正在登录…", "Signing in…")}
+						pendingLabel={t("登录中…", "Signing in…")}
 						onSubmit={async (credentials) => {
 							const login = await api.login(credentials);
 							if (!login.ok) return login.error;
@@ -391,10 +365,7 @@ const InviteScreen = <Open extends OpenView>({
 					lead={
 						<p data-copy="permission">
 							{kind.invitation(step.invite)}
-							{t(
-								`你现在登录的是 ${user.email}。`,
-								` You’re signed in as ${user.email}.`,
-							)}
+							{t(`当前账号：${user.email}。`, ` Signed in as ${user.email}.`)}
 						</p>
 					}
 				>
@@ -417,25 +388,23 @@ const InviteScreen = <Open extends OpenView>({
 		case "wrong-account":
 			return (
 				<AuthPage
-					title={t(
-						"这个邀请发给了另一个邮箱",
-						"This invite is for a different email",
-					)}
+					title={t("此邀请发给了其他邮箱", "This invite is for another email")}
 					lead={
 						<p data-copy="recovery">
 							{locale() === "zh-CN" ? (
 								<>
-									当前账号为 <strong>{step.user.email}</strong>，请退出后用{" "}
+									请退出 <strong>{step.user.email}</strong>，用{" "}
 									<strong>{step.invite.email}</strong>{" "}
-									{step.invite.hasAccount ? "登录" : "创建账号"}，加入「
+									{step.invite.hasAccount ? "登录" : "注册"}，加入「
 									{kind.name(step.invite)}」。
 								</>
 							) : (
 								<>
-									You’re signed in as <strong>{step.user.email}</strong>. To
-									join “{kind.name(step.invite)}”, sign out and{" "}
-									{step.invite.hasAccount ? "sign in" : "create an account"}{" "}
-									with <strong>{step.invite.email}</strong>.
+									Sign out of <strong>{step.user.email}</strong>, then{" "}
+									{step.invite.hasAccount ? "sign in" : "sign up"} with{" "}
+									<strong>{step.invite.email}</strong> to join “
+									{kind.name(step.invite)}
+									”.
 								</>
 							)}
 						</p>
@@ -450,13 +419,10 @@ const InviteScreen = <Open extends OpenView>({
 		case "closed":
 			return step.reason === "expired" ? (
 				<AuthPage
-					title={t("邀请已过期", "Invitation expired")}
+					title={t("邀请已过期", "Invite expired")}
 					lead={
 						<p>
-							{t(
-								"请联系邀请人重新生成链接。",
-								"Ask the sender for a new link.",
-							)}
+							{t("请向邀请人索取新链接。", "Ask the sender for a new link.")}
 						</p>
 					}
 				>
@@ -464,8 +430,12 @@ const InviteScreen = <Open extends OpenView>({
 				</AuthPage>
 			) : (
 				<AuthPage
-					title={t("邀请已经用过了", "Invitation already used")}
-					lead={<p data-copy="recovery">{kind.usedHint()}</p>}
+					title={t("邀请已使用", "Invite already used")}
+					lead={
+						<p data-copy="recovery">
+							{t("若已加入，请登录。", "Already joined? Sign in.")}
+						</p>
+					}
 				>
 					<HomeLink goHome={goHome} />
 				</AuthPage>

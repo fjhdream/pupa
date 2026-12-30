@@ -44,9 +44,14 @@ export function interfaceCopy(): Plugin {
 					return;
 				}
 				if (call.start < cursor || call.arguments.length !== 2) return;
-				let slot = 0;
+				// Both languages usually name the same values.
+				const slots = new Map<string, number>();
+				function slot(value: string) {
+					const index = slots.get(value) ?? slots.size;
+					slots.set(value, index);
+					return `{${index}}`;
+				}
 				const texts = [];
-				let args = "";
 				for (const literal of call.arguments) {
 					if (literal.type === "Literal" && typeof literal.value === "string") {
 						if (/\{\d+\}/.test(literal.value)) return;
@@ -55,8 +60,7 @@ export function interfaceCopy(): Plugin {
 					}
 					if (literal.type !== "TemplateLiteral") {
 						if (literal.type === "SpreadElement") return;
-						texts.push(`{${slot++}}`);
-						args += `,(${source.slice(literal.start, literal.end)})`;
+						texts.push(slot(`(${source.slice(literal.start, literal.end)})`));
 						continue;
 					}
 					let text = "";
@@ -66,15 +70,14 @@ export function interfaceCopy(): Plugin {
 						text += cooked;
 						const expr = literal.expressions[i];
 						if (!expr) continue;
-						text += `{${slot++}}`;
-						args += `,\`\${${source.slice(expr.start, expr.end)}}\``;
+						text += slot(`\`\${${source.slice(expr.start, expr.end)}}\``);
 					}
 					texts.push(text);
 				}
 				const pair = JSON.stringify(texts);
 				const index = pairs.get(pair) ?? pairs.size;
 				pairs.set(pair, index);
-				output += `${source.slice(cursor, call.start)}t(${index}${args})`;
+				output += `${source.slice(cursor, call.start)}t(${[index, ...slots.keys()].join(",")})`;
 				cursor = call.end;
 			}
 			new Visitor({ CallExpression: visitCallExpression }).visit(program);

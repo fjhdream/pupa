@@ -44,7 +44,7 @@ test("a member sees only the deliveries they belong to", async ({
 
 	await ben.page.goto(`/d/${own.id}`);
 	await expect(
-		ben.page.getByRole("heading", { level: 1, name: "找不到这个交付" }),
+		ben.page.getByRole("heading", { level: 1, name: "找不到交付" }),
 	).toBeVisible();
 	await expect(roomTitle(ben.page, own.title)).toHaveCount(0);
 	expect((await ben.page.request.get(paths.events(own.id))).status()).toBe(404);
@@ -69,13 +69,13 @@ test("only the owner invites people, and only an administrator places agents on 
 		.click();
 	const benDialog = ben.page.getByRole("dialog", { name: "添加 Agent" });
 	const benPlaces = benDialog.getByRole("group", { name: "运行位置" });
-	await expect(benPlaces).toContainText("你没有在服务器上运行 Agent 的权限");
+	await expect(benPlaces).toContainText("无权使用服务器");
 	await expect(benPlaces.getByRole("radio")).toHaveCount(0);
 	await expect(
 		benDialog.getByRole("button", { name: "添加 Agent" }),
 	).toBeDisabled();
 	await shot(ben.page, "members-02-member-add-agent");
-	await benPlaces.getByRole("button", { name: "打开我的机器" }).click();
+	await benPlaces.getByRole("button", { name: "我的机器" }).click();
 	await expect(
 		ben.page.getByRole("dialog", { name: "我的机器" }),
 	).toBeVisible();
@@ -181,7 +181,7 @@ test("the next person to sign in on the same browser sees none of the first pers
 	await expect(page).toHaveURL(`/d/${anaOnly.id}`);
 	const missing = page.getByRole("heading", {
 		level: 1,
-		name: "找不到这个交付",
+		name: "找不到交付",
 	});
 	await expect(missing).toBeVisible();
 	await expect(page.locator("body")).not.toContainText(anaOnly.title);
@@ -259,7 +259,7 @@ test("with an agent on the server, the owner who is not an administrator reads w
 	await expect(anaInvites).toBeVisible();
 	await ben.page.getByRole("button", { name: "成员（3）" }).click();
 	await expect(ben.page.getByRole("dialog", { name: "成员" })).toContainText(
-		"已有服务器 Agent，邀请需有运行权限。你发出的未用链接已失效。",
+		"邀请须有服务器 Agent 运行权限，你未用的链接已失效。",
 	);
 	await shot(ben.page, "members-06-owner-cannot-invite");
 
@@ -273,9 +273,9 @@ test("with an agent on the server, the owner who is not an administrator reads w
 	}
 
 	await anaInvites.click();
-	const dialog = page.getByRole("dialog", { name: "邀请成员" });
+	const dialog = page.getByRole("dialog", { name: "邀请加入" });
 	await dialog.getByLabel("邮箱").fill(uniqueEmail("Dana"));
-	await dialog.getByRole("button", { name: "生成邀请链接" }).click();
+	await dialog.getByRole("button", { name: "生成链接" }).click();
 	await expect(dialog.getByRole("textbox", { name: "邀请链接" })).toHaveValue(
 		/\/invite\/inv_/,
 	);
@@ -344,9 +344,7 @@ test("auto-sync stays quiet until a workspace sync error arrives, then surfaces 
 	await expect(botRow).toContainText("尚未同步");
 
 	await botRow.getByRole("button", { name: "推送" }).click();
-	await expect(botRow.getByRole("status")).toContainText(
-		"已请求推送，等待同步",
-	);
+	await expect(botRow.getByRole("status")).toContainText("推送排队中");
 	await expect(
 		botRow.getByRole("button", { name: "拉取" }),
 	).toHaveAccessibleDescription(/覆盖未推送的修改.*outbox/);
@@ -377,7 +375,7 @@ test("auto-sync stays quiet until a workspace sync error arrives, then surfaces 
 
 	await expect(membersButton).toHaveAttribute(
 		"aria-label",
-		"成员（2，工作区同步异常）",
+		"成员（2，同步异常）",
 	);
 	await expect(membersButton.locator(".member-alert-dot")).toBeVisible();
 	await membersButton.click();
@@ -390,7 +388,7 @@ test("auto-sync stays quiet until a workspace sync error arrives, then surfaces 
 	await expect(botRow.getByRole("button", { name: "推送" })).toBeVisible();
 
 	await botRow.getByRole("button", { name: "推送" }).click();
-	await expect(botRow.getByRole("status")).toContainText("等待同步");
+	await expect(botRow.getByRole("status")).toContainText("推送排队中");
 	await expect(botRow.getByRole("alert")).toHaveCount(0);
 	const secondFailure = await request.post(machinePaths.pull, {
 		headers: machineHeaders,
@@ -436,4 +434,46 @@ test("auto-sync stays quiet until a workspace sync error arrives, then surfaces 
 	await expect(botRow.getByRole("button", { name: "推送" })).toHaveCount(0);
 	await expect(membersButton).toHaveAttribute("aria-label", "成员（2）");
 	await expect(membersButton.locator(".member-alert-dot")).toHaveCount(0);
+});
+
+test("a push goes on, and its result is kept, while the member list is closed", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "收起名册");
+	await addAgent(request, delivery.id);
+	const release = Promise.withResolvers<void>();
+	let pushes = 0;
+	await page.route("**/workspaces/*/sync", async (route) => {
+		pushes += 1;
+		await release.promise;
+		await route.abort();
+	});
+	await page.goto(`/d/${delivery.id}`);
+	const members = page.getByRole("button", { name: /^成员（2/ });
+	const panel = page.getByRole("dialog", { name: "成员" });
+	const toggle = panel.getByRole("button", { name: /^工作区与同步/ });
+	const push = panel.getByRole("button", { name: "推送" });
+	await members.click();
+	await toggle.click();
+	await push.click();
+	await expect(panel.getByRole("status")).toHaveText("推送中…");
+
+	await members.click();
+	await expect(panel).toBeHidden();
+	await members.click();
+	await toggle.click();
+	await expect(panel.getByRole("status")).toHaveText("推送中…");
+	await expect(push).toHaveAttribute("aria-disabled", "true");
+	await push.click({ force: true });
+
+	await members.click();
+	await expect(panel).toBeHidden();
+	const failed = page.waitForEvent("requestfailed");
+	release.resolve();
+	await failed;
+	await members.click();
+	await expect(panel.getByRole("alert")).toBeVisible();
+	await expect(push).toHaveAttribute("aria-disabled", "false");
+	expect(pushes).toBe(1);
 });

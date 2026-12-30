@@ -7,7 +7,7 @@ import {
 import { serializeContext } from "../../room-snapshot.ts";
 import type { Store, StoreSql } from "../../store.ts";
 import type { WorkspacesStore } from "../workspaces/index.ts";
-import type { DurableRunRecord } from "./rows.ts";
+import type { DurableRunInsert, DurableRunRecord } from "./rows.ts";
 import { DurableRunRow, durableRunColumns } from "./rows.ts";
 
 export { machinesStoreOver } from "./machines-store.ts";
@@ -77,6 +77,103 @@ export type RunsStore = WorkspacesStore &
 		| "workspaceByMember"
 	>;
 
+/**
+ * An agent works through its messages in order: no earlier run of it may be
+ * open, or still on its way through the outbox.
+ */
+const isNextOfItsAgent = `NOT EXISTS (
+		SELECT 1 FROM durable_runs earlier
+		WHERE earlier.agent_id = durable_runs.agent_id
+			AND earlier.status != 'finished'
+			AND (
+				earlier.queued_seq < durable_runs.queued_seq
+				OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
+			)
+	)
+	AND NOT EXISTS (
+		SELECT 1 FROM outbox pending
+		WHERE pending.agent_id = durable_runs.agent_id
+			AND pending.topic = 'run.queued'
+			AND pending.processed_at IS NULL
+			AND pending.event_seq IS NOT NULL
+			AND pending.event_seq < durable_runs.queued_seq
+			AND (
+				pending.run_id IS NULL
+				OR NOT EXISTS (
+					SELECT 1 FROM durable_runs materialized
+					WHERE materialized.id = pending.run_id
+				)
+			)
+	)`;
+
+/** No server is changing the files of the run's agent. */
+const hasNoServerSync = `NOT EXISTS (
+		SELECT 1 FROM workspaces w
+		JOIN workspace_syncs ws ON ws.workspace_id = w.id
+		WHERE w.delivery_id = durable_runs.delivery_id
+			AND w.member_id = durable_runs.agent_id
+			AND ws.machine_id IS NULL
+			AND ws.status = 'running'
+	)`;
+
+/** The run still has to go to its machine, and may at the given time. */
+function isUnsentAt(now: string): string {
+	return `NOT cancel_requested
+	AND dispatched_at IS NULL
+	AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
+	AND (grace_deadline IS NULL OR grace_deadline > ${now})`;
+}
+
+/** Adds a run, or only the mark of one that was stopped before it got here. */
+async function insertRun(
+	{ changed, one }: Pick<StoreSql, "changed" | "one">,
+	run: DurableRunInsert,
+	{ isStopped, updatedAt }: { isStopped: boolean; updatedAt: string },
+	onConflict: string,
+): Promise<boolean> {
+	const queuedSeq =
+		run.queuedSeq ??
+		(await one(
+			"SELECT event_seq FROM outbox WHERE run_id = $1 AND event_seq IS NOT NULL",
+			[run.id],
+			(row) => z.object({ event_seq: z.number() }).parse(row).event_seq,
+		)) ??
+		0;
+	return changed(
+		`INSERT INTO durable_runs (
+			id, delivery_id, agent_id, trigger_message_id, queued_seq,
+			host_kind, machine_id, machine_name, runner, thinking_json,
+			status, cancel_requested, lease_epoch, reran_pending, full_restarts,
+			next_batch, step_count, created_at, updated_at
+		) VALUES (
+			$1, $2, $3, $4, $5,
+			$6, $7, $8, $9, $10,
+			$11, $12, 0, FALSE, $13,
+			$14, $15, $16, $17
+		)
+		ON CONFLICT (id) ${onConflict}`,
+		[
+			run.id,
+			run.deliveryId,
+			run.agentId,
+			run.triggerMessageId,
+			queuedSeq,
+			run.hostKind,
+			run.machineId,
+			run.machineName,
+			run.runner,
+			run.thinking === undefined ? null : JSON.stringify(run.thinking),
+			isStopped ? "finished" : "queued",
+			isStopped,
+			run.fullRestarts ?? 0,
+			run.nextBatch ?? 0,
+			run.stepCount ?? 0,
+			run.createdAt,
+			updatedAt,
+		],
+	);
+}
+
 export const runsStoreOver = ({
 	query,
 	one,
@@ -104,93 +201,24 @@ export const runsStoreOver = ({
 	| "expiredLeasedRuns"
 	| "expiredWaitingRuns"
 > => ({
-	insertDurableRun: async (run) => {
-		const resolvedSeq =
-			run.queuedSeq ??
-			(await one(
-				"SELECT event_seq FROM outbox WHERE run_id = $1 AND event_seq IS NOT NULL",
-				[run.id],
-				(row) => z.object({ event_seq: z.number() }).parse(row).event_seq,
-			)) ??
-			0;
-		return changed(
-			`INSERT INTO durable_runs (
-				id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name,
-				runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at,
-				grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, full_restarts,
-				seen_context_json, job_json, next_batch, step_count, created_at, updated_at
-			) VALUES (
-				$1, $2, $3, $4, $15, $5, $6, $7,
-				$8, $9, 'queued', NULL, 0, NULL,
-				NULL, NULL, $10, NULL, NULL, $11, $16,
-				NULL, NULL, $12, $13, $14, $14
-			)
-			ON CONFLICT (id) DO NOTHING`,
-			[
-				run.id,
-				run.deliveryId,
-				run.agentId,
-				run.triggerMessageId,
-				run.hostKind,
-				run.machineId,
-				run.machineName,
-				run.runner,
-				run.thinking === undefined ? null : JSON.stringify(run.thinking),
-				false,
-				false,
-				run.nextBatch ?? 0,
-				run.stepCount ?? 0,
-				run.createdAt,
-				resolvedSeq,
-				run.fullRestarts ?? 0,
-			],
-		);
-	},
+	insertDurableRun: (run) =>
+		insertRun(
+			{ changed, one },
+			run,
+			{ isStopped: false, updatedAt: run.createdAt },
+			"DO NOTHING",
+		),
 	tombstoneDurableRunCancel: async (run, updatedAt) => {
-		const resolvedSeq =
-			run.queuedSeq ??
-			(await one(
-				"SELECT event_seq FROM outbox WHERE run_id = $1 AND event_seq IS NOT NULL",
-				[run.id],
-				(row) => z.object({ event_seq: z.number() }).parse(row).event_seq,
-			)) ??
-			0;
-		await query(
-			`INSERT INTO durable_runs (
-				id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name,
-				runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at,
-				grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending,
-				seen_context_json, job_json, next_batch, step_count, created_at, updated_at
-			) VALUES (
-				$1, $2, $3, $4, $16, $5, $6, $7,
-				$8, $9, 'finished', NULL, 0, NULL,
-				NULL, NULL, $10, NULL, NULL, $11,
-				NULL, NULL, $12, $13, $14, $15
-			)
-			ON CONFLICT (id) DO UPDATE SET
-				cancel_requested = $10,
+		await insertRun(
+			{ changed, one },
+			run,
+			{ isStopped: true, updatedAt },
+			`DO UPDATE SET
+				cancel_requested = TRUE,
 				status = CASE WHEN durable_runs.status IN ('queued', 'waiting', 'settling') THEN 'finished' ELSE durable_runs.status END,
 				lease_expires_at = CASE WHEN durable_runs.status IN ('queued', 'waiting', 'settling') THEN NULL ELSE durable_runs.lease_expires_at END,
-				updated_at = $15
+				updated_at = excluded.updated_at
 			WHERE durable_runs.status != 'finished'`,
-			[
-				run.id,
-				run.deliveryId,
-				run.agentId,
-				run.triggerMessageId,
-				run.hostKind,
-				run.machineId,
-				run.machineName,
-				run.runner,
-				run.thinking === undefined ? null : JSON.stringify(run.thinking),
-				true,
-				false,
-				run.nextBatch ?? 0,
-				run.stepCount ?? 0,
-				run.createdAt,
-				updatedAt,
-				resolvedSeq,
-			],
 		);
 	},
 	durableRun: (runId) =>
@@ -220,42 +248,12 @@ export const runsStoreOver = ({
 			`SELECT id, delivery_id, agent_id FROM durable_runs
 			WHERE host_kind = 'server'
 			  AND status = 'queued'
-			  AND cancel_requested = $1
-			  AND NOT EXISTS (
-				SELECT 1 FROM durable_runs earlier
-				WHERE earlier.agent_id = durable_runs.agent_id
-				  AND earlier.status != 'finished'
-				  AND (
-					earlier.queued_seq < durable_runs.queued_seq
-					OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
-				  )
-			  )
-			  AND NOT EXISTS (
-				SELECT 1 FROM outbox pending
-				WHERE pending.agent_id = durable_runs.agent_id
-				  AND pending.topic = 'run.queued'
-				  AND pending.processed_at IS NULL
-				  AND pending.event_seq IS NOT NULL
-				  AND pending.event_seq < durable_runs.queued_seq
-				  AND (
-					pending.run_id IS NULL
-					OR NOT EXISTS (
-						SELECT 1 FROM durable_runs materialized
-						WHERE materialized.id = pending.run_id
-					)
-				  )
-			  )
-			  AND NOT EXISTS (
-				SELECT 1 FROM workspaces w
-				JOIN workspace_syncs ws ON ws.workspace_id = w.id
-				WHERE w.delivery_id = durable_runs.delivery_id
-				  AND w.member_id = durable_runs.agent_id
-				  AND ws.machine_id IS NULL
-				  AND ws.status = 'running'
-			  )
+			  AND NOT cancel_requested
+			  AND ${isNextOfItsAgent}
+			  AND ${hasNoServerSync}
 			ORDER BY queued_seq ASC, row_id ASC
 			LIMIT 8`,
-			[false],
+			[],
 			(row) =>
 				z
 					.object({
@@ -293,38 +291,8 @@ export const runsStoreOver = ({
 					  AND host_kind = 'server'
 					  AND status = 'queued'
 					  AND NOT cancel_requested
-					  AND NOT EXISTS (
-						SELECT 1 FROM durable_runs earlier
-						WHERE earlier.agent_id = durable_runs.agent_id
-						  AND earlier.status != 'finished'
-						  AND (
-							earlier.queued_seq < durable_runs.queued_seq
-							OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
-						  )
-					  )
-					  AND NOT EXISTS (
-						SELECT 1 FROM outbox pending
-						WHERE pending.agent_id = durable_runs.agent_id
-						  AND pending.topic = 'run.queued'
-						  AND pending.processed_at IS NULL
-						  AND pending.event_seq IS NOT NULL
-						  AND pending.event_seq < durable_runs.queued_seq
-						  AND (
-							pending.run_id IS NULL
-							OR NOT EXISTS (
-								SELECT 1 FROM durable_runs materialized
-								WHERE materialized.id = pending.run_id
-							)
-						  )
-					  )
-					  AND NOT EXISTS (
-						SELECT 1 FROM workspaces w
-						JOIN workspace_syncs ws ON ws.workspace_id = w.id
-						WHERE w.delivery_id = durable_runs.delivery_id
-						  AND w.member_id = durable_runs.agent_id
-						  AND ws.machine_id IS NULL
-						  AND ws.status = 'running'
-					  )
+					  AND ${isNextOfItsAgent}
+					  AND ${hasNoServerSync}
 					RETURNING ${durableRunColumns}`,
 					[id, workerId, leaseExpiresAtIso, nowIso],
 					(row) => DurableRunRow.parse(row),
@@ -349,34 +317,8 @@ export const runsStoreOver = ({
 			WHERE host_kind = 'machine'
 			  AND machine_id = $1
 			  AND runner = ANY($2::text[])
-			  AND NOT cancel_requested
-			  AND dispatched_at IS NULL
-			  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
-			  AND (grace_deadline IS NULL OR grace_deadline > $4)
-			  AND NOT EXISTS (
-				SELECT 1 FROM durable_runs earlier
-				WHERE earlier.agent_id = durable_runs.agent_id
-				  AND earlier.status != 'finished'
-				  AND (
-					earlier.queued_seq < durable_runs.queued_seq
-					OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
-				  )
-			  )
-			  AND NOT EXISTS (
-				SELECT 1 FROM outbox pending
-				WHERE pending.agent_id = durable_runs.agent_id
-				  AND pending.topic = 'run.queued'
-				  AND pending.processed_at IS NULL
-				  AND pending.event_seq IS NOT NULL
-				  AND pending.event_seq < durable_runs.queued_seq
-				  AND (
-					pending.run_id IS NULL
-					OR NOT EXISTS (
-						SELECT 1 FROM durable_runs materialized
-						WHERE materialized.id = pending.run_id
-					)
-				  )
-			  )
+			  AND ${isUnsentAt("$4")}
+			  AND ${isNextOfItsAgent}
 			ORDER BY queued_seq ASC, row_id ASC
 			LIMIT $3`,
 			[machineId, readyRunners, limit, nowIso],
@@ -409,34 +351,8 @@ export const runsStoreOver = ({
 			WHERE host_kind = 'machine'
 			  AND machine_id = $1
 			  AND runner = ANY($2::text[])
-			  AND NOT cancel_requested
-			  AND dispatched_at IS NULL
-			  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
-			  AND (grace_deadline IS NULL OR grace_deadline > $4)
-			  AND NOT EXISTS (
-				SELECT 1 FROM durable_runs earlier
-				WHERE earlier.agent_id = durable_runs.agent_id
-				  AND earlier.status != 'finished'
-				  AND (
-					earlier.queued_seq < durable_runs.queued_seq
-					OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
-				  )
-			  )
-			  AND NOT EXISTS (
-				SELECT 1 FROM outbox pending
-				WHERE pending.agent_id = durable_runs.agent_id
-				  AND pending.topic = 'run.queued'
-				  AND pending.processed_at IS NULL
-				  AND pending.event_seq IS NOT NULL
-				  AND pending.event_seq < durable_runs.queued_seq
-				  AND (
-					pending.run_id IS NULL
-					OR NOT EXISTS (
-						SELECT 1 FROM durable_runs materialized
-						WHERE materialized.id = pending.run_id
-					)
-				  )
-			  )
+			  AND ${isUnsentAt("$4")}
+			  AND ${isNextOfItsAgent}
 			ORDER BY queued_seq ASC, row_id ASC
 			LIMIT $3`,
 						[machineId, readyRunners, Math.max(limit * 2, 8), nowIso],
@@ -456,40 +372,14 @@ export const runsStoreOver = ({
 				WHERE id = $1
 				  AND host_kind = 'machine'
 				  AND machine_id = $5
-				  AND NOT cancel_requested
-				  AND dispatched_at IS NULL
-				  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
-				  AND (grace_deadline IS NULL OR grace_deadline > $4)
+				  AND ${isUnsentAt("$4")}
 				  AND EXISTS (
 					SELECT 1 FROM machines current_machine
 					WHERE current_machine.id = $5
 					  AND current_machine.revoked_at IS NULL
 					  AND current_machine.connection_id = $2
 				  )
-				  AND NOT EXISTS (
-					SELECT 1 FROM durable_runs earlier
-					WHERE earlier.agent_id = durable_runs.agent_id
-					  AND earlier.status != 'finished'
-					  AND (
-						earlier.queued_seq < durable_runs.queued_seq
-						OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
-					  )
-				  )
-				  AND NOT EXISTS (
-					SELECT 1 FROM outbox pending
-					WHERE pending.agent_id = durable_runs.agent_id
-					  AND pending.topic = 'run.queued'
-					  AND pending.processed_at IS NULL
-					  AND pending.event_seq IS NOT NULL
-					  AND pending.event_seq < durable_runs.queued_seq
-					  AND (
-						pending.run_id IS NULL
-						OR NOT EXISTS (
-							SELECT 1 FROM durable_runs materialized
-							WHERE materialized.id = pending.run_id
-						)
-					  )
-				  )
+				  AND ${isNextOfItsAgent}
 				RETURNING ${durableRunColumns}`,
 				[candidateId, connectionId, leaseExpiresAtIso, nowIso, machineId],
 				(item) => DurableRunRow.parse(item),

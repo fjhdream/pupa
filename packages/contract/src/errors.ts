@@ -32,11 +32,9 @@ export const ApiError = z.object({
 });
 export type ApiError = z.infer<typeof ApiError>;
 
-export const staleAcceptanceMessage =
-	"这份文件的终稿已变更，请核对当前终稿后重新确认。";
+export const staleAcceptanceMessage = "终稿已变更，请重新核对。";
 
-export const staleEditionMessage =
-	"交付物或定稿版次已变更，请核对最新印本后重新确认。";
+export const staleEditionMessage = "交付物或版次已变更，请重新核对。";
 
 const expectedValidationCodes = new Set<ApiErrorCode>([
 	"invalid_credentials",

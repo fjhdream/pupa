@@ -87,7 +87,7 @@ test("a failed send keeps the text and says why even when session storage is den
 	await composer(page).fill("这条消息第一次发不出去");
 	await composer(page).press("Enter");
 	await expect(page.getByRole("alert")).toHaveText(
-		"连接中断，发送结果未确认。恢复连接后可原样重试。",
+		"已断线，发送未确认，重连后可原样重试。",
 	);
 	await expect(composer(page)).toHaveValue("这条消息第一次发不出去");
 
@@ -124,14 +124,14 @@ test("a send whose answer was lost is stored once when sent again", async ({
 	await composer(page).fill(text);
 	await composer(page).press("Enter");
 	await expect(page.getByRole("alert")).toHaveText(
-		"连接中断，发送结果未确认。恢复连接后可原样重试。",
+		"已断线，发送未确认，重连后可原样重试。",
 	);
 	await expect(composer(page)).toHaveValue(text);
 
 	const retry = page.getByRole("button", { name: "原样重试" });
 	await expect(retry).toHaveText("原样重试");
 	await composer(page).fill("修改后的消息");
-	await expect(page.getByRole("alert")).toContainText("将作为新消息发送");
+	await expect(page.getByRole("alert")).toContainText("确认后将另发一条");
 	await composer(page).press("Enter");
 	await expect(page.getByRole("button", { name: "发送新消息" })).toBeFocused();
 	expect(sentIds).toHaveLength(1);
@@ -286,7 +286,7 @@ for (const timing of [
 			hold.resolve();
 		}
 		if (timing.startsWith("lost reply")) {
-			await expect(page.getByRole("alert")).toContainText("发送结果未确认");
+			await expect(page.getByRole("alert")).toContainText("发送未确认");
 			const retryButton = page.getByRole("button", { name: "原样重试" });
 			const newMessage = page.getByRole("button", { name: "发送新消息" });
 			await expect(retryButton).toBeEnabled();
@@ -622,8 +622,8 @@ test("a slow send disables reuse, paste and file drops until receipt", async ({
 	await field.fill("等待中");
 	await field.press("Enter");
 	try {
-		await expect(page.getByRole("button", { name: "正在发送" })).toContainText(
-			"正在发送",
+		await expect(page.getByRole("button", { name: "发送中" })).toContainText(
+			"发送中",
 		);
 		await expect(reuse).toBeDisabled();
 		await field.waitFor();

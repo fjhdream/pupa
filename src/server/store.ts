@@ -366,11 +366,6 @@ type CoreStore = MaintenanceStore & {
 		holderId: string,
 		epoch: number,
 	): Promise<void>;
-	releaseRoomLease(
-		deliveryId: DeliveryId,
-		holderId: string,
-		epoch: number,
-	): Promise<void>;
 	roomLease(deliveryId: DeliveryId): Promise<RoomLease | undefined>;
 	roomSnapshot(
 		deliveryId: DeliveryId,

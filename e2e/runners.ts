@@ -89,12 +89,17 @@ const writing: AgentRunner = async () => ({
 	].join("\n"),
 });
 
-const proposing: AgentRunner = async () => ({
+const proposing: AgentRunner = async (request) => ({
 	reply: [
 		e2e.checkReplyText,
 		"```pupa-check",
 		JSON.stringify({
-			checks: [{ title: e2e.checkTitle, command: e2e.checkCommand }],
+			checks: [
+				e2e.checkTitle,
+				...(request.prompt.includes(e2e.checkPairTrigger)
+					? [e2e.checkPairTitle]
+					: []),
+			].map((title) => ({ title, command: e2e.checkCommand })),
 		}),
 		"```",
 	].join("\n"),

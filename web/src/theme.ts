@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { announcer } from "./store.ts";
 import {
 	parseThemeChoice,
 	resolveTheme,
@@ -28,7 +29,7 @@ const store = (next: ThemeChoice) => {
 };
 
 let choice: ThemeChoice = "system";
-const listeners = new Set<() => void>();
+const { listen, announce } = announcer();
 const otherTabs = new BroadcastChannel(themeCookieName);
 
 const themeColor = () => {
@@ -52,7 +53,7 @@ const apply = () => {
 const update = (next: ThemeChoice) => {
 	choice = next;
 	apply();
-	for (const listener of listeners) listener();
+	announce();
 };
 
 export const startTheme = () => {
@@ -71,10 +72,4 @@ export const chooseTheme = (next: ThemeChoice) => {
 	otherTabs.postMessage(next);
 };
 
-const subscribe = (listener: () => void) => {
-	listeners.add(listener);
-	return () => listeners.delete(listener);
-};
-
-export const useThemeChoice = () =>
-	useSyncExternalStore(subscribe, () => choice);
+export const useThemeChoice = () => useSyncExternalStore(listen, () => choice);

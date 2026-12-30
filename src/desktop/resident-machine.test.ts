@@ -44,8 +44,9 @@ import {
 	setUpAdmin,
 	startPupa,
 } from "../server/testing.ts";
+import { followRemoteSignIn } from "./follow-sign-in.ts";
 import { spawnDetachedSwapper } from "./install-update.ts";
-import { connectRemoteMachine, followRemoteSignIn } from "./remote-machine.ts";
+import { connectRemoteMachine } from "./remote-machine.ts";
 import {
 	leaveServer,
 	linkResidentMachine,

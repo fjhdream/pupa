@@ -293,8 +293,8 @@ export const ThinkingControls = ({
 					{t(
 						thinkingNotice(missingEffort, selectedEffort),
 						selectedEffort === null
-							? `This model doesn’t support ${missingEffort}.`
-							: `${missingEffort} unavailable, now using ${selectedEffort}.`,
+							? `${missingEffort} unavailable.`
+							: `${missingEffort} unavailable, using ${selectedEffort}.`,
 					)}
 				</p>
 			)}

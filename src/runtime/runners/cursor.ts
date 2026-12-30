@@ -8,17 +8,14 @@ import {
 	assertRunnerAttachments,
 	type RunRequest,
 } from "../runner.ts";
-import { RunnerFailedError } from "../runner-failure.ts";
 import { type AcpSpawn, acpContentBlocks, runAcpSession } from "./acp.ts";
 import {
 	type CliRunnerOptions,
-	type CommandResult,
 	clipSummary,
 	finishCli,
-	isMissingCommand,
-	launchOutsideWorkspace,
 	runCommand,
 	taskText,
+	withCli,
 } from "./command.ts";
 
 const TextBlock = z.object({ type: z.literal("text"), text: z.string() });
@@ -335,7 +332,8 @@ export const createCursorRunner =
 	async (request, emit) => {
 		const images = request.images ?? [];
 		assertRunnerAttachments("cursor", request.model, "Grok CLI", images);
-		const { ownerTool } = request;
+		const { ownerTool, signal, workspace } = request;
+		const cli = { program: "Grok CLI", command, env, pathBase, workspace };
 		// `--print` has no flag for an MCP server.
 		const needsAcp =
 			ownerTool !== undefined ||
@@ -345,104 +343,63 @@ export const createCursorRunner =
 			);
 		if (needsAcp) {
 			const permissions = cursorPermissionsOf(request.permissions);
-			try {
-				const launch =
-					acpSpawn === undefined
-						? launchOutsideWorkspace(
-								command,
-								request.workspace.rootPath,
-								env ?? process.env,
-								"Grok CLI",
-								pathBase,
-								request.workspace.scratchDir,
-							)
-						: undefined;
-				const acpEnv: NodeJS.ProcessEnv = {
-					...(launch?.env ?? env ?? process.env),
-				};
-				if (permissions.sandbox === "disabled") {
-					delete acpEnv.GROK_SANDBOX;
-				} else {
-					acpEnv.GROK_SANDBOX = "workspace";
-				}
-				return await runAcpSession({
-					program: "Grok CLI",
-					command: launch?.command ?? command,
-					args: cursorAcpArgs(request),
-					cwd: request.workspace.rootPath,
-					env:
-						ownerTool === undefined
-							? acpEnv
-							: withoutProxyFor(new URL(ownerTool.url).hostname, acpEnv),
-					blocked: launch?.blocked,
-					signal: request.signal,
-					childrenDir,
-					prompt: acpContentBlocks(taskText(request), images),
-					emit,
-					...(ownerTool === undefined
-						? {}
-						: {
-								mcpServers: [
-									{
-										type: "http",
-										name: ownerToolServer,
-										url: ownerTool.url,
-										headers: [],
-									},
-								],
-								allowsPermission: asksForOwnerTool,
-								reviseUpdate: createPrintLikeUpdates(),
-							}),
-					spawn: acpSpawn,
-				});
-			} catch (error) {
-				if (isMissingCommand(error)) {
-					throw new RunnerFailedError({
-						reason: "agent",
-						detail: `这台电脑上找不到 Grok CLI（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
+			return await withCli(
+				{ ...cli, injected: acpSpawn !== undefined },
+				(launch) => {
+					const acpEnv = { ...(launch.env ?? process.env) };
+					if (permissions.sandbox === "disabled") {
+						delete acpEnv.GROK_SANDBOX;
+					} else {
+						acpEnv.GROK_SANDBOX = "workspace";
+					}
+					return runAcpSession({
+						...launch,
+						program: cli.program,
+						args: cursorAcpArgs(request),
+						cwd: workspace.rootPath,
+						env:
+							ownerTool === undefined
+								? acpEnv
+								: withoutProxyFor(new URL(ownerTool.url).hostname, acpEnv),
+						signal,
+						childrenDir,
+						prompt: acpContentBlocks(taskText(request), images),
+						emit,
+						...(ownerTool === undefined
+							? {}
+							: {
+									mcpServers: [
+										{
+											type: "http",
+											name: ownerToolServer,
+											url: ownerTool.url,
+											headers: [],
+										},
+									],
+									allowsPermission: asksForOwnerTool,
+									reviseUpdate: createPrintLikeUpdates(),
+								}),
+						spawn: acpSpawn,
 					});
-				}
-				throw error;
-			}
+				},
+			);
 		}
 		const transcript = createCursorTranscript();
-		let outcome: CommandResult;
-		try {
-			const launch =
-				run === runCommand
-					? launchOutsideWorkspace(
-							command,
-							request.workspace.rootPath,
-							env ?? process.env,
-							"Grok CLI",
-							pathBase,
-							request.workspace.scratchDir,
-						)
-					: undefined;
-			outcome = await run({
-				command: launch?.command ?? command,
-				args: cursorArgs(request),
-				cwd: request.workspace.rootPath,
-				input: taskText(request),
-				signal: request.signal,
-				env: launch?.env,
-				blocked: launch?.blocked,
-				childrenDir,
-				onLine: (line) => {
-					for (const step of transcript.push(line)) emit(step);
-				},
-			});
-		} catch (error) {
-			if (isMissingCommand(error)) {
-				throw new RunnerFailedError({
-					reason: "agent",
-					detail: `这台电脑上找不到 Grok CLI（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
-				});
-			}
-			throw error;
-		}
-		if (request.signal.aborted) {
-			throw request.signal.reason ?? new Error("aborted");
-		}
-		return finishCli("Grok CLI", transcript.finish(), outcome);
+		const outcome = await withCli(
+			{ ...cli, injected: run !== runCommand },
+			(launch) =>
+				run({
+					...launch,
+					args: cursorArgs(request),
+					cwd: workspace.rootPath,
+					input: taskText(request),
+					signal,
+					childrenDir,
+					onLine: (line) => {
+						for (const step of transcript.push(line)) emit(step);
+					},
+				}),
+		);
+		signal.throwIfAborted();
+		return finishCli(cli.program, transcript.finish(), outcome);
 	};

@@ -55,8 +55,9 @@ import {
 } from "../runs/index.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { OwnerAsk } from "./OwnerAsk.tsx";
-import { RecoveryActions, recoverable } from "./RunActions.tsx";
+import { RecoveryActions } from "./RunActions.tsx";
 import { StepList, StopButton } from "./RunParts.tsx";
+import { recoverable } from "./recoverable.ts";
 
 const useNow = (ticking: boolean) => {
 	const [now, setNow] = useState(() => Date.now());
@@ -289,8 +290,8 @@ function AnsweredLine({
 			{ask.auto
 				? t("已自动允许", "auto-allowed")
 				: ask.allowed
-					? t("允许了", "allowed")
-					: t("拒绝了", "refused")}{" "}
+					? t("已允许", "allowed")
+					: t("已拒绝", "refused")}{" "}
 			<code className="run-code">{ask.command}</code>
 		</li>
 	);
@@ -568,7 +569,7 @@ export const RunGroup = memo(
 			runs.length === 1 && !hasFailedSteps && appearance.state === "succeeded";
 		const title = compact
 			? expanded
-				? t("收起执行记录", "Collapse run history")
+				? t("收起记录", "Collapse history")
 				: groupSummary(plain, true)
 			: summary;
 		const outside =
@@ -646,7 +647,7 @@ export const RunGroup = memo(
 						run.restartSteps?.length ? (
 							<p key={run.id} className="run-recovery-note" role="status">
 								{t(
-									`${memberDisplayName(memberById, run.agentId)} 已从头重新运行，上次做过的修改可能会再做一遍。`,
+									`${memberDisplayName(memberById, run.agentId)} 已从头重跑，可能重复修改。`,
 									`${memberDisplayName(memberById, run.agentId)} restarted and may repeat edits.`,
 								)}
 							</p>
@@ -700,7 +701,7 @@ export const RunGroup = memo(
 										data-copy="permission"
 									>
 										{t(
-											`已允许。「${computerOf(row)}」上线后继续。`,
+											`已允许，「${computerOf(row)}」上线后继续。`,
 											`Allowed. Continues when “${computerOf(row)}” is online.`,
 										)}
 									</p>

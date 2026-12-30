@@ -41,10 +41,10 @@ function runOf(
 test("a waiting run reads as waking on a cloud sandbox and as waiting to connect elsewhere", (context) => {
 	context.after(() => applyLanguage("zh-CN", []));
 	applyLanguage("zh-CN", []);
-	assert.equal(headline("waiting", cloud), "正在唤醒");
+	assert.equal(headline("waiting", cloud), "唤醒中");
 	assert.equal(headline("waiting", laptop), "等待连接");
 	assert.equal(headline("waiting"), "等待连接");
-	assert.equal(headline("running", cloud), "正在工作");
+	assert.equal(headline("running", cloud), "工作中");
 	applyLanguage("en", []);
 	assert.equal(headline("waiting", cloud), "Waking");
 	assert.equal(headline("waiting", laptop), "Waiting for connection");
@@ -76,7 +76,7 @@ test("a retry that waits for its cloud sandbox reads as waking in the group summ
 	applyLanguage("zh-CN", []);
 	assert.equal(
 		groupSummary([failed, waking], false, hostOf),
-		"1 个 Agent · 第 2 次正在唤醒",
+		"1 个 Agent · 第 2 次唤醒中",
 	);
 	assert.equal(groupSummary([failed, waking]), "1 个 Agent · 第 2 次等待连接");
 	applyLanguage("en", []);

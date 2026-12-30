@@ -1,4 +1,3 @@
-import type { ArtifactId, EditionId } from "@pupa/contract/ids.ts";
 import type { MessageImage } from "@pupa/contract/images.ts";
 import { type Caller, may } from "@pupa/contract/orgs.ts";
 import {
@@ -6,7 +5,6 @@ import {
 	invitePermission,
 	latestArtifacts,
 	latestEdition,
-	type RoomArtifactRecord,
 } from "@pupa/contract/room.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
 import {
@@ -16,6 +14,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { locale, t } from "../../i18n.ts";
@@ -32,9 +31,7 @@ import { ContextCard } from "../context/index.ts";
 import {
 	ArtifactPanel,
 	ArtifactProof,
-	type ColophonDraft,
 	DeliveryColophon,
-	emptyColophonDraft,
 } from "../deliverables/index.ts";
 import { AddAgentDialog } from "../machines/index.ts";
 import { Composer } from "./Composer.tsx";
@@ -45,16 +42,18 @@ import { HistoryPages, historyPages } from "./message-pages.ts";
 import { reconnectAction, reconnectReason, roomBanner } from "./room-banner.ts";
 import { useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
+import { useProofPane } from "./use-proof-pane.ts";
 
 type RoomDialog = "none" | "add-agent" | "invite";
 
-type ProofPane =
-	| { kind: "colophon"; editionId?: EditionId; justFinalized?: boolean }
-	| {
-			kind: "artifact";
-			artifactId: ArtifactId;
-			returnToColophon?: { editionId?: EditionId };
-	  };
+function listenNetwork(changed: () => void) {
+	window.addEventListener("offline", changed);
+	window.addEventListener("online", changed);
+	return () => {
+		window.removeEventListener("offline", changed);
+		window.removeEventListener("online", changed);
+	};
+}
 
 export const RoomView = ({
 	me,
@@ -116,114 +115,38 @@ export const RoomView = ({
 	const citeAttachment = useCallback((image: MessageImage) => {
 		setCited((prev) => ({ seq: (prev?.seq ?? 0) + 1, image }));
 	}, []);
-	const [offline, setOffline] = useState(() => navigator.onLine === false);
+	const offline = useSyncExternalStore(
+		listenNetwork,
+		() => navigator.onLine === false,
+	);
 	const [stalledLong, setStalledLong] = useState(false);
 	useEffect(() => {
-		if (connection !== "reconnecting" || stalledSinceMs === null) {
-			setStalledLong(false);
-			return;
-		}
-		const remaining = 15_000 - (Date.now() - stalledSinceMs);
-		if (remaining <= 0) {
-			setStalledLong(true);
-			return;
-		}
-		const timer = setTimeout(() => setStalledLong(true), remaining);
-		return () => clearTimeout(timer);
-	}, [connection, stalledSinceMs]);
-	useEffect(() => {
-		const onOffline = () => setOffline(true);
-		const onOnline = () => setOffline(false);
-		window.addEventListener("offline", onOffline);
-		window.addEventListener("online", onOnline);
+		if (stalledSinceMs === null) return;
+		const timer = setTimeout(
+			() => setStalledLong(true),
+			stalledSinceMs + 15_000 - Date.now(),
+		);
 		return () => {
-			window.removeEventListener("offline", onOffline);
-			window.removeEventListener("online", onOnline);
+			clearTimeout(timer);
+			setStalledLong(false);
 		};
-	}, []);
+	}, [stalledSinceMs]);
 	const rail = useMemberRail();
 	const [panel, setPanel] = useState<"discussion" | "files" | "agreement">(
 		"discussion",
 	);
-	const [proofPane, setProofPane] = useState<ProofPane | null>(null);
-	const opener = useRef<HTMLElement | null>(null);
-	function rememberOpener() {
-		const active = document.activeElement;
-		if (
-			active instanceof HTMLElement &&
-			active !== document.body &&
-			!active.closest(".artifact-proof")
-		) {
-			opener.current = active;
-			return true;
-		}
-		return false;
-	}
-	useLayoutEffect(() => {
-		if (proofPane !== null || !opener.current) return;
-		const target = opener.current;
-		opener.current = null;
-		if (target.isConnected) target.focus({ preventScroll: true });
-		if (document.activeElement !== target) {
-			document
-				.querySelector<HTMLElement>(".artifact-compact-toggle")
-				?.focus({ preventScroll: true });
-		}
-	}, [proofPane]);
-	// The POST may finish before the room stream. Keep its id even if the sheet closes.
-	const [confirmedId, setConfirmedId] = useState<EditionId>();
-	const [saving, setSaving] = useState(false);
-	const stream = useRef(0);
-	useLayoutEffect(() => {
-		if (connection !== "live") {
-			stream.current++;
-			setProofPane((current) =>
-				current?.kind === "colophon" && current.justFinalized
-					? { ...current, justFinalized: false }
-					: current,
-			);
-		}
-	}, [connection]);
-	const pendingId =
-		confirmedId !== undefined && !state.editions.has(confirmedId)
-			? confirmedId
-			: undefined;
-	const [colophonDraft, setColophonDraft] =
-		useState<ColophonDraft>(emptyColophonDraft);
-	const [unavailable, setUnavailable] = useState<ReadonlySet<ArtifactId>>(
-		() => new Set(),
-	);
-	const onPreviewResult = useCallback((id: ArtifactId, failed: boolean) => {
-		setUnavailable((current) => {
-			if (current.has(id) === failed) return current;
-			const next = new Set(current);
-			if (failed) {
-				next.add(id);
-			} else {
-				next.delete(id);
-			}
-			return next;
-		});
-	}, []);
-	const previewId =
-		proofPane?.kind === "artifact" ? proofPane.artifactId : null;
+	const proof = useProofPane({
+		deliveryId: delivery.id,
+		state,
+		connection,
+		rail,
+	});
+	const { pane, pendingId, submission } = proof;
+	const previewId = pane?.kind === "artifact" ? pane.artifactId : null;
 	const selectedEditionId =
-		proofPane?.kind === "colophon" ? (proofPane.editionId ?? null) : null;
+		pane?.kind === "colophon" ? (pane.editionId ?? null) : null;
 	const preview =
 		previewId === null ? undefined : state.artifacts.get(previewId);
-	const selectProof = (artifact: RoomArtifactRecord) => {
-		const external = rememberOpener();
-		if (rail.open) rail.toggle();
-		setProofPane((current) => ({
-			kind: "artifact",
-			artifactId: artifact.id,
-			...(!external &&
-			current?.kind === "artifact" &&
-			current.returnToColophon !== undefined
-				? { returnToColophon: current.returnToColophon }
-				: {}),
-		}));
-	};
 	const latest = latestArtifacts(state);
 	const review = reviewOf(state);
 	const currentEdition = latestEdition(state);
@@ -231,47 +154,6 @@ export const RoomView = ({
 		pendingId !== undefined
 			? t("已定稿 · 同步中", "Signed off · Syncing")
 			: formatReviewLabel(review, currentEdition?.number);
-	function selectEdition(editionId = pendingId) {
-		if (editionId !== undefined && !state.editions.has(editionId)) {
-			setConfirmedId(editionId);
-		}
-		setProofPane({
-			kind: "colophon",
-			...(editionId === undefined ? {} : { editionId }),
-		});
-	}
-	function openColophon(editionId = pendingId) {
-		rememberOpener();
-		if (rail.open) rail.toggle();
-		selectEdition(
-			editionId ?? (review === "final" ? currentEdition?.id : undefined),
-		);
-	}
-	function toggleColophon() {
-		if (proofPane?.kind === "colophon") {
-			setProofPane(null);
-			return;
-		}
-		openColophon();
-	}
-	const submissionStream = stream.current;
-	function onFinalized(editionId: EditionId) {
-		setConfirmedId(editionId);
-		setColophonDraft((current) =>
-			current === colophonDraft ? emptyColophonDraft : current,
-		);
-		const focus = document.activeElement;
-		if (focus && focus !== document.body && !focus.closest(".artifact-proof")) {
-			return;
-		}
-		const justFinalized =
-			connection === "live" && stream.current === submissionStream;
-		setProofPane((current) =>
-			current === proofPane
-				? { kind: "colophon", editionId, justFinalized }
-				: current,
-		);
-	}
 	const loaded = state.lastSeq > 0;
 	useEffect(() => {
 		if (loaded) onReview(delivery.id, review);
@@ -300,11 +182,19 @@ export const RoomView = ({
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
 			? t(
-					"已有服务器 Agent，邀请需有运行权限。你发出的未用链接已失效。",
-					"Inviting members now requires permission to run server agents. Your unused invite links have expired.",
+					"邀请须有服务器 Agent 运行权限，你未用的链接已失效。",
+					"Inviting now requires permission to run server agents. Your unused links have expired.",
 				)
 			: null;
 	const showRail = rail.open && state.members.length > 0;
+	const roster = {
+		deliveryId: delivery.id,
+		state,
+		blocked,
+		resting,
+		selfId: self?.id,
+		inviteNote,
+	};
 
 	return (
 		<div className="room" data-members={showRail ? "open" : "closed"}>
@@ -336,12 +226,7 @@ export const RoomView = ({
 							)}
 						</div>
 						<MemberPanel
-							deliveryId={delivery.id}
-							state={state}
-							blocked={blocked}
-							resting={resting}
-							selfId={self?.id}
-							inviteNote={inviteNote}
+							{...roster}
 							wide={rail.wide}
 							onInvite={
 								permission.kind === "allowed"
@@ -352,7 +237,7 @@ export const RoomView = ({
 							open={showRail}
 							railId={rail.railId}
 							onToggle={() => {
-								setProofPane(null);
+								proof.close();
 								rail.toggle();
 							}}
 						/>
@@ -413,13 +298,15 @@ export const RoomView = ({
 								</button>
 								<ArtifactPanel
 									deliveryId={delivery.id}
-									syncingEdition={pendingId !== undefined || saving}
+									syncingEdition={pendingId !== undefined}
+									submission={submission}
+									previewId={previewId}
 									artifacts={latest}
-									unavailable={unavailable}
+									unavailable={proof.unavailable}
 									state={state}
 									memberById={memberById}
 									canAccept={self !== undefined}
-									onPreview={selectProof}
+									onPreview={proof.openArtifact}
 									open={panel === "files"}
 									setOpen={(value) => setPanel(value ? "files" : "discussion")}
 								/>
@@ -438,8 +325,13 @@ export const RoomView = ({
 									type="button"
 									className="colophon-toggle"
 									aria-label={t("交付印本", "Delivery edition")}
-									aria-expanded={proofPane?.kind === "colophon"}
-									onClick={toggleColophon}
+									aria-expanded={pane?.kind === "colophon"}
+									disabled={!loaded}
+									onClick={() =>
+										pane?.kind === "colophon"
+											? proof.close()
+											: proof.openColophon()
+									}
 								>
 									<VersionsIcon />
 									<span className="tab-long">
@@ -476,8 +368,8 @@ export const RoomView = ({
 								state={state}
 								memberById={memberById}
 								selfId={self?.id}
-								onPreview={selectProof}
-								onOpenEdition={openColophon}
+								onPreview={proof.openArtifact}
+								onOpenEdition={proof.openColophon}
 								blocked={blocked}
 								onCiteAttachment={sending ? undefined : citeAttachment}
 							/>
@@ -493,7 +385,7 @@ export const RoomView = ({
 							onSendingChange={setSending}
 						/>
 					</div>
-					{proofPane?.kind === "artifact" && preview && (
+					{pane?.kind === "artifact" && preview && (
 						<ArtifactProof
 							deliveryId={delivery.id}
 							deliveryTitle={delivery.title}
@@ -503,23 +395,22 @@ export const RoomView = ({
 							canAccept={self !== undefined && pendingId === undefined}
 							latestCount={latest.length}
 							review={review}
-							onSelect={selectProof}
-							onPreviewResult={onPreviewResult}
-							onOpenColophon={() => openColophon()}
-							onFinalized={onFinalized}
-							draft={colophonDraft}
-							saving={saving}
-							onSavingChange={setSaving}
+							onSelect={proof.openArtifact}
+							onPreviewResult={proof.onPreviewResult}
+							onOpenColophon={() => proof.openColophon()}
+							onFinalized={proof.onFinalized}
+							draft={proof.draft}
+							submission={submission}
 							onReturnToColophon={
-								proofPane.returnToColophon !== undefined
-									? () => openColophon(proofPane.returnToColophon?.editionId)
+								pane.returnToColophon !== undefined
+									? () => proof.openColophon(pane.returnToColophon?.editionId)
 									: undefined
 							}
-							onClose={() => setProofPane(null)}
+							onClose={proof.close}
 							modal={!rail.wide}
 						/>
 					)}
-					{proofPane?.kind === "colophon" && (
+					{pane?.kind === "colophon" && (
 						<DeliveryColophon
 							delivery={delivery}
 							state={state}
@@ -536,47 +427,29 @@ export const RoomView = ({
 								</HistoryPages>
 							)}
 							canAccept={self !== undefined && pendingId === undefined}
-							editionId={proofPane.editionId}
-							draft={colophonDraft}
-							onDraftChange={setColophonDraft}
-							saving={saving}
-							onSavingChange={setSaving}
-							onFinalized={onFinalized}
+							editionId={pane.editionId}
+							draft={proof.draft}
+							onDraftChange={proof.setDraft}
+							submission={submission}
+							onFinalized={proof.onFinalized}
 							justFinalized={
-								proofPane.justFinalized === true &&
+								pane.justFinalized === true &&
 								connection === "live" &&
 								self !== undefined &&
-								currentEdition?.id === proofPane.editionId &&
+								currentEdition?.id === pane.editionId &&
 								currentEdition?.finalizedBy === self.id
 							}
-							onSelectEdition={selectEdition}
-							onOpenArtifact={(artifact) => {
-								if (rail.open) {
-									rail.toggle();
-								}
-								setProofPane({
-									kind: "artifact",
-									artifactId: artifact.id,
-									returnToColophon: { editionId: proofPane.editionId },
-								});
-							}}
-							onClose={() => setProofPane(null)}
+							onSelectEdition={proof.selectEdition}
+							onOpenArtifact={(artifact) =>
+								proof.openArtifact(artifact, { editionId: pane.editionId })
+							}
+							onClose={proof.close}
 							modal={!rail.wide}
 						/>
 					)}
 				</div>
 			</div>
-			{showRail && (
-				<MemberRail
-					id={rail.railId}
-					deliveryId={delivery.id}
-					state={state}
-					blocked={blocked}
-					resting={resting}
-					selfId={self?.id}
-					inviteNote={inviteNote}
-				/>
-			)}
+			{showRail && <MemberRail id={rail.railId} {...roster} />}
 			{dialog === "add-agent" && (
 				<AddAgentDialog
 					members={state.members}

@@ -39,6 +39,6 @@ test("中文名称可改提及名，减少动态时保留运行文字", async ({
 	await expect(motion).toHaveCSS("animation-name", "spin");
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await expect(motion).toHaveCSS("animation-name", "none");
-	await expect(run).toContainText("正在工作");
+	await expect(run).toContainText("工作中");
 	await run.getByRole("button", { name: "停止" }).click();
 });

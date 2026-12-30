@@ -118,7 +118,7 @@ test("failed photos keep their slot, retry and download target the current image
 	if (!url) throw new Error("Expected a loaded image");
 	await page.route(`**${url}`, (route) => route.abort());
 	await page.reload();
-	await expect(timeline(page).getByText("图片加载失败")).toBeVisible();
+	await expect(timeline(page).getByText("图片载入失败")).toBeVisible();
 	await thumb.click();
 	const box = lightbox(page);
 	await expect(box.getByRole("link", { name: "下载 one.png" })).toHaveAttribute(

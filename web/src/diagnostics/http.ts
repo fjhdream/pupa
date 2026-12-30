@@ -13,6 +13,7 @@ import {
 import type { RequestId, TraceId } from "@pupa/contract/ids.ts";
 import {
 	getDiagnosticAccountEpoch,
+	lookupIds,
 	recordHttpCorrelation,
 	webDiagnostics,
 } from "./hub.ts";
@@ -174,20 +175,4 @@ export function captureResponseCorrelation(
 
 export const causalFromClientError = (
 	error: ClientError,
-): Partial<CausalContext> | undefined => {
-	const includeEdgeIds = error.requestId === undefined;
-	return error.traceId ||
-		error.requestId ||
-		(includeEdgeIds && (error.otelTraceId || error.edgeRequestId))
-		? {
-				...(error.traceId ? { traceId: error.traceId } : {}),
-				...(error.requestId ? { requestId: error.requestId } : {}),
-				...(includeEdgeIds && error.otelTraceId
-					? { otelTraceId: error.otelTraceId }
-					: {}),
-				...(includeEdgeIds && error.edgeRequestId
-					? { edgeRequestId: error.edgeRequestId }
-					: {}),
-			}
-		: undefined;
-};
+): Partial<CausalContext> | undefined => lookupIds(error);

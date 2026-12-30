@@ -40,15 +40,14 @@ import {
 	type CliRunnerOptions,
 	type CommandResult,
 	type CommandRun,
-	confineHookCommand,
+	cliError,
+	cliFailure,
+	clipSummary,
 	finishCli,
-	isMissingCommand,
 	launchOutsideWorkspace,
-	refreshHookInterpreter,
 	runCommand,
-	selectHookExecutable,
-	withoutNodeStartup,
 } from "./command.ts";
+import { withoutNodeStartup } from "./command-lookup.ts";
 import {
 	agentEnvironment,
 	agentTools,
@@ -58,6 +57,11 @@ import {
 	prepareScratchDir,
 	sandboxFor,
 } from "./confine.ts";
+import {
+	confineHookCommand,
+	refreshHookInterpreter,
+	selectHookExecutable,
+} from "./hook-command.ts";
 import { projectNotes } from "./project-notes.ts";
 
 const summaryKeys = [
@@ -72,7 +76,6 @@ const summaryKeys = [
 	"prompt",
 	"skill",
 ] as const;
-const summaryLength = 160;
 const confineHookSource = fileURLToPath(
 	new URL("./confine-hook.ts", import.meta.url),
 );
@@ -146,17 +149,12 @@ export type SdkEvent =
 
 const typeOf = (value: unknown) => Typed.safeParse(value).data?.type;
 
-const clip = (text: string) => {
-	const flat = text.replace(/\s+/g, " ").trim();
-	return flat.length <= summaryLength
-		? flat
-		: `${flat.slice(0, summaryLength - 1)}…`;
-};
-
 const summarize = (input: Record<string, unknown>) => {
 	for (const key of summaryKeys) {
 		const value = input[key];
-		if (typeof value === "string" && value.trim() !== "") return clip(value);
+		if (typeof value === "string" && value.trim() !== "") {
+			return clipSummary(value);
+		}
 	}
 	return "";
 };
@@ -691,6 +689,10 @@ export async function* openAgentSession({
 					versionText += `${line}\n`;
 				},
 			});
+			abortController.signal.throwIfAborted();
+			if (version.code !== 0) {
+				throw cliFailure(version, "Claude Code 退出了，没有留下回复。");
+			}
 			if (!claudeVersionSupported(`${versionText}\n${version.stderr}`)) {
 				throw new RunnerFailedError({
 					reason: "agent",
@@ -756,9 +758,7 @@ export const createClaudeCodeRunner =
 			for (;;) {
 				const next = await session.next();
 				if (next.done) {
-					if (request.signal.aborted) {
-						throw request.signal.reason ?? new Error("aborted");
-					}
+					request.signal.throwIfAborted();
 					return finishCli(
 						"Claude Code",
 						reply === undefined
@@ -772,13 +772,7 @@ export const createClaudeCodeRunner =
 				else for (const step of event.steps) emitStep(step);
 			}
 		} catch (error) {
-			if (isMissingCommand(error)) {
-				throw new RunnerFailedError({
-					reason: "agent",
-					detail: `这台电脑上找不到 Claude Code（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
-				});
-			}
-			throw error;
+			throw cliError(error, "Claude Code", command);
 		} finally {
 			// A throw while reading a yielded message leaves the generator
 			// suspended. Closing it removes the prompt file and stops a

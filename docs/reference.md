@@ -37,11 +37,11 @@
 | 添加在自己机器上运行的 Agent               | 能                              | 能                              |
 
 - 能添加服务器上 Agent 的人，是交付所在团队的所有者和管理员（前提是当前部署启用了服务器 Agent，或该团队已有服务器 Agent 权限）。
-- 添加在云端沙箱里运行的 Agent 时，服务器要配置了云端沙箱，见[让 Agent 在云端沙箱里运行](how-to.md#让-agent-在云端沙箱里运行)。只能选 Claude Code，工作区固定是 Pupa 远程工作桌，不用勾选同意框。交付里的每个人都能 @ 它，花的是服务器配置的模型密钥的额度。
-- 交付邀请能把团队外的人带进交付。用交付邀请链接新建的账号，同时成为这个交付所在团队的成员。已有账号接受别的团队的交付邀请时，只加入这个交付，不加入那个团队。这样的交付在侧栏「其他团队的交付」下面。
+- 添加在云端沙箱里运行的 Agent 时，服务器要配置了云端沙箱，见[让 Agent 在云端沙箱里运行](how-to.md#让-agent-在云端沙箱里运行)。只能选 Claude Code，工作区固定是远程工作桌，不用勾选同意框。交付里的每个人都能 @ 它，花的是服务器配置的模型密钥的额度。
+- 交付邀请能把团队外的人带进交付。用交付邀请链接新建的账号，同时成为这个交付所在团队的成员。已有账号接受别的团队的交付邀请时，只加入这个交付，不加入那个团队。这样的交付在侧栏「其他团队」下面。
 - 服务器上的 Agent 在服务器上运行命令。交付里的每个人都能 @ 它。所以交付里有它时，只有能添加它的人能邀请新成员。有人添加服务器上的 Agent 时，不能添加它的人发出、还没用掉的邀请链接立即失效。所有者在「成员」面板里能看到这个原因。
-- 添加在机器上运行的 Agent 时，这台机器要连着，而且所选程序要显示「可以正常使用」，见[连接门禁](agents.md#连接门禁)。还要先勾选同意框，同意交付里的所有人让它在这台机器上运行命令，否则不能添加。交付里的每个人，包括以后加入的人，都能 @ 它在那台电脑上运行命令。花的是机器主人在所选程序上的额度。Claude Code 用 Claude 的额度。Codex 用 Codex 的额度。Grok CLI 用 Grok 的额度。Antigravity CLI 用这台电脑上已经登录的额度。登录留在这台电脑上，Pupa 不收集密钥。程序还在检查或还不能用时，@ 它的消息发不出去。
-- 每个 Agent 使用自己独立的工作区。服务器上的 Agent 固定使用 Pupa 远程工作桌。机器上的 Agent 默认使用远程工作桌，也可以选择这台机器启动时通过 `--mount` 授权的本机挂载目录。
+- 添加在机器上运行的 Agent 时，这台机器要连着，而且所选程序要显示「可用」，见[连接门禁](agents.md#连接门禁)。还要先勾选同意框，同意交付里的所有人让它在这台机器上运行命令，否则不能添加。交付里的每个人，包括以后加入的人，都能 @ 它在那台电脑上运行命令。花的是机器主人在所选程序上的额度。Claude Code 用 Claude 的额度。Codex 用 Codex 的额度。Grok CLI 用 Grok 的额度。Antigravity CLI 用这台电脑上已经登录的额度。登录留在这台电脑上，Pupa 不收集密钥。程序还在检查或还不能用时，@ 它的消息发不出去。
+- 每个 Agent 使用自己独立的工作区。服务器上的 Agent 固定使用远程工作桌。机器上的 Agent 默认使用远程工作桌，也可以选择这台机器启动时通过 `--mount` 授权的本机挂载目录。
 - 远程工作桌不同步 Git 仓库和工作树，在哪一层都一样。目录里有 `.git` 就算仓库，空的 `.git` 不算。
   - 普通目录变成仓库以后，下一次推送把里面的文件从服务器的文件清单里去掉。别的电脑下一次拉取时，删掉自己同步来的这些普通文件，但不动已经是仓库的目录。
   - 旧版机器程序把仓库当普通文件同步过。新版拉取时跳过这些文件，所以没有这个仓库的电脑上不会出现它，要重新克隆。共用一个工作区的电脑要一起更新，因为旧版仍会按清单删除仓库里的文件。
@@ -161,7 +161,7 @@
 | `startup --events …`                         | 把历史直接写进 PostgreSQL，看服务启动要多久、占多少内存。                                                                                                        |
 | `retry`                                      | 第一次已经存进库、但回复丢了的消息、步骤和结果，再发一次后库里有几份。                                                                                           |
 
-- 页面的连接按 Chrome 的 EventSource 和 `web/src/features/rooms/room-feed.ts` 的做法重连：断开 3 秒后带着 `Last-Event-ID` 重连，被拒绝时按 0.5 秒到 8 秒退避，带着 `?after=` 重开。
+- 页面的连接按 Chrome 的 EventSource 和 `web/src/features/rooms/feed-stream.ts` 的做法重连：断开 3 秒后带着 `Last-Event-ID` 重连，被拒绝时按 0.5 秒到 8 秒退避，带着 `?after=` 重开。
 - 机器用的是真实的机器程序 `src/machine/run-machine.ts`，换了一个假的运行器。它按触发消息里写的 `steps=` 和 `every=` 交回步骤，再回复。
 - 一个本机地址只有大约 16000 个临时端口。要开更多连接时加 `--addresses 127.0.0.1,127.0.0.2`，第二个地址要先加在 `lo0` 上。
 - `--db-delay-ms` 在服务和 PostgreSQL 之间每个方向加一段延迟，模拟云上不在同一台机器上的数据库。
@@ -209,19 +209,19 @@ Machine 2.7 加了 `GET /api/machine/self`。机器程序或桌面应用带上�
 
 `pnpm contract:record` 把当前版本的样本录进 `packages/contract/src/fixtures/<客户端>/<MAJOR>.<MINOR>.json`。录好的样本不再改。`pnpm check` 会用今天的代码去读还在服务范围内的每个版本的样本，并读所有版本里存进库的事件。
 
-页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：浏览器显示「Pupa 已经更新」和「刷新页面」按钮，桌面版提示在 Pupa 菜单中检查更新，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求用 `versionHeaders` 带上这份代码的版本号。Playwright 在 `playwright.config.ts` 中给请求加上当前页面的契约版本。
+页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：浏览器显示「Pupa 已更新」和「刷新」按钮，桌面版提示在 Pupa 菜单中检查更新，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求用 `versionHeaders` 带上这份代码的版本号。Playwright 在 `playwright.config.ts` 中给请求加上当前页面的契约版本。
 
 1. 只做加法时，旧版本照常能用。例如 web 5.1.0 给机器上的 Agent 的 `host` 加了可选的 `sandbox`，表示服务在云端沙箱里替它运行机器程序；5.0 的页面读不到这个字段，照样把它当成一台机器显示。
-2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，刷新页面后才能看到全部内容」。桌面版遇到这种事件时提示更新应用，而不是刷新。页面收到不认识的错误码时，显示服务给的说明。
+2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，请刷新。」。桌面版遇到这种事件时提示更新应用，而不是刷新。页面收到不认识的错误码时，显示服务给的说明。
 3. 破坏性的改动分三步：先加新的形状，新旧都接受，升 MINOR；再改页面和机器程序；最后删掉旧的形状，升 MAJOR，并把 `oldestMajor` 抬到新的 MAJOR。例如 `machineApi` 里的 `jobs`、`programs` 和 `held` 只有 1.x 的机器程序调用过，服务端已经不再实现，但 2.x 的样本还写着它们，所以要等到 3.0.0 才能从契约里删掉。
 4. 事件按写进数据库时的样子保存，以后不改写。读库都经过 `src/server/stored-event.ts`，旧的形状在那里转成新的。已经存进库的事件种类和字段不能删，不管 `oldestMajor` 是多少。
 
 ## 代码结构
 
-- `packages/contract/` 是 pnpm workspace 里的 `@pupa/contract` 包，是服务端、浏览器和机器程序共用的契约。界面按包名 `@pupa/contract/…` 引用它，服务端、机器程序和桌面应用按相对路径引用 `packages/contract/src/`，这样 Node 不用到 `node_modules` 里去读 `.ts` 文件。`web-api.ts` 是浏览器调用的接口，`machine-api.ts` 是机器程序的协议，`errors.ts` 是两者共用的错误码。每条路由只在 `webApi` 或 `machineApi` 路由表里写一次，形状由 `route.ts` 定义：服务端用 `mount` 挂载它，页面用 `call` 调用它。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。`scripts/boundaries.test.ts` 规定 `src/` 下各目录可以 import 哪些目录。
-- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。`store.ts` 定义 `Store` 边界，包含事件、快照、CQRS 读模型、事务发件箱、房间租约、持久运行、工作区与产物和图片凭据。每个模块的方法写在 `modules/<模块>/store.ts` 里，它的表长什么样（zod 行结构和记录类型）写在同目录的 `rows.ts` 里。`storeOver` 把各模块的方法拼成一个 `Store`，自己只留连接、事务、迁移和发件箱。`sql-values.ts` 是各模块共用的 SQL 取值解析。`store-postgres.ts` 打开 PostgreSQL 连接池并执行 `migrations/postgres/` 里的迁移。`event-stream.ts` 实现基于 PostgreSQL `LISTEN/NOTIFY` 的跨节点只追加事件流与测试用内存流适配器。`modules/images/object-store.ts` 实现 S3 SigV4 直传存储与本地签名目录存储适配器。
+- `packages/contract/` 是 pnpm workspace 里的 `@pupa/contract` 包，是服务端、浏览器和机器程序共用的契约。界面按包名 `@pupa/contract/…` 引用它，服务端、机器程序和桌面应用按相对路径引用 `packages/contract/src/`，这样 Node 不用到 `node_modules` 里去读 `.ts` 文件。`web-api.ts` 是浏览器调用的接口，`machine-api.ts` 是机器程序的协议，`errors.ts` 是两者共用的错误码。每条路由只在 `webApi` 或 `machineApi` 路由表里写一次，形状由 `route.ts` 定义：服务端用 `mount` 挂载它，页面用 `call` 调用它。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room-reducer.ts` 的 `reduceRoom` 把事件折叠成房间状态，`room.ts` 统一导出房间的类型和函数。`scripts/boundaries.test.ts` 规定 `src/` 下各目录可以 import 哪些目录。
+- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。`store.ts` 定义 `Store` 边界，包含事件、快照、CQRS 读模型、事务发件箱、房间租约、持久运行、工作区与产物和图片凭据。每个模块的方法写在 `modules/<模块>/store.ts` 里，它的表长什么样（zod 行结构和记录类型）写在同目录的 `rows.ts` 里。`storeOver` 把各模块的方法拼成一个 `Store`，自己只留连接、事务、迁移和发件箱。`sql-values.ts` 是各模块共用的 SQL 取值解析。`store-postgres.ts` 打开 PostgreSQL 连接池并执行 `migrations/postgres/` 里的迁移。`event-stream.ts` 实现基于 PostgreSQL `LISTEN/NOTIFY` 的跨节点只追加事件流与测试用内存流适配器。`modules/images/object-store.ts` 定义对象存储接口，`s3-object-store.ts` 实现 S3 SigV4 直传，`directory-object-store.ts` 实现本地签名目录存储。
 - `src/server/modules/` 按限界上下文分模块。`accounts` 是账号和会话，`orgs` 是团队，`rooms` 是交付、时间线、邀请和 `decisions.ts`，`runs` 是持久运行和机器，`workspaces` 是 Agent 工作区与产物，`images` 是图片和对象存储。模块外的代码只能 import 模块的 `index.ts`，测试可以直接 import 模块内部。组合根 `app.ts`、`start.ts` 和共享基础设施（`store.ts`、`http.ts`、`event-stream.ts` 等）留在 `src/server/` 根目录。`scripts/boundaries.test.ts` 检查这条规则和每个模块的 SQL 只命名自己的表，还要求每个文件不超过 800 行（import 不算）、每个模块的源码不超过 160 KB。已经超过的文件记在基线里，只能缩不能涨。搬文件用 `node scripts/move-files.ts <旧路径>=<新路径> …`，它改写所有相对路径、补齐模块的 `index.ts`，再跑 `pnpm format`。`node scripts/move-only-check.ts <基准提交>` 检查改动只是搬家：去掉类型后的代码、import 绑定和路径指向都和基准相同。
-- `src/server/modules/rooms/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`modules/rooms/room.ts` 和 `modules/rooms/rooms.ts` 把每个交付建模为按需激活、快照恢复、空闲驱逐并受单调 `epoch` 租约保护的虚拟 Actor。`modules/runs/durable-runs.ts` 负责发件箱投递、持久运行租约续期与回收、服务器 worker 拉取以及机器心跳调谐。
+- `src/server/modules/rooms/decisions.ts` 和旁边的 `*-decisions.ts`、`placement.ts`、`recovery.ts`、`run-end.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`modules/rooms/room.ts` 和 `modules/rooms/rooms.ts` 把每个交付建模为按需激活、快照恢复、空闲驱逐并受单调 `epoch` 租约保护的虚拟 Actor。`modules/runs/durable-runs.ts` 组装运行协调器。运行的结束、等待和恢复只在 `run-transitions.ts` 里写一次。`outbox-drain.ts` 投递发件箱，`run-sweep.ts` 定时处理到期的运行，`boot-adoption.ts` 在启动时接管房间记得的运行。`server-worker.ts` 和 `server-run.ts` 在服务器上运行 Agent。`machine-pull.ts`、`machine-dispatch.ts`、`machine-heartbeat.ts` 和 `machine-reports.ts` 处理机器的拉取、派发、心跳和回报。
 - `src/runtime/` 是服务和机器程序共用的 Agent 运行时。`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI，命令为 `claude`。`runners/codex.ts`、`runners/cursor.ts` 和 `runners/antigravity.ts` 对接机器上的 Codex CLI、Grok CLI 和 Antigravity CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
 - `src/server/start.ts` 的 `startServer` 是服务和测试共用的启动入口。`config.ts` 读取并校验服务配置。`app.ts` 的 `createApp` 组装网关、虚拟 Actor、事件流、对象存储和持久运行协调器。
 - `src/server/connect-script.ts` 提供 `GET /connect.sh`，把机器程序编译成 JavaScript，打包进一段 shell 脚本，成员的电脑不用拿到代码就能连上。那台电脑没有 Node.js 24 时，脚本下载 `src/server/node-release.ts` 里写定版本和校验值的那一份。它和 `/healthz` 一样不在 `/api` 下，因为 `curl` 不带契约版本。

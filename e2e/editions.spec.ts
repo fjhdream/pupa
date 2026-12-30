@@ -23,7 +23,7 @@ function colophonAside(page: Page) {
 }
 
 async function ensureFilesPanelOpen(page: Page) {
-	const files = page.getByRole("region", { name: "房间产物" });
+	const files = page.getByRole("region", { name: "交付文件" });
 	const toggle = files.getByRole("button", { name: /交付文件/ });
 	if ((await toggle.getAttribute("aria-expanded")) !== "true") {
 		await toggle.click();
@@ -196,7 +196,7 @@ test("verification requires a result and keeps failure in the manifest and seale
 	await row.click();
 	const proof = page.getByRole("complementary", { name: /文件预览/ });
 	await expect(proof).toContainText("验证失败");
-	await proof.getByRole("button", { name: "打开交付印本" }).click();
+	await proof.getByRole("button", { name: "打开印本" }).click();
 	const colophon = colophonAside(page);
 	const item = colophon.getByRole("button", { name: "查看 单元测试 v1" });
 	await expect(item).toContainText("失败 · pnpm test");
@@ -229,7 +229,7 @@ test("edition v1 to v2 revision lifecycle and read-only historical edition switc
 	).toBeChecked();
 	await expect(registerDialog.getByLabel("类别")).toHaveValue("other");
 	await expect(
-		registerDialog.getByRole("button", { name: "改为登记代码 PR 或提交" }),
+		registerDialog.getByRole("button", { name: "改为登记代码" }),
 	).toBeVisible();
 	await registerDialog
 		.getByLabel("链接地址")
@@ -276,7 +276,7 @@ test("edition v1 to v2 revision lifecycle and read-only historical edition switc
 	const editionSelect = colophon.getByLabel("选择定稿版次");
 	await expect(editionSelect).toHaveValue("");
 	await expect(editionSelect.locator("option").first()).toHaveText(
-		"当前草稿（第 2 版）",
+		"草稿（第 2 版）",
 	);
 
 	await editionSelect.selectOption({ index: 1 });
@@ -306,7 +306,7 @@ test("edition v1 to v2 revision lifecycle and read-only historical edition switc
 	const finalizeConfirm = page.getByRole("dialog", { name: "定稿第 2 版？" });
 	await expect(finalizeConfirm).toContainText("第 1 版");
 	await expect(finalizeConfirm).toContainText("第 2 版");
-	await expect(finalizeConfirm).toContainText("将锁定 2 项交付物快照");
+	await expect(finalizeConfirm).toContainText("将锁定 2 项交付物");
 	await expect(
 		finalizeConfirm.getByRole("button", { name: "取消" }),
 	).toBeFocused();
@@ -325,10 +325,10 @@ test("edition v1 to v2 revision lifecycle and read-only historical edition switc
 	await expect(colophon.locator(".proof-foot")).toContainText("基于第 1 版");
 
 	await colophon.getByRole("button", { name: "发起修订" }).click();
-	const reopenDialog = page.getByRole("dialog", { name: "发起新一轮修订？" });
-	await expect(reopenDialog).toContainText("第 2 版印本将永久保留");
-	await reopenDialog.getByLabel("修订说明（可选）").fill("补充回滚预案");
-	await reopenDialog.getByRole("button", { name: "确认发起修订" }).click();
+	const reopenDialog = page.getByRole("dialog", { name: "发起修订？" });
+	await expect(reopenDialog).toContainText("第 2 版将永久保留");
+	await reopenDialog.getByLabel("说明（可选）").fill("补充回滚预案");
+	await reopenDialog.getByRole("button", { name: "确认修订" }).click();
 	await expect(reopenDialog).not.toBeAttached();
 
 	await expect(sidebarStatus(page, "review")).toHaveText(delivery.title);
@@ -337,7 +337,7 @@ test("edition v1 to v2 revision lifecycle and read-only historical edition switc
 		"基于第 2 版发起了修订：补充回滚预案",
 	);
 	await expect(editionSelect.locator("option").first()).toHaveText(
-		"当前草稿（第 3 版）",
+		"草稿（第 3 版）",
 	);
 	await editionSelect.selectOption({ index: 1 });
 	await expect(colophon.locator(".proof-stamp")).toHaveText("定稿");
@@ -385,7 +385,7 @@ test("zero-file pure discussion delivery can request review and finalize directl
 	await colophon.getByRole("button", { name: "定稿盖章" }).click();
 
 	const confirm = page.getByRole("dialog", { name: "定稿第 1 版？" });
-	await expect(confirm).toContainText("无文件直接定稿");
+	await expect(confirm).toContainText("无文件定稿");
 	await confirm.getByRole("button", { name: "定稿第 1 版" }).click();
 
 	await expect(headerStatus(page)).toHaveText("已定稿 · 第 1 版");
@@ -482,7 +482,7 @@ test("concurrent finalization rejects stale edition via CAS without overwriting 
 		expect(staleResponse.status()).toBe(409);
 
 		await expect(colophon.getByRole("alert")).toContainText(
-			"交付物或定稿版次已变更",
+			"交付物或版次已变更",
 		);
 		await expect(
 			colophon.getByRole("button", { name: "定稿盖章" }),
@@ -623,10 +623,10 @@ test("single-file shortcut clamps >400-char focus, confirms replacement/new edit
 		name: /文件预览 · spec\.md/,
 	});
 	await expect(
-		proof.getByRole("button", { name: "采纳 v2 并定稿交付" }),
+		proof.getByRole("button", { name: "采纳 v2 并定稿" }),
 	).toBeVisible();
 
-	await proof.getByRole("button", { name: "采纳 v2 并定稿交付" }).click();
+	await proof.getByRole("button", { name: "采纳 v2 并定稿" }).click();
 	const confirm1 = page.getByRole("dialog", { name: "定稿第 1 版？" });
 	await expect(confirm1).toContainText(/当前终稿 v1.*新终稿 v2/);
 	await expect(confirm1.getByRole("button", { name: "取消" })).toBeFocused();
@@ -634,7 +634,7 @@ test("single-file shortcut clamps >400-char focus, confirms replacement/new edit
 	await expect(confirm1).not.toBeAttached();
 	await expect(headerStatus(page)).toHaveText("待确认");
 
-	await proof.getByRole("button", { name: "采纳 v2 并定稿交付" }).click();
+	await proof.getByRole("button", { name: "采纳 v2 并定稿" }).click();
 	await confirm1.getByRole("button", { name: "定稿第 1 版" }).click();
 	await expect(headerStatus(page)).toHaveText("已定稿 · 第 1 版");
 	await expect(colophonAside(page).locator(".proof-stamp")).toHaveText("定稿");
@@ -644,7 +644,7 @@ test("single-file shortcut clamps >400-char focus, confirms replacement/new edit
 	await expect(
 		colophonAside(page).getByRole("button", { name: "定稿盖章" }),
 	).toHaveCount(0);
-	await expect(timeline(page)).toContainText("从 v1 改为 v2");
+	await expect(timeline(page)).toContainText("由 v1 改为 v2");
 	await expect(
 		timeline(page).getByRole("button", { name: /第 1 版定稿/ }),
 	).toBeVisible();
@@ -655,20 +655,20 @@ test("single-file shortcut clamps >400-char focus, confirms replacement/new edit
 	await ensureFilesPanelOpen(page);
 	await files.getByRole("button", { name: "预览 spec.md v3" }).click();
 	await expect(
-		proof.getByRole("button", { name: "采纳 v3 并定稿交付" }),
+		proof.getByRole("button", { name: "采纳 v3 并定稿" }),
 	).toBeVisible();
 
 	const custom = "已核对所有引文";
-	await proof.getByRole("button", { name: "打开交付印本" }).click();
+	await proof.getByRole("button", { name: "打开印本" }).click();
 	await colophonAside(page).getByLabel("交付摘要").fill(custom);
 	await colophonAside(page)
 		.getByRole("button", { name: "查看 spec.md v3" })
 		.click();
-	await proof.getByRole("button", { name: "采纳 v3 并定稿交付" }).click();
+	await proof.getByRole("button", { name: "采纳 v3 并定稿" }).click();
 	const confirm2 = page.getByRole("dialog", { name: "定稿第 2 版？" });
 	await expect(confirm2).toContainText(/当前版次 第 1 版.*新版次 第 2 版/);
 	await expect(confirm2).toContainText(/当前终稿 v2.*新终稿 v3/);
-	await expect(confirm2).toContainText("历史印本和原文件版本均可回看");
+	await expect(confirm2).toContainText("旧版仍可回看");
 	const arrows = await confirm2
 		.getByText("→", { exact: true })
 		.evaluateAll((items) => items.map((el) => el.getBoundingClientRect().x));
@@ -679,7 +679,7 @@ test("single-file shortcut clamps >400-char focus, confirms replacement/new edit
 	await expect(confirm2).not.toBeAttached();
 	await expect(headerStatus(page)).toHaveText("待确认");
 
-	await proof.getByRole("button", { name: "采纳 v3 并定稿交付" }).click();
+	await proof.getByRole("button", { name: "采纳 v3 并定稿" }).click();
 	await confirm2.getByRole("button", { name: "定稿第 2 版" }).click();
 	await expect(headerStatus(page)).toHaveText("已定稿 · 第 2 版");
 	await expect(colophonAside(page).getByRole("status")).toContainText(
@@ -691,7 +691,7 @@ test("single-file shortcut clamps >400-char focus, confirms replacement/new edit
 	await expect(
 		colophonAside(page).getByRole("button", { name: "发起修订" }),
 	).toBeVisible();
-	await expect(timeline(page)).toContainText("从 v2 改为 v3");
+	await expect(timeline(page)).toContainText("由 v2 改为 v3");
 	await expect(timeline(page)).toContainText(custom);
 	await expect(
 		colophonAside(page).locator(".colophon-summary-text"),
@@ -738,9 +738,9 @@ test("a confirmed edition stays read-only until its room events arrive", async (
 	const files = await ensureFilesPanelOpen(page);
 	const file = files.getByRole("button", { name: "预览 要闻.md v1" });
 	await file.click();
-	await page.getByRole("button", { name: "采纳 v1 并定稿交付" }).click();
+	await page.getByRole("button", { name: "采纳 v1 并定稿" }).click();
 	const sheet = colophonAside(page);
-	await expect(sheet.getByRole("status")).toContainText("正在同步印本");
+	await expect(sheet.getByRole("status")).toContainText("同步中");
 	const overflow = await sheet.evaluate(
 		(el) => el.scrollHeight - el.clientHeight,
 	);
@@ -758,7 +758,7 @@ test("a confirmed edition stays read-only until its room events arrive", async (
 	await page.keyboard.press("Escape");
 	await expect(file).toBeFocused();
 	await colophonToggle(page).click();
-	await expect(sheet.getByRole("status")).toContainText("正在同步印本");
+	await expect(sheet.getByRole("status")).toContainText("同步中");
 	await expect(sheet.getByRole("button", { name: "定稿盖章" })).toHaveCount(0);
 	await page.waitForFunction("typeof window.releaseEdition === 'function'");
 	await page.evaluate("window.releaseEdition()");
@@ -767,6 +767,33 @@ test("a confirmed edition stays read-only until its room events arrive", async (
 	await expect(files.getByRole("button", { name: "上传文件" })).toBeEnabled();
 	await page.keyboard.press("Escape");
 	await expect(colophonToggle(page)).toBeFocused();
+});
+
+test("the edition waits for the room to load, then opens the signed one", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "先点开后载入");
+	await page.goto(`/d/${delivery.id}`);
+	await colophonToggle(page).click();
+	await page.getByRole("button", { name: "定稿盖章", exact: true }).click();
+	await page
+		.getByRole("dialog", { name: "定稿第 1 版？" })
+		.getByRole("button", { name: "定稿第 1 版" })
+		.click();
+	const stamp = page.locator(".colophon-sheet .proof-stamp");
+	await expect(stamp).toHaveText("定稿");
+
+	const history = Promise.withResolvers<void>();
+	await page.route("**/events?**", async (route) => {
+		await history.promise;
+		await route.continue();
+	});
+	await page.reload();
+	await expect(colophonToggle(page)).toBeDisabled();
+	history.resolve();
+	await colophonToggle(page).click();
+	await expect(stamp).toHaveText("定稿");
 });
 
 test("stale single-file shortcut confirmation rejects without accepting superseded version", async ({
@@ -798,7 +825,7 @@ test("stale single-file shortcut confirmation rejects without accepting supersed
 	const proof = page.getByRole("complementary", {
 		name: /文件预览 · spec\.md/,
 	});
-	await proof.getByRole("button", { name: "采纳 v2 并定稿交付" }).click();
+	await proof.getByRole("button", { name: "采纳 v2 并定稿" }).click();
 	const confirm = page.getByRole("dialog", { name: "定稿第 1 版？" });
 	await expect(confirm).toBeVisible();
 
@@ -810,15 +837,13 @@ test("stale single-file shortcut confirmation rejects without accepting supersed
 		},
 	);
 	await confirm.getByRole("button", { name: "定稿第 1 版" }).click();
-	await expect(proof.getByRole("alert")).toContainText(
-		"交付物或定稿版次已变更",
-	);
+	await expect(proof.getByRole("alert")).toContainText("交付物或版次已变更");
 	await expect(headerStatus(page)).toHaveText("待确认");
-	await expect(proof).toContainText("当前终稿 v1");
+	await expect(proof).toContainText("查看终稿 v1");
 	await expect(
 		proof.getByRole("button", { name: "查看最新版 v3" }),
 	).toBeVisible();
-	await expect(timeline(page)).not.toContainText("从 v1 改为 v2");
+	await expect(timeline(page)).not.toContainText("由 v1 改为 v2");
 });
 
 test("colophon preserves draft across artifact preview and distinguishes same PR numbers across repos", async ({
@@ -890,14 +915,14 @@ test("colophon preserves draft across artifact preview and distinguishes same PR
 		await route.continue();
 	});
 	await colophon.getByRole("button", { name: "发起修订" }).click();
-	const reopenDialog = page.getByRole("dialog", { name: "发起新一轮修订？" });
-	await reopenDialog.getByLabel("修订说明（可选）").fill("补充两份文档链接");
-	await reopenDialog.getByRole("button", { name: "确认发起修订" }).click();
+	const reopenDialog = page.getByRole("dialog", { name: "发起修订？" });
+	await reopenDialog.getByLabel("说明（可选）").fill("补充两份文档链接");
+	await reopenDialog.getByRole("button", { name: "确认修订" }).click();
 	await expect(reopenDialog.getByRole("alert")).toBeVisible();
-	await expect(reopenDialog.getByLabel("修订说明（可选）")).toHaveValue(
+	await expect(reopenDialog.getByLabel("说明（可选）")).toHaveValue(
 		"补充两份文档链接",
 	);
-	await reopenDialog.getByRole("button", { name: "确认发起修订" }).click();
+	await reopenDialog.getByRole("button", { name: "确认修订" }).click();
 	await expect(reopenDialog).not.toBeAttached();
 	await expect(headerStatus(page)).toHaveText("待确认");
 
@@ -960,7 +985,7 @@ test("exclusions follow the deliverable, and a delayed receipt leaves the curren
 		sheet.getByRole("button", { name: "查看 b.md v2" }),
 	).toBeVisible();
 	await expect(exclude).not.toBeChecked();
-	await expect(sheet).toContainText("清单已更新");
+	await expect(sheet).toContainText("清单有变");
 	const row = sheet.locator('[data-excluded="true"]');
 	await expect(row).toHaveCSS("opacity", "1");
 	await expect(row).toContainText("已排除");
@@ -1015,7 +1040,7 @@ test("quick sign-off respects an excluded file and a deliberately blank summary"
 	await sheet.getByRole("checkbox").uncheck();
 	const open = sheet.getByRole("button", { name: "查看 one.md v1" });
 	await open.click();
-	const quick = page.getByRole("button", { name: "采纳 v1 并定稿交付" });
+	const quick = page.getByRole("button", { name: "采纳 v1 并定稿" });
 	await expect(page.getByRole("heading", { name: "第一版" })).toBeVisible();
 	await expect(quick).not.toBeAttached();
 	await page.getByRole("button", { name: "返回印本" }).click();
@@ -1029,4 +1054,49 @@ test("quick sign-off respects an excluded file and a deliberately blank summary"
 	});
 	await expect(sheet.locator(".proof-stamp")).toBeVisible();
 	await expect(sheet.locator(".colophon-summary-text")).not.toBeAttached();
+});
+
+test("a sign-off that fails while its sheet is closed is reported when the sheet opens again", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "关掉再打开");
+	await page.goto(`/d/${id}`);
+	const release = Promise.withResolvers<void>();
+	await page.route(
+		"**/editions",
+		async (route) => {
+			await release.promise;
+			await route.abort();
+		},
+		{ times: 1 },
+	);
+	await colophonToggle(page).click();
+	const sheet = colophonAside(page);
+	const confirm = page
+		.getByRole("dialog", { name: "定稿第 1 版？" })
+		.getByRole("button", { name: "定稿第 1 版" });
+	await sheet.getByRole("button", { name: "定稿盖章" }).click();
+	await confirm.click();
+	const pending = sheet.getByRole("button", { name: "定稿中…" });
+	await expect(pending).toBeDisabled();
+	await sheet.getByRole("button", { name: "关闭印本" }).click();
+	await colophonToggle(page).click();
+	await expect(pending).toBeDisabled();
+
+	await sheet.getByRole("button", { name: "关闭印本" }).click();
+	await expect(sheet).not.toBeAttached();
+	const failed = page.waitForEvent("requestfailed");
+	release.resolve();
+	await failed;
+	await colophonToggle(page).click();
+	await expect(sheet.getByRole("alert")).toBeVisible();
+
+	// Closing the sheet that showed the failure ends it.
+	await sheet.getByRole("button", { name: "关闭印本" }).click();
+	await colophonToggle(page).click();
+	await expect(sheet.getByRole("alert")).toHaveCount(0);
+	await sheet.getByRole("button", { name: "定稿盖章" }).click();
+	await confirm.click();
+	await expect(headerStatus(page)).toHaveText("已定稿 · 第 1 版");
 });

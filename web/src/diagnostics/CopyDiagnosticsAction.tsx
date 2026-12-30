@@ -53,9 +53,15 @@ export const CopyDiagnosticsAction = ({
 		(clientError != null
 			? buildHttpFault(clientError, { primarySlice, uiMessageShown })
 			: undefined);
+	const actionableFault =
+		resolvedFault !== undefined &&
+		shouldShowCopyDiagnostics(resolvedFault, variant)
+			? resolvedFault
+			: undefined;
 	if (
-		variant !== "menu" &&
-		(!resolvedFault || !shouldShowCopyDiagnostics(resolvedFault, variant))
+		variant === "menu"
+			? !showDot && state === "idle" && !actionableFault
+			: !actionableFault
 	) {
 		return null;
 	}
@@ -64,21 +70,21 @@ export const CopyDiagnosticsAction = ({
 		state === "failed"
 			? t("采集失败，重试", "Capture failed, retry")
 			: state === "copying"
-				? t("正在复制…", "Copying…")
+				? t("复制中…", "Copying…")
 				: state === "copied"
 					? t("已复制", "Copied")
 					: state === "manual"
 						? t("手动复制", "Copy manually")
 						: (label ??
 							(variant === "menu"
-								? t("复制诊断信息", "Copy diagnostics")
+								? t("复制诊断", "Copy diagnostics")
 								: t("复制诊断", "Copy diagnostics")));
 
 	const onClick = async (e: MouseEvent<HTMLButtonElement>) => {
 		if (state === "copying") return;
 		const anchorElement = e.currentTarget;
-		const r = resolvedFault
-			? { fault: resolvedFault }
+		const r = actionableFault
+			? { fault: actionableFault }
 			: buildManualDiagnosticFault();
 		const merged =
 			clientError != null || causal || r.causal

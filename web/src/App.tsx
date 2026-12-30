@@ -32,6 +32,7 @@ import {
 import { currentAccount, switchAccount } from "./features/rooms/index.ts";
 import { t } from "./i18n.ts";
 import { mark, measure } from "./perf.ts";
+import { requestOrder } from "./request-order.ts";
 import { type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
 
@@ -72,23 +73,31 @@ const useSession = () => {
 		state: "loading",
 	});
 	const sessionMarked = useRef(false);
-	const setSession = useCallback((next: SessionState) => {
-		if (switchAccount(accountOf(next))) {
-			resetAccountDiagnostics();
-		}
-		setSessionState(next);
-	}, []);
+	const [ask] = useState(requestOrder);
+	const setSession = useCallback(
+		(next: SessionState) => {
+			// A session request already under way knows less than what is set here.
+			ask();
+			if (switchAccount(accountOf(next))) {
+				resetAccountDiagnostics();
+			}
+			setSessionState(next);
+		},
+		[ask],
+	);
 	const reload = useCallback(async () => {
+		const turn = ask();
 		const result = await api.session();
 		if (!sessionMarked.current) {
 			sessionMarked.current = true;
 			mark("pupa:session-ready");
 			measure("pupa:boot-to-session", "pupa:boot", "pupa:session-ready");
 		}
+		if (!turn.latest()) return;
 		setSession(
 			result.ok ? result.value : { state: "unreachable", error: result.error },
 		);
-	}, [setSession]);
+	}, [ask, setSession]);
 	useEffect(() => {
 		void reload();
 		return onSessionChanged(() => void reload());
@@ -144,15 +153,8 @@ export const App = () => {
 	if (outdated) {
 		return (
 			<AuthPage
-				title={
-					desktopUpdate?.title ?? t("Pupa 已经更新", "Pupa has been updated")
-				}
-				lead={
-					<p>
-						{desktopUpdate?.hint ??
-							t("请刷新页面以使用新版本。", "Refresh to use the new version.")}
-					</p>
-				}
+				title={desktopUpdate?.title ?? t("Pupa 已更新", "Pupa updated")}
+				lead={desktopUpdate && <p>{desktopUpdate.hint}</p>}
 			>
 				{!desktopUpdate && (
 					<button
@@ -160,7 +162,7 @@ export const App = () => {
 						className="button button-block button-large"
 						onClick={() => window.location.reload()}
 					>
-						{t("刷新页面", "Refresh page")}
+						{t("刷新", "Refresh")}
 					</button>
 				)}
 			</AuthPage>
@@ -169,7 +171,7 @@ export const App = () => {
 	if (session.state === "loading") {
 		return (
 			<main className="notice" aria-live="polite">
-				{t("正在载入…", "Loading…")}
+				{t("载入中…", "Loading…")}
 			</main>
 		);
 	}
@@ -177,7 +179,7 @@ export const App = () => {
 		const shown = errorText(session.error);
 		return (
 			<AuthPage
-				title={t("连不上 Pupa", "Can’t connect to Pupa")}
+				title={t("连不上 Pupa", "Can’t reach Pupa")}
 				lead={<p>{shown}</p>}
 			>
 				<div className="diag-auth-actions">
@@ -191,7 +193,7 @@ export const App = () => {
 					<CopyDiagnosticsAction
 						clientError={session.error}
 						uiMessageShown={shown}
-						label={t("复制诊断信息", "Copy diagnostics")}
+						label={t("复制诊断", "Copy diagnostics")}
 						className="button-block button-large"
 					/>
 				</div>

@@ -5,7 +5,6 @@ import {
 	imageSentences,
 	imagesOf,
 	type MessageImage,
-	modalitiesFor,
 	modalityOf,
 } from "./images.ts";
 import type { RoomState } from "./room.ts";
@@ -381,27 +380,6 @@ export const planAttachmentDelivery = <T extends AttachmentDescriptor>({
 	};
 };
 
-const maxInlineBytesFor = (
-	runner: RunnerKind,
-	modality: AttachmentModality,
-): number => {
-	switch (modality) {
-		case "image":
-			return 10 * MiB;
-		case "text":
-			return 2 * MiB;
-		case "pdf":
-			return runner === "claude-code" ? 10 * MiB : 20 * MiB;
-		case "audio":
-		case "video":
-			return 20 * MiB;
-		default: {
-			const _exhaustive: never = modality;
-			return _exhaustive;
-		}
-	}
-};
-
 export const firstBlockedDelivery = <T extends AttachmentDescriptor>({
 	runner,
 	model,
@@ -411,27 +389,10 @@ export const firstBlockedDelivery = <T extends AttachmentDescriptor>({
 	model: AgentModel;
 	trigger: readonly T[];
 }): Extract<PlannedAttachmentDelivery<T>, { kind: "blocked" }> | undefined => {
-	const nativeModalities = modalitiesFor(runner, model);
+	const cap = capabilityFor(runner, model);
 	for (const attachment of trigger) {
-		const modality = modalityOf(attachment.mediaType);
-		if (!nativeModalities.includes(modality)) {
-			return {
-				kind: "blocked",
-				attachment,
-				reason: "unsupported-modality",
-				modality,
-			};
-		}
-		const maxBytes = maxInlineBytesFor(runner, modality);
-		if (attachment.bytes > maxBytes) {
-			return {
-				kind: "blocked",
-				attachment,
-				reason: "over-inline-cap",
-				modality,
-				maxBytes,
-			};
-		}
+		const block = blockForAttachment(cap, attachment);
+		if (block !== undefined) return block;
 	}
 	return undefined;
 };

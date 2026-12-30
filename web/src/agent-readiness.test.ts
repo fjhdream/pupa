@@ -93,28 +93,28 @@ test("a sandbox the server cannot wake reads the page's words in either language
 	applyLanguage("zh-CN", []);
 	assert.equal(
 		blocked.get(cloud.id)?.hint,
-		"服务器暂时无法启动云端沙箱，请联系服务器管理员。",
+		"云端沙箱不可用，请联系服务器管理员。",
 	);
 	assert.equal(
 		blocked.get(laptop.id)?.hint,
-		"「笔记本」还没连上。请先在那台电脑上启动机器程序，连上后再试。",
+		"「笔记本」未连接，请先启动那台电脑的 Pupa。",
 	);
 	assert.equal(
 		readinessOf(checking, [cloud]).blocked.get(cloud.id)?.hint,
-		"正在检查「云端沙箱」上的 Claude Code，请稍等几秒再试。",
+		"正在检查「云端沙箱」上的 Claude Code，请稍候。",
 	);
 	applyLanguage("en", []);
 	assert.equal(
 		readinessOf(checking, [cloud]).blocked.get(cloud.id)?.hint,
-		"Checking Claude Code on “Cloud sandbox”. Try again in a few seconds.",
+		"Checking Claude Code on “Cloud sandbox”. Try again shortly.",
 	);
 	assert.equal(blocked.get(cloud.id)?.state, "offline");
 	assert.equal(
 		blocked.get(cloud.id)?.hint,
-		"The server can’t start cloud sandboxes right now. Contact the server admin.",
+		"Cloud sandboxes are unavailable. Contact the server admin.",
 	);
 	assert.equal(
 		blocked.get(laptop.id)?.hint,
-		"“笔记本” isn’t connected. Start the Pupa machine client there, then retry after it connects.",
+		"“笔记本” isn’t connected. Start Pupa there.",
 	);
 });

@@ -213,12 +213,14 @@ export const imagesStoreOver = ({
 			[nowIso, limit],
 			(row) => ImageClaimRow.parse(row),
 		),
+	// In random order: a claim whose object is gone stays in this list, and
+	// enough of them at its head would keep every newer claim out.
 	unpromotedCommittedImageClaims: (limit) =>
 		many(
 			`SELECT ${imageClaimColumns}
 			FROM image_claims
 			WHERE status = 'committed' AND (object_key LIKE 'staging/%' OR object_key LIKE 'committed/%')
-			ORDER BY created_at ASC
+			ORDER BY random()
 			LIMIT $1`,
 			[limit],
 			(row) => ImageClaimRow.parse(row),

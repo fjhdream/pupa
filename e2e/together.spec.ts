@@ -39,20 +39,20 @@ test("two people share a room and see each other's messages and the agent's repl
 
 	const benEmail = uniqueEmail("Ben Okafor");
 	await page.getByRole("button", { name: "邀请成员" }).click();
-	const invite = page.getByRole("dialog", { name: "邀请成员" });
+	const invite = page.getByRole("dialog", { name: "邀请加入" });
 	await invite.getByLabel("邮箱").fill(benEmail);
 	const created = page.waitForResponse("**/invites");
-	await invite.getByRole("button", { name: "生成邀请链接" }).click();
+	await invite.getByRole("button", { name: "生成链接" }).click();
 	const { expiresAt } = CreatedInvite.parse(await (await created).json());
 	const linkField = invite.getByRole("textbox", { name: "邀请链接" });
 	await expect(linkField).toHaveValue(
 		/^http:\/\/127\.0\.0\.1:\d+\/invite\/inv_/,
 	);
-	await expect(invite).toContainText(`请转发给 ${benEmail}`);
-	await expect(invite).toContainText("前使用一次");
+	await expect(invite).toContainText(`仅发给 ${benEmail}`);
+	await expect(invite).toContainText("限用一次");
 	await expect(invite.locator("time")).toHaveAttribute("datetime", expiresAt);
 	const link = await linkField.inputValue();
-	const copy = invite.getByRole("button", { name: "复制邀请链接" });
+	const copy = invite.getByRole("button", { name: "复制链接" });
 	await copy.click();
 	await expect(copy).toHaveText("已复制");
 	expect(await page.evaluate("navigator.clipboard.readText()")).toBe(link);

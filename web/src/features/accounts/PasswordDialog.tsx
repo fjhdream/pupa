@@ -13,8 +13,8 @@ import {
 const changeErrorText = (error: ClientError) =>
 	error.kind === "network"
 		? t(
-				"无法确认密码是否已修改，请恢复连接后用新密码登录核实。",
-				"Password change unconfirmed. Reconnect and try signing in with your new password.",
+				"修改未确认，请重连后试用新密码。",
+				"Change unconfirmed. Reconnect and try the new password.",
 			)
 		: isApiError(error, "invalid_credentials")
 			? t("当前密码不对。", "Incorrect current password.")
@@ -64,10 +64,7 @@ function ChangeForm({
 			onChange={() => setProblem(null)}
 		>
 			<p className="dialog-lead" data-copy="permission">
-				{t(
-					"修改后，其他设备和浏览器将退出登录。",
-					"Changing your password signs you out on all other devices and browsers.",
-				)}
+				{t("其他设备将退出登录。", "This signs you out everywhere else.")}
 			</p>
 			<input
 				type="email"
@@ -94,7 +91,7 @@ function ChangeForm({
 				autoComplete="new-password"
 				hint={
 					problem === null
-						? t("至少 8 个字符。", "At least 8 characters.")
+						? t("至少 8 个字符", "At least 8 characters")
 						: undefined
 				}
 				onValue={setNext}
@@ -102,10 +99,7 @@ function ChangeForm({
 			<FormError text={problem?.text() ?? null} />
 			{slow && (
 				<p className="form-status" role="status">
-					{t(
-						"正在核对当前密码，连续输错后最多需等 8 秒。",
-						"Checking password (up to 8 seconds)",
-					)}
+					{t("核对密码中，最多 8 秒。", "Checking password, up to 8 seconds")}
 				</p>
 			)}
 			<div className="dialog-actions">
@@ -123,7 +117,7 @@ function ChangeForm({
 					disabled={current === "" || next === "" || pending}
 				>
 					{pending
-						? t("正在修改…", "Changing…")
+						? t("修改中…", "Changing…")
 						: t("修改密码", "Change password")}
 				</button>
 			</div>
@@ -150,8 +144,8 @@ export const PasswordDialog = ({
 				<div className="form">
 					<p className="dialog-lead" role="status" data-copy="permission">
 						{t(
-							"密码已修改，其他设备和浏览器均已退出登录。",
-							"Password changed. All other devices and browsers have been signed out.",
+							"密码已修改，其他设备已退出。",
+							"Password changed. Other devices are signed out.",
 						)}
 					</p>
 					<div className="dialog-actions">
